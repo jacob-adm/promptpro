@@ -11,7 +11,7 @@ const release = (v: string) => releases.find(r => r.version === v)?.text ?? ''
 
 describe('release provenance (RELEASE_NOTES.md)', () => {
   it('has a section on how the files are built for every release', () => {
-    expect(releases.map(r => r.version)).toEqual(['v1.1.1', 'v1.1.0', 'v1.0.0'])
+    expect(releases.map(r => r.version)).toEqual(['v1.1.2', 'v1.1.1', 'v1.1.0', 'v1.0.0'])
     for (const r of releases) expect(built(r.text), `${r.version} has no "How the files are built"`).not.toBe('')
   })
 
@@ -33,8 +33,8 @@ describe('release provenance (RELEASE_NOTES.md)', () => {
     expect(section).not.toMatch(/actions\/runs/)
   })
 
-  it('v1.1.1 was built by hand and says from what, how, and with which sums, for macOS and Linux', () => {
-    const section = built(release('v1.1.1'))
+  it.each(['v1.1.1', 'v1.1.2'])('%s was built by hand and says from what, how, and with which sums, for macOS and Linux', version => {
+    const section = built(release(version))
     expect(section).toMatch(/built by hand/)
     expect(section).toMatch(/commit `[0-9a-f]{7,40}`/)
     expect(section).toMatch(/npm run build:macos/)

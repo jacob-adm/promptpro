@@ -17,7 +17,7 @@ The release notes list a SHA-256 sum for each file.
 ## macOS
 
 1. Open the `.dmg` and drag PromptPro to Applications.
-2. The build is not signed or notarized. The first time, right-click PromptPro and choose **Open**.
+2. The build is not signed by a registered developer or notarized, so macOS will not open it the first time: it says Apple could not verify the app. Choose **Done**, open System Settings › Privacy & Security, scroll to the message about PromptPro and choose **Open Anyway**.
 
 ## Linux
 

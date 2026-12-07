@@ -6,7 +6,7 @@ Keep the prompts you reuse in one library on your own computer, and put any of t
 
 PromptPro is a desktop app for macOS and Linux, with a browser extension for Chrome, other Chromium browsers and Firefox that reads and writes the same library. Prompts, clipboard history and settings stay in a local database. There is no account, and the app opens no network connection.
 
-Status: 1.1.1, the first public release. It runs on macOS (Apple Silicon) and Linux (x86_64); there is no Windows or Intel Mac build. The macOS build is not signed, and the Linux files have so far been run only in containers. The [release notes](RELEASE_NOTES.md) list what was checked, on what, and every known gap.
+Status: 1.1.2. It runs on macOS (Apple Silicon) and Linux (x86_64); there is no Windows or Intel Mac build. The macOS build is not signed, and the Linux files have so far been run only in containers. The [release notes](RELEASE_NOTES.md) list what was checked, on what, and every known gap.
 
 ![PromptPro: the prompt library, the browser extension side panel and the command palette](docs/images/hero.png)
 
@@ -51,7 +51,7 @@ Download the files from the [latest release](https://github.com/jacob-adm/prompt
 | Linux (x86_64) | `prompt-pro_<version>_amd64.deb` or `prompt-pro_<version>_amd64.AppImage` |
 | Browser extension | `promptpro-extension-<version>.zip` |
 
-- **macOS:** open the `.dmg` and drag PromptPro to Applications. The build is not signed or notarized, so the first time, right-click PromptPro and choose **Open**.
+- **macOS:** open the `.dmg` and drag PromptPro to Applications. The build is not signed by a registered developer or notarized, so macOS will not open it the first time: it says Apple could not verify the app. Choose **Done**, open System Settings › Privacy & Security, scroll to the message about PromptPro and choose **Open Anyway**.
 - **Linux:** `sudo apt install ./prompt-pro_<version>_amd64.deb`, or make the `.AppImage` executable and run it.
 - **Extension:** start the desktop app once, which registers the helper the extension talks to. Unzip the extension, open `chrome://extensions`, turn on **Developer mode**, choose **Load unpacked** and select the folder. It is not on the Chrome Web Store or addons.mozilla.org yet.
 

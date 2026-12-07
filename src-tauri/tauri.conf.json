@@ -7,7 +7,7 @@
   },
   "package": {
     "productName": "PromptPro",
-    "version": "1.1.1"
+    "version": "1.1.2"
   },
   "tauri": {
     "allowlist": {
@@ -30,6 +30,9 @@
         "icons/icon.icns",
         "icons/icon.ico"
       ],
+      "macOS": {
+        "signingIdentity": "-"
+      },
       "deb": {
         "desktopTemplate": "linux/promptpro.desktop.hbs",
         "depends": ["libxdo3"]

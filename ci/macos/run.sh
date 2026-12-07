@@ -24,6 +24,9 @@ step() { echo; echo "=== $*"; }
 step npm ci;    npm ci --no-audit --no-fund --loglevel=error >/dev/null
 step build app; touch "$work/.build-start"; npx tauri build --debug --bundles app 2>&1 | tail -1
 app="$CARGO_TARGET_DIR/debug/bundle/macos/PromptPro.app"
+# The whole bundle must be signed (ad hoc), not only its binary: macOS reports a downloaded copy of an app whose
+# resources are not sealed as "damaged", with no way to open it.
+codesign --verify --deep --strict "$app" || { echo "PromptPro.app is not sealed: a downloaded copy would be reported as damaged" >&2; exit 1; }
 # The binary is relinked every run (the frontend is rebuilt), so also check the library holding the backend.
 [[ "$CARGO_TARGET_DIR/debug/promptpro" -nt "$work/.build-start" ]] && find "$CARGO_TARGET_DIR/debug" -name "libpromptpro_lib-*.rlib" -newer "$work/.build-start" | grep -q . || { echo "the app was not rebuilt from this revision" >&2; exit 1; }
 [[ -x "$app/Contents/MacOS/promptpro-host" ]] || { echo "no promptpro-host in $app" >&2; exit 1; }
