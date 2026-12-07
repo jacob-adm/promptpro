@@ -1,0 +1,57 @@
+{
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "beforeBuildCommand": "npm run build",
+    "devPath": "http://localhost:1420",
+    "distDir": "../dist"
+  },
+  "package": {
+    "productName": "PromptPro",
+    "version": "1.1.1"
+  },
+  "tauri": {
+    "allowlist": {
+      "all": false,
+      "window": { "all": false, "startDragging": true },
+        "dialog": {
+        "all": false,
+        "confirm": true,
+        "open": true
+      }
+    },
+    "bundle": {
+      "active": true,
+      "targets": ["app", "dmg", "deb", "appimage"],
+      "identifier": "com.promptpro.dev",
+      "icon": [
+        "icons/32x32.png",
+        "icons/128x128.png",
+        "icons/128x128@2x.png",
+        "icons/icon.icns",
+        "icons/icon.ico"
+      ],
+      "deb": {
+        "desktopTemplate": "linux/promptpro.desktop.hbs",
+        "depends": ["libxdo3"]
+      }
+    },
+    "windows": [
+      {
+        "fullscreen": false,
+        "resizable": true,
+        "title": "PromptPro",
+        "width": 800,
+        "height": 600,
+        "visible": false
+      }
+    ],
+    "systemTray": {
+      "iconPath": "icons/icon.png",
+      "iconAsTemplate": true
+    },
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors 'none'",
+      "dangerousDisableAssetCspModification": ["style-src"]
+    }
+  }
+}

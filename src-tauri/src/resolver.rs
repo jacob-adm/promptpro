@@ -1,0 +1,1714 @@
+//! Template resolver shared by the desktop app and the browser native host.
+//!
+//! Supports mustache variables (`{{name}}`, filters, includes) and the ArsClip-compatible
+//! bracket tokens (`[RUNCLIP]`, `[KEYS=...]`, `[SPLITLOOP]`, clipboard transforms, ...).
+//! Token names are kept for compatibility; the implementation is PromptPro's own.
+
+use crate::db::Database;
+use arboard::Clipboard;
+use chrono::Local;
+use regex::Regex;
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use uuid::Uuid;
+
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+pub struct VariableSpec {
+    pub raw: String,
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_value: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_include: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub filter: Option<String>,
+}
+
+
+/// Parses a variable token into a structured specification
+/// Filter names `apply_filter` knows, so `{{name=default|upper}}` can be told from a choice list.
+const FILTER_NAMES: &[&str] = &["trim", "upper", "uppercase", "lower", "lowercase", "title", "capitalize", "capwords", "reverse", "inverse", "swapcase", "swap_case", "unescape", "unescape_html", "clean_spaces", "squeeze_spaces", "dedup_lines", "unique", "dedup", "sort", "sort_desc", "line_count", "word_count", "char_count", "truncate", "replace", "regex", "format", "date_format", "codeblock", "json", "json_escape", "single_line", "extract_urls", "urls", "extract_emails", "emails", "split"];
+
+/// The value of `KEY="value"` (or `KEY=value`, up to a space) in a bracket token, matched without case.
+fn quoted_attr(rest: &str, key: &str) -> Option<String> {
+    let at = rest.to_uppercase().find(key)?;
+    let after = rest[at + key.len()..].trim_start();
+    let value = match after.strip_prefix('"') {
+        Some(q) => &q[..q.find('"')?],
+        None => after.split_whitespace().next().unwrap_or(""),
+    };
+    Some(value.to_string())
+}
+
+pub fn parse_variable_spec(raw: &str) -> Option<VariableSpec> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+
+    // 1. Pipe filter: e.g. "clipboard | trim" or "var | codeblock:rust". Without spaces, as in
+    // "name=ada|upper", a last part that names a known filter is the filter, unless the part before
+    // it is a choice list ("tone:A|B"), where "|" separates choices.
+    let (base_part, filter_part) = if let Some(idx) = trimmed.find(" | ") {
+        let left = trimmed[..idx].trim();
+        let right = trimmed[idx + 3..].trim();
+        (left, if right.is_empty() { None } else { Some(right.to_string()) })
+    } else if let Some(idx) = trimmed.rfind('|') {
+        let (left, right) = (trimmed[..idx].trim(), trimmed[idx + 1..].trim());
+        let filter_name = right.split(':').next().unwrap_or("").to_lowercase();
+        let is_choice_list = left.split('=').next().unwrap_or("").contains(':');
+        if !is_choice_list && FILTER_NAMES.contains(&filter_name.as_str()) {
+            (left, Some(right.to_string()))
+        } else {
+            (trimmed, None)
+        }
+    } else {
+        (trimmed, None)
+    };
+
+    if base_part.is_empty() {
+        return None;
+    }
+
+    // 0. ArsClip [PROMPT="name" ...] or [PROMPTOPTIONS="name" OPTIONS="a|b"] syntax
+    let upper = base_part.to_uppercase();
+    if upper.starts_with("PROMPT=") || upper.starts_with("PROMPTOPTIONS=") {
+        let is_opts = upper.starts_with("PROMPTOPTIONS=");
+        let after_prefix = if is_opts {
+            &base_part[14..]
+        } else {
+            &base_part[7..]
+        };
+
+        let mut name = String::new();
+        let mut rest = after_prefix.trim();
+        if rest.starts_with('"') {
+            if let Some(end_quote) = rest[1..].find('"') {
+                name = rest[1..=end_quote].to_string();
+                rest = rest[end_quote + 2..].trim();
+            }
+        }
+        if name.is_empty() {
+            if let Some(space_idx) = rest.find(' ') {
+                name = rest[..space_idx].trim().to_string();
+                rest = rest[space_idx..].trim();
+            } else {
+                name = rest.trim().to_string();
+                rest = "";
+            }
+        }
+
+        let mut options = Vec::new();
+        let rest_upper = rest.to_uppercase();
+        if let Some(opt_idx) = rest_upper.find("OPTIONS=") {
+            let after_opt = rest[opt_idx + 8..].trim();
+            let opt_str = if after_opt.starts_with('"') {
+                if let Some(end_q) = after_opt[1..].find('"') {
+                    &after_opt[1..=end_q]
+                } else {
+                    after_opt.trim_matches('"')
+                }
+            } else {
+                after_opt
+            };
+            options = opt_str
+                .split('|')
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect();
+        }
+
+        // [PROMPT="name" DEFAULT="value"]: the answer used when none is given; a choice list's first option otherwise.
+        let def_val = quoted_attr(rest, "DEFAULT=").or_else(|| options.first().cloned());
+
+        return Some(VariableSpec {
+            raw: raw.to_string(),
+            name,
+            default_value: def_val,
+            options,
+            is_include: false,
+            filter: filter_part,
+        });
+    }
+
+    // 2. Include directive: e.g. "include:PromptName"
+    if let Some(target) = base_part.strip_prefix("include:") {
+        let name = target.trim().to_string();
+        return Some(VariableSpec {
+            raw: raw.to_string(),
+            name,
+            default_value: None,
+            options: Vec::new(),
+            is_include: true,
+            filter: filter_part,
+        });
+    }
+
+    // 2b. Multi-clip queue reference: e.g. "clip:0", "clip:1"
+    if base_part.to_lowercase().starts_with("clip:") {
+        return Some(VariableSpec {
+            raw: raw.to_string(),
+            name: base_part.to_lowercase(),
+            default_value: None,
+            options: Vec::new(),
+            is_include: false,
+            filter: filter_part,
+        });
+    }
+
+    // 3. Choice options: e.g. "tone:Concise|Detailed|Academic=Concise"
+    if let Some(colon_idx) = base_part.find(':') {
+        let name = base_part[..colon_idx].trim().to_string();
+        let opts_raw = base_part[colon_idx + 1..].trim();
+        let (opts_str, default_val) = if let Some(eq_idx) = opts_raw.find('=') {
+            let opts = opts_raw[..eq_idx].trim();
+            let def = opts_raw[eq_idx + 1..].trim().to_string();
+            (opts, if def.is_empty() { None } else { Some(def) })
+        } else {
+            (opts_raw, None)
+        };
+
+        let options: Vec<String> = opts_str
+            .split('|')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+
+        return Some(VariableSpec {
+            raw: raw.to_string(),
+            name,
+            default_value: default_val,
+            options,
+            is_include: false,
+            filter: filter_part,
+        });
+    }
+
+    // 4. Default value without choices: e.g. "role=Senior Engineer"
+    if let Some(eq_idx) = base_part.find('=') {
+        let name = base_part[..eq_idx].trim().to_string();
+        let def = base_part[eq_idx + 1..].trim().to_string();
+        return Some(VariableSpec {
+            raw: raw.to_string(),
+            name,
+            default_value: if def.is_empty() { None } else { Some(def) },
+            options: Vec::new(),
+            is_include: false,
+            filter: filter_part,
+        });
+    }
+
+    // 5. Plain variable
+    Some(VariableSpec {
+        raw: raw.to_string(),
+        name: base_part.to_string(),
+        default_value: None,
+        options: Vec::new(),
+        is_include: false,
+        filter: filter_part,
+    })
+}
+
+pub fn is_system_or_include(spec: &VariableSpec) -> bool {
+    let lower = spec.name.to_lowercase();
+    spec.is_include
+        || lower == "popclip"
+        || lower.starts_with("clip:")
+        || lower.starts_with("random:")
+        || (lower.starts_with("clipboard(") && lower.ends_with(')'))
+        || matches!(
+            lower.as_str(),
+            "clipboard"
+                | "selection"
+                | "date"
+                | "time"
+                | "datetime"
+                | "uuid"
+                | "guid"
+                | "page_url"
+                | "page_title"
+                | "active_domain"
+                | "url"
+                | "title"
+                | "domain"
+        )
+}
+
+/// Extracts structured VariableSpecs from template text
+pub fn extract_variable_specs(template: &str) -> Vec<VariableSpec> {
+    let mut specs = Vec::new();
+    let mut seen_names = std::collections::HashSet::new();
+
+    // 1. Scan {{...}}
+    let mut chars = template.chars().peekable();
+    let mut buf = String::new();
+    let mut in_var = false;
+
+    while let Some(c) = chars.next() {
+        if !in_var {
+            if c == '{' && chars.peek() == Some(&'{') {
+                chars.next();
+                in_var = true;
+                buf.clear();
+            }
+        } else if c == '}' && chars.peek() == Some(&'}') {
+            chars.next();
+            in_var = false;
+            if let Some(spec) = parse_variable_spec(&buf) {
+                if !is_system_or_include(&spec) && seen_names.insert(spec.name.clone()) {
+                    specs.push(spec);
+                }
+            }
+            buf.clear();
+        } else {
+            buf.push(c);
+        }
+    }
+
+    // 2. Scan [PROMPT:var]
+    let mut rest = template;
+    while let Some(idx) = rest.find("[PROMPT:") {
+        let after = &rest[idx + 8..];
+        if let Some(end_idx) = after.find(']') {
+            let token = &after[..end_idx];
+            if let Some(spec) = parse_variable_spec(token) {
+                if !is_system_or_include(&spec) && seen_names.insert(spec.name.clone()) {
+                    specs.push(spec);
+                }
+            }
+            rest = &after[end_idx + 1..];
+        } else {
+            break;
+        }
+    }
+
+    // 3. Scan [PROMPT=...] and [PROMPTOPTIONS=...]
+    for prefix in &["[PROMPT=", "[PROMPTOPTIONS="] {
+        let mut r = template;
+        while let Some(idx) = r.find(prefix) {
+            let token_start = idx + 1;
+            let after = &r[token_start..];
+            if let Some(end_idx) = after.find(']') {
+                let token = &after[..end_idx];
+                if let Some(spec) = parse_variable_spec(token) {
+                    if !is_system_or_include(&spec) && seen_names.insert(spec.name.clone()) {
+                        specs.push(spec);
+                    }
+                }
+                r = &after[end_idx + 1..];
+            } else {
+                break;
+            }
+        }
+    }
+
+    specs
+}
+
+/// Extracts variable names
+pub fn extract_variables(template: &str) -> Vec<String> {
+    extract_variable_specs(template)
+        .into_iter()
+        .map(|s| s.name)
+        .collect()
+}
+
+pub fn unescape_filter_arg(s: &str) -> String {
+    s.replace("\\n", "\n")
+        .replace("\\t", "\t")
+        .replace("\\r", "\r")
+        .replace("\\\\", "\\")
+}
+
+pub fn translate_date_spec(spec: &str) -> String {
+    spec.replace("YYYY", "%Y")
+        .replace("yyyy", "%Y")
+        .replace("MM", "%m")
+        .replace("DD", "%d")
+        .replace("dd", "%d")
+        .replace("HH", "%H")
+        .replace("mm", "%M")
+        .replace("ss", "%S")
+}
+
+pub fn filter_unescape_html(text: &str) -> String {
+    let unescaped = text
+        .replace("&nbsp;", " ")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&#39;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&");
+
+    if let Ok(num_re) = Regex::new(r"&#(\d+);") {
+        let intermediate = num_re.replace_all(&unescaped, |caps: &regex::Captures| {
+            if let Ok(code) = caps[1].parse::<u32>() {
+                if let Some(ch) = char::from_u32(code) {
+                    return ch.to_string();
+                }
+            }
+            caps[0].to_string()
+        });
+        if let Ok(hex_re) = Regex::new(r"(?i)&#x([0-9a-f]+);") {
+            return hex_re.replace_all(&intermediate, |caps: &regex::Captures| {
+                if let Ok(code) = u32::from_str_radix(&caps[1], 16) {
+                    if let Some(ch) = char::from_u32(code) {
+                        return ch.to_string();
+                    }
+                }
+                caps[0].to_string()
+            }).to_string();
+        }
+        return intermediate.to_string();
+    }
+    unescaped
+}
+
+pub fn filter_clean_spaces(text: &str) -> String {
+    let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+    let mut out = Vec::new();
+    let mut consecutive_empty = 0;
+    for line in normalized.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            consecutive_empty += 1;
+            if consecutive_empty <= 1 {
+                out.push(String::new());
+            }
+        } else {
+            consecutive_empty = 0;
+            let collapsed = trimmed
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
+            out.push(collapsed);
+        }
+    }
+    out.join("\n")
+}
+
+pub fn filter_strip_html(text: &str) -> String {
+    let br_re = Regex::new(r"(?i)<br\s*/?>").unwrap();
+    let with_br = br_re.replace_all(text, "\n");
+    let block_re = Regex::new(r"(?i)</(?:p|div|li|tr|h[1-6])>").unwrap();
+    let with_blocks = block_re.replace_all(&with_br, "\n");
+    let tag_re = Regex::new(r"<[^>]+>").unwrap();
+    let stripped = tag_re.replace_all(&with_blocks, "");
+    let unescaped = filter_unescape_html(&stripped);
+    filter_clean_spaces(&unescaped)
+}
+
+pub fn filter_dedup_lines(text: &str) -> String {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for line in text.lines() {
+        if seen.insert(line) {
+            out.push(line);
+        }
+    }
+    out.join("\n")
+}
+
+pub fn filter_sort_lines(text: &str, desc: bool) -> String {
+    let mut lines: Vec<&str> = text.lines().collect();
+    if desc {
+        lines.sort_by(|a, b| b.cmp(a));
+    } else {
+        lines.sort();
+    }
+    lines.join("\n")
+}
+
+pub fn filter_inverse_case(text: &str) -> String {
+    text.chars()
+        .map(|c| {
+            if c.is_uppercase() {
+                c.to_lowercase().to_string()
+            } else if c.is_lowercase() {
+                c.to_uppercase().to_string()
+            } else {
+                c.to_string()
+            }
+        })
+        .collect()
+}
+
+pub fn generate_random_range(min: i64, max: i64) -> i64 {
+    if min >= max {
+        return min;
+    }
+    let u = Uuid::new_v4();
+    let bytes = u.as_bytes();
+    let num = u64::from_le_bytes(bytes[0..8].try_into().unwrap_or([0; 8]));
+    let range = (max - min + 1) as u64;
+    min + (num % range) as i64
+}
+
+pub fn filter_html_table_to_markdown(html: &str) -> String {
+    let table_re = match Regex::new(r"(?is)<table[^>]*>(.*?)</table>") {
+        Ok(r) => r,
+        Err(_) => return html.to_string(),
+    };
+    if !table_re.is_match(html) {
+        return html.to_string();
+    }
+    let tr_re = match Regex::new(r"(?is)<tr[^>]*>(.*?)</tr>") {
+        Ok(r) => r,
+        Err(_) => return html.to_string(),
+    };
+    let cell_re = match Regex::new(r"(?is)<(?:th|td)[^>]*>(.*?)</(?:th|td)>") {
+        Ok(r) => r,
+        Err(_) => return html.to_string(),
+    };
+    let tag_re = match Regex::new(r"<[^>]+>") {
+        Ok(r) => r,
+        Err(_) => return html.to_string(),
+    };
+
+    table_re.replace_all(html, |caps: &regex::Captures| {
+        let table_body = &caps[1];
+        let mut rows: Vec<Vec<String>> = Vec::new();
+        for tr_cap in tr_re.captures_iter(table_body) {
+            let row_body = &tr_cap[1];
+            let mut cells: Vec<String> = Vec::new();
+            for c_cap in cell_re.captures_iter(row_body) {
+                let cell_raw = &c_cap[1];
+                let no_tags = tag_re.replace_all(cell_raw, "");
+                let unescaped = filter_unescape_html(&no_tags);
+                let cleaned = unescaped.replace('|', "\\|").replace('\r', "").replace('\n', " ").trim().to_string();
+                cells.push(cleaned);
+            }
+            if !cells.is_empty() {
+                rows.push(cells);
+            }
+        }
+        if rows.is_empty() {
+            return String::new();
+        }
+        let max_cols = rows.iter().map(|r| r.len()).max().unwrap_or(0);
+        if max_cols == 0 {
+            return String::new();
+        }
+        let mut lines = Vec::new();
+        for (i, row) in rows.iter().enumerate() {
+            let mut padded = row.clone();
+            while padded.len() < max_cols {
+                padded.push(String::new());
+            }
+            lines.push(format!("| {} |", padded.join(" | ")));
+            if i == 0 {
+                let sep: Vec<String> = (0..max_cols).map(|_| "---".to_string()).collect();
+                lines.push(format!("| {} |", sep.join(" | ")));
+            }
+        }
+        lines.join("\n")
+    }).to_string()
+}
+
+pub fn filter_extract_urls(text: &str) -> String {
+    if let Ok(re) = Regex::new(r#"(?i)https?://[^\s"'<>\)]+"#) {
+        let mut seen = std::collections::HashSet::new();
+        let mut out = Vec::new();
+        for cap in re.captures_iter(text) {
+            let raw = cap.get(0).map(|m| m.as_str()).unwrap_or("");
+            let clean = raw.trim_end_matches(&['.', ',', ';', ':'][..]);
+            if seen.insert(clean) {
+                out.push(clean);
+            }
+        }
+        out.join("\n")
+    } else {
+        String::new()
+    }
+}
+
+pub fn filter_extract_emails(text: &str) -> String {
+    if let Ok(re) = Regex::new(r#"(?i)[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}"#) {
+        let mut seen = std::collections::HashSet::new();
+        let mut out = Vec::new();
+        for cap in re.captures_iter(text) {
+            let raw = cap.get(0).map(|m| m.as_str()).unwrap_or("").to_lowercase();
+            if seen.insert(raw.clone()) {
+                out.push(raw);
+            }
+        }
+        out.join("\n")
+    } else {
+        String::new()
+    }
+}
+
+/// Applies text filter transformations (ArsClip / Unix style)
+pub fn apply_filter(text: &str, filter: &str) -> String {
+    let parts: Vec<&str> = filter.splitn(2, ':').collect();
+    let filter_name = parts[0].trim().to_lowercase();
+    let filter_arg = parts.get(1).map(|s| s.trim());
+
+    match filter_name.as_str() {
+        "trim" => text.trim().to_string(),
+        "upper" | "uppercase" => text.to_uppercase(),
+        "lower" | "lowercase" => text.to_lowercase(),
+        "title" | "capitalize" | "capwords" => {
+            let mut result = String::new();
+            let mut capitalize_next = true;
+            for c in text.chars() {
+                if c.is_alphanumeric() {
+                    if capitalize_next {
+                        result.extend(c.to_uppercase());
+                        capitalize_next = false;
+                    } else {
+                        result.extend(c.to_lowercase());
+                    }
+                } else if c == '\'' {
+                    result.push(c);
+                } else {
+                    result.push(c);
+                    capitalize_next = true;
+                }
+            }
+            result
+        }
+        "reverse" => text.chars().rev().collect(),
+        "inverse" | "swapcase" | "swap_case" => filter_inverse_case(text),
+        "strip_html" | "striphtml" | "html2text" => filter_strip_html(text),
+        "unescape" | "unescape_html" => filter_unescape_html(text),
+        "clean_spaces" | "squeeze_spaces" => filter_clean_spaces(text),
+        "dedup_lines" | "unique" | "dedup" => filter_dedup_lines(text),
+        "sort" => {
+            let is_desc = filter_arg.map(|a| a.eq_ignore_ascii_case("desc")).unwrap_or(false);
+            filter_sort_lines(text, is_desc)
+        }
+        "sort_desc" => filter_sort_lines(text, true),
+        "line_count" => text.lines().count().to_string(),
+        "word_count" => text.split_whitespace().count().to_string(),
+        "char_count" => text.chars().count().to_string(),
+        "truncate" => {
+            if let Some(arg) = filter_arg {
+                if let Ok(limit) = arg.parse::<usize>() {
+                    let chars: Vec<char> = text.chars().collect();
+                    if chars.len() > limit {
+                        let mut truncated: String = chars[..limit].iter().collect();
+                        truncated.push('…');
+                        return truncated;
+                    }
+                }
+            }
+            text.to_string()
+        }
+        "replace" => {
+            if let Some(arg) = filter_arg {
+                let r_parts: Vec<&str> = arg.splitn(2, ':').collect();
+                if r_parts.len() == 2 {
+                    let from_str = unescape_filter_arg(r_parts[0]);
+                    let to_str = unescape_filter_arg(r_parts[1]);
+                    return text.replace(&from_str, &to_str);
+                }
+            }
+            text.to_string()
+        }
+        "regex" => {
+            if let Some(arg) = filter_arg {
+                let r_parts: Vec<&str> = arg.splitn(2, ':').collect();
+                if r_parts.len() == 2 {
+                    let pattern = r_parts[0];
+                    let replacement = unescape_filter_arg(r_parts[1]);
+                    if let Ok(re) = Regex::new(pattern) {
+                        return re.replace_all(text, replacement.as_str()).to_string();
+                    }
+                }
+            }
+            text.to_string()
+        }
+        "format" | "date_format" => {
+            if let Some(spec) = filter_arg {
+                let chrono_spec = translate_date_spec(spec);
+                if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(text) {
+                    return dt.format(&chrono_spec).to_string();
+                } else if let Ok(naive_dt) = chrono::NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M:%S") {
+                    return naive_dt.format(&chrono_spec).to_string();
+                } else if let Ok(naive_d) = chrono::NaiveDate::parse_from_str(text, "%Y-%m-%d") {
+                    return naive_d.format(&chrono_spec).to_string();
+                } else {
+                    return Local::now().format(&chrono_spec).to_string();
+                }
+            }
+            text.to_string()
+        }
+        "codeblock" => {
+            let lang = filter_arg.unwrap_or("");
+            format!("```{}\n{}\n```", lang, text)
+        }
+        "json" | "json_escape" => {
+            serde_json::to_string(text).unwrap_or_else(|_| text.to_string())
+        }
+        "single_line" => {
+            text.replace('\r', "")
+                .replace('\n', " ")
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+        }
+        "html_table_to_markdown" | "table2md" => filter_html_table_to_markdown(text),
+        "extract_urls" | "urls" => filter_extract_urls(text),
+        "extract_emails" | "emails" => filter_extract_emails(text),
+        "split" => {
+            if let Some(arg) = filter_arg {
+                let parts: Vec<&str> = arg.splitn(2, ':').collect();
+                let sep = parts.first().copied().unwrap_or(",");
+                let idx: usize = parts.get(1).and_then(|p| p.parse().ok()).unwrap_or(0);
+                let pieces: Vec<&str> = text.split(sep).collect();
+                return pieces.get(idx).copied().unwrap_or("").to_string();
+            }
+            text.to_string()
+        }
+        _ => text.to_string(),
+    }
+}
+
+struct SecretRules {
+    patterns: Vec<Regex>,
+    password_min: usize,
+    password_max: usize,
+}
+
+/// The rule set shared with the TypeScript scanner (`src/shared/secretRules.json`).
+fn secret_rules() -> &'static SecretRules {
+    static RULES: std::sync::OnceLock<SecretRules> = std::sync::OnceLock::new();
+    RULES.get_or_init(|| {
+        let raw: serde_json::Value =
+            serde_json::from_str(include_str!("../../src/shared/secretRules.json")).expect("secretRules.json is valid JSON");
+        let patterns = raw["rules"]
+            .as_array()
+            .expect("secretRules.json has a rules array")
+            .iter()
+            .map(|r| {
+                let pat = r["pattern"].as_str().expect("rule has a pattern");
+                let full = if r["ignoreCase"].as_bool() == Some(true) { format!("(?i){pat}") } else { pat.to_string() };
+                Regex::new(&full).expect("secret rule compiles")
+            })
+            .collect();
+        let sp = &raw["standalonePassword"];
+        SecretRules {
+            patterns,
+            password_min: sp["minLength"].as_u64().unwrap_or(10) as usize,
+            password_max: sp["maxLength"].as_u64().unwrap_or(64) as usize,
+        }
+    })
+}
+
+/// A clip that is one token mixing lower case, upper case, digits and symbols, such as a password.
+fn looks_like_standalone_password(t: &str, rules: &SecretRules) -> bool {
+    let n = t.chars().count();
+    if n < rules.password_min || n > rules.password_max || t.chars().any(char::is_whitespace) || t.contains("://") {
+        return false;
+    }
+    if t.contains('@') && t.rsplit('@').next().is_some_and(|d| d.contains('.')) {
+        return false; // an email address
+    }
+    t.chars().any(|c| c.is_lowercase())
+        && t.chars().any(|c| c.is_uppercase())
+        && t.chars().any(|c| c.is_ascii_digit())
+        && t.chars().any(|c| !c.is_alphanumeric())
+}
+
+/// Checks if text contains a secret (API key, password, credential or card number) anywhere in it.
+pub fn is_sensitive_clipboard(text: &str) -> bool {
+    let rules = secret_rules();
+    let t = text.trim();
+    rules.patterns.iter().any(|re| re.is_match(t)) || looks_like_standalone_password(t, rules)
+}
+
+/// Checks if a domain is a sensitive/ignored domain (password managers, banking portals, identity providers)
+pub fn is_ignored_domain(domain: &str) -> bool {
+    let d = domain.trim().to_lowercase();
+    let clean = d.trim_start_matches("www.");
+    let ignored = [
+        "1password.com",
+        "bitwarden.com",
+        "vault.bitwarden.com",
+        "dashlane.com",
+        "lastpass.com",
+        "keepersecurity.com",
+        "nordpass.com",
+        "roboform.com",
+        "chase.com",
+        "bankofamerica.com",
+        "wellsfargo.com",
+        "citi.com",
+        "paypal.com",
+        "login.gov",
+        "accounts.google.com",
+        "microsoftonline.com",
+        "okta.com",
+        "auth0.com",
+    ];
+    for item in &ignored {
+        if clean == *item || clean.ends_with(&format!(".{}", item)) {
+            return true;
+        }
+    }
+    false
+}
+
+pub static CLIPBOARD_MUTEX: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TemplateResolution {
+    pub text: String,
+    pub auto_submit: bool,
+    pub clipboard_only: bool,
+    pub disable_monitoring: bool,
+    pub mimic: bool,
+    pub mimic_delay_ms: Option<u64>,
+    /// Files the prompt reads ({{file:...}}, [CLIPBOARDFROMFILE]) and writes ([TOTEXTFILE]).
+    pub file_reads: Vec<String>,
+    pub file_writes: Vec<String>,
+}
+
+/// Whether resolving may touch the file system. A preview never does: it only lists the files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FileAccess {
+    Allowed,
+    None,
+}
+
+/// Resolves template variables using context, filters, clip queues, split loops, sub-prompts, and page context
+#[allow(clippy::too_many_arguments)]
+pub fn resolve_template_context(
+    template: &str,
+    variables: &HashMap<String, String>,
+    selection: Option<&str>,
+    clip_queue: Option<&[String]>,
+    db: Option<&Database>,
+    page_url: Option<&str>,
+    page_title: Option<&str>,
+    active_domain: Option<&str>,
+) -> TemplateResolution {
+    resolve_with(template, variables, selection, clip_queue, db, page_url, page_title, active_domain, FileAccess::Allowed)
+}
+
+/// Resolves like `resolve_template_context` but reads and writes no file: `{{file:path}}` shows as
+/// `[file: path]`, and the files the prompt would read or write are listed in the result.
+#[allow(clippy::too_many_arguments)]
+pub fn preview_template_context(
+    template: &str,
+    variables: &HashMap<String, String>,
+    selection: Option<&str>,
+    clip_queue: Option<&[String]>,
+    db: Option<&Database>,
+    page_url: Option<&str>,
+    page_title: Option<&str>,
+    active_domain: Option<&str>,
+) -> TemplateResolution {
+    resolve_with(template, variables, selection, clip_queue, db, page_url, page_title, active_domain, FileAccess::None)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn resolve_with(
+    template: &str,
+    variables: &HashMap<String, String>,
+    selection: Option<&str>,
+    clip_queue: Option<&[String]>,
+    db: Option<&Database>,
+    page_url: Option<&str>,
+    page_title: Option<&str>,
+    active_domain: Option<&str>,
+    files: FileAccess,
+) -> TemplateResolution {
+    let mut file_reads: Vec<String> = Vec::new();
+    let now = Local::now();
+    let date_str = now.format("%Y-%m-%d").to_string();
+    let time_str = now.format("%H:%M:%S").to_string();
+    let datetime_str = now.format("%Y-%m-%d %H:%M:%S").to_string();
+    let uuid_str = Uuid::new_v4().to_string();
+
+    let mut current_text = template.to_string();
+
+    // 0. Automation flags & Keystrokes detection
+    let mut auto_submit = false;
+    if current_text.contains("[AUTOSUBMIT]") {
+        auto_submit = true;
+        current_text = current_text.replace("[AUTOSUBMIT]", "");
+    }
+
+    let mut clipboard_only = false;
+    if current_text.contains("[CLIPBOARDONLY]") {
+        clipboard_only = true;
+        current_text = current_text.replace("[CLIPBOARDONLY]", "");
+    }
+
+    let mut disable_monitoring = false;
+    if current_text.contains("[DISABLEMONITORING]") {
+        disable_monitoring = true;
+        current_text = current_text.replace("[DISABLEMONITORING]", "");
+    }
+    current_text = current_text.replace("[ENDOFMACRO]", "");
+
+    // Check domain ignore rules (e.g. password managers, banking)
+    if let Some(dom) = active_domain {
+        if is_ignored_domain(dom) {
+            disable_monitoring = true;
+        }
+    }
+
+    let mut mimic = false;
+    let mut mimic_delay_ms = None;
+    if let Ok(re_mimic) = Regex::new(r#"\[MIMIC(?:\s+DELAY="?(\d+)"?)?\]"#) {
+        if let Some(cap) = re_mimic.captures(&current_text.clone()) {
+            mimic = true;
+            if let Some(d) = cap.get(1) {
+                mimic_delay_ms = d.as_str().parse::<u64>().ok();
+            }
+            current_text = re_mimic.replace_all(&current_text, "").to_string();
+        }
+    }
+
+    // ArsClip Special Keystroke Chords: [KEYS="Enter|Tab|Space"]
+    // Repeated keystrokes: [TAB=N], [ENTER=N], [SPACE=N], [BACK=N] / [BACKSPACE=N], [DELETE=N], [LEFT=N], [RIGHT=N], [UP=N], [DOWN=N], [HOME=N], [END=N]
+    if let Ok(re_repeat) = Regex::new(r"(?i)\[(TAB|ENTER|SPACE|BACK|BACKSPACE|DELETE|LEFT|RIGHT|UP|DOWN|HOME|END)=(\d+)\]") {
+        current_text = re_repeat.replace_all(&current_text, |caps: &regex::Captures| {
+            let key = caps[1].to_uppercase();
+            let count = caps[2].parse::<usize>().unwrap_or(1);
+            let ch = match key.as_str() {
+                "TAB" => "\t",
+                "ENTER" => "\n",
+                "SPACE" => " ",
+                "BACK" | "BACKSPACE" => "\x08",
+                "DELETE" => "\x7f",
+                _ => "",
+            };
+            ch.repeat(count)
+        }).to_string();
+    }
+    if let Ok(re_sel) = Regex::new(r"(?i)\[(SELECTLEFT|SELECTRIGHT)(?:[:=](\d+))?\]") {
+        current_text = re_sel.replace_all(&current_text, "").to_string();
+    }
+    current_text = current_text.replace("[SELECTLEFT]", "");
+    current_text = current_text.replace("[SELECTRIGHT]", "");
+    current_text = current_text.replace("[SELECTALL]", "");
+    current_text = current_text.replace("[HOME]", "");
+    current_text = current_text.replace("[END]", "");
+    current_text = current_text.replace("[INSERT]", "");
+    current_text = current_text.replace("[LEFT]", "");
+    current_text = current_text.replace("[RIGHT]", "");
+    current_text = current_text.replace("[UP]", "");
+    current_text = current_text.replace("[DOWN]", "");
+    current_text = current_text.replace("[CUT]", "");
+    current_text = current_text.replace("[COPY]", "");
+    current_text = current_text.replace("[PASTE]", "");
+    current_text = current_text.replace("[PASTEDEFAULT]", "");
+    current_text = current_text.replace("[CANCELJAVASCRIPT]", "");
+
+    if let Ok(re_keys) = Regex::new(r#"\[KEYS="([^"]*)"\]"#) {
+        current_text = re_keys.replace_all(&current_text, |caps: &regex::Captures| {
+            let chord = &caps[1];
+            chord.split('|')
+                .map(|k| match k.trim().to_lowercase().as_str() {
+                    "enter" | "return" => "\n".to_string(),
+                    "tab" => "\t".to_string(),
+                    "space" => " ".to_string(),
+                    "back" | "backspace" => "\x08".to_string(),
+                    _ => k.to_string(),
+                })
+                .collect::<Vec<_>>()
+                .join("")
+        }).to_string();
+    }
+
+    current_text = current_text.replace("[ENTER]", "\n");
+    current_text = current_text.replace("[TAB]", "\t");
+    current_text = current_text.replace("[SPACE]", " ");
+    current_text = current_text.replace("[BACK]", "\x08");
+    current_text = current_text.replace("[DEL]", "\x7f");
+    if let Ok(re_wait) = Regex::new(r"\[WAIT(?:=\d+)?\]") {
+        current_text = re_wait.replace_all(&current_text, "").to_string();
+    }
+
+    // 1. Resolve browser and active page context
+    let resolved_url = page_url
+        .map(|s| s.to_string())
+        .or_else(|| variables.get("page_url").or_else(|| variables.get("url")).cloned())
+        .unwrap_or_default();
+
+    let resolved_title = page_title
+        .map(|s| s.to_string())
+        .or_else(|| variables.get("page_title").or_else(|| variables.get("title")).cloned())
+        .unwrap_or_default();
+
+    let resolved_domain = active_domain
+        .map(|s| s.to_string())
+        .or_else(|| variables.get("active_domain").or_else(|| variables.get("domain")).cloned())
+        .unwrap_or_else(|| {
+            if let Some(host_start) = resolved_url.find("://") {
+                let rest = &resolved_url[host_start + 3..];
+                let host = rest.split('/').next().unwrap_or("").split(':').next().unwrap_or("");
+                host.to_string()
+            } else {
+                String::new()
+            }
+        });
+
+    // 2. Recursive include resolution & ArsClip modular sub-prompts ([RUNCLIP] / [INLINECLIP])
+    if let Some(database) = db {
+        for _ in 0..5 {
+            let mut substituted = false;
+            if let Ok(all_prompts) = database.get_prompts() {
+                // A. {{include:target}}
+                if current_text.contains("{{include:") {
+                    let mut scan_chars = current_text.chars().peekable();
+                    let mut include_buf = String::new();
+                    let mut in_inc = false;
+                    let mut found_includes = Vec::new();
+
+                    while let Some(c) = scan_chars.next() {
+                        if !in_inc {
+                            if c == '{' && scan_chars.peek() == Some(&'{') {
+                                scan_chars.next();
+                                in_inc = true;
+                                include_buf.clear();
+                            }
+                        } else if c == '}' && scan_chars.peek() == Some(&'}') {
+                            scan_chars.next();
+                            in_inc = false;
+                            if let Some(target) = include_buf.trim().strip_prefix("include:") {
+                                let target_name = target.trim();
+                                found_includes.push((include_buf.clone(), target_name.to_string()));
+                            }
+                            include_buf.clear();
+                        } else {
+                            include_buf.push(c);
+                        }
+                    }
+
+                    for (raw_inc, target_name) in found_includes {
+                        let full_token = format!("{{{{{}}}}}", raw_inc);
+                        let target_lower = target_name.to_lowercase();
+                        if let Some(matched) = all_prompts.iter().find(|p| {
+                            p.id == target_name
+                                || p.category.to_lowercase() == target_lower
+                                || p.text.to_lowercase().starts_with(&target_lower)
+                        }) {
+                            current_text = current_text.replace(&full_token, &matched.text);
+                            substituted = true;
+                        } else {
+                            current_text = current_text.replace(&full_token, "");
+                        }
+                    }
+                }
+
+                // B. ArsClip [RUNCLIP NAME="..." (POSITION="before"|"after"|"inline")?]
+                if current_text.contains("[RUNCLIP") {
+                    if let Ok(re_runclip) = Regex::new(r#"\[RUNCLIP(?:\s+NAME="([^"]*)")?(?:\s+POSITION="([^"]*)")?(?:\s+NAME="([^"]*)")?\]"#) {
+                        let mut prepended = String::new();
+                        let mut appended = String::new();
+                        let mut stripped = current_text.clone();
+
+                        for cap in re_runclip.captures_iter(&current_text) {
+                            let name = cap.get(1).or_else(|| cap.get(3)).map(|m| m.as_str()).unwrap_or("");
+                            let pos = cap.get(2).map(|m| m.as_str().to_lowercase()).unwrap_or_else(|| "inline".to_string());
+                            let target_lower = name.to_lowercase();
+                            if let Some(matched) = all_prompts.iter().find(|p| {
+                                p.id == name
+                                    || p.category.to_lowercase() == target_lower
+                                    || p.text.to_lowercase().starts_with(&target_lower)
+                            }) {
+                                match pos.as_str() {
+                                    "before" => {
+                                        if !prepended.is_empty() { prepended.push_str("\n\n"); }
+                                        prepended.push_str(&matched.text);
+                                        stripped = stripped.replace(&cap[0], "");
+                                    }
+                                    "after" => {
+                                        if !appended.is_empty() { appended.push_str("\n\n"); }
+                                        appended.push_str(&matched.text);
+                                        stripped = stripped.replace(&cap[0], "");
+                                    }
+                                    _ => {
+                                        stripped = stripped.replace(&cap[0], &matched.text);
+                                    }
+                                }
+                                substituted = true;
+                            } else {
+                                stripped = stripped.replace(&cap[0], "");
+                            }
+                        }
+
+                        current_text = stripped;
+                        if !prepended.is_empty() {
+                            current_text = format!("{}\n\n{}", prepended, current_text);
+                        }
+                        if !appended.is_empty() {
+                            current_text = format!("{}\n\n{}", current_text, appended);
+                        }
+                    }
+                }
+
+                // C. ArsClip [INLINECLIP NAME="..."] or [INLINECLIP="..."]
+                if current_text.contains("[INLINECLIP") {
+                    if let Ok(re_inline) = Regex::new(r#"\[INLINECLIP(?:\s+NAME="([^"]*)"|="([^"]*)")\]"#) {
+                        current_text = re_inline.replace_all(&current_text, |cap: &regex::Captures| {
+                            let name = cap.get(1).or_else(|| cap.get(2)).map(|m| m.as_str()).unwrap_or("");
+                            let target_lower = name.to_lowercase();
+                            if let Some(matched) = all_prompts.iter().find(|p| {
+                                p.id == name
+                                    || p.category.to_lowercase() == target_lower
+                                    || p.text.to_lowercase().starts_with(&target_lower)
+                            }) {
+                                substituted = true;
+                                matched.text.clone()
+                            } else {
+                                String::new()
+                            }
+                        }).to_string();
+                    }
+                }
+            }
+
+            if !substituted {
+                break;
+            }
+        }
+    }
+
+    // 3. Fetch clipboard content and clip queue
+    let mut queue: Vec<String> = clip_queue.map(|q| q.to_vec()).unwrap_or_default();
+    let needs_clipboard = current_text.contains("clipboard")
+        || current_text.contains("CLIPBOARD")
+        || current_text.contains("clip:")
+        || current_text.contains("popclip")
+        || current_text.contains("POPCLIP")
+        || current_text.contains("[SPLITLOOP]")
+        || current_text.contains("{{#split");
+
+    let mut raw_clipboard = if !queue.is_empty() {
+        queue[0].clone()
+    } else if needs_clipboard {
+        let _guard = CLIPBOARD_MUTEX.lock().ok();
+        Clipboard::new()
+            .ok()
+            .and_then(|mut cb| cb.get_text().ok())
+            .map(|txt| {
+                if is_sensitive_clipboard(&txt) {
+                    "[PROTECTED_SECRET]".to_string()
+                } else {
+                    txt
+                }
+            })
+            .unwrap_or_default()
+    } else {
+        String::new()
+    };
+
+    if queue.is_empty() && !raw_clipboard.is_empty() {
+        queue.push(raw_clipboard.clone());
+    }
+
+    let raw_selection = selection.unwrap_or_default();
+
+    // ArsClip [NEWCLIP="..."] - inserts a new item into the queue
+    if let Ok(re_newclip) = Regex::new(r#"\[NEWCLIP="([^"]*)"\]"#) {
+        for cap in re_newclip.captures_iter(&current_text.clone()) {
+            let clip_text = &cap[1];
+            queue.insert(0, clip_text.to_string());
+        }
+        current_text = re_newclip.replace_all(&current_text, "").to_string();
+    }
+
+    // ArsClip [PUSHCLIPBOARD] - pushes active clipboard to top of queue
+    if current_text.contains("[PUSHCLIPBOARD]") {
+        queue.insert(0, raw_clipboard.clone());
+        current_text = current_text.replace("[PUSHCLIPBOARD]", "");
+    }
+
+    // ArsClip [POPFIRST] - sets clipboard to first item in queue
+    if current_text.contains("[POPFIRST]") {
+        if !queue.is_empty() {
+            raw_clipboard = queue.remove(0);
+        }
+        current_text = current_text.replace("[POPFIRST]", "");
+    }
+
+    // ArsClip [POPLAST] - sets clipboard to last item in queue
+    if current_text.contains("[POPLAST]") {
+        if let Some(last) = queue.pop() {
+            raw_clipboard = last;
+        }
+        current_text = current_text.replace("[POPLAST]", "");
+    }
+
+    // ArsClip [MOVECLIP=from TO=to]
+    if let Ok(re_mv) = Regex::new(r#"(?i)\[MOVECLIP(?:[:=]|=")?(\d+)"?\s+TO(?:[:=]|=")?(\d+)"?\]"#) {
+        for cap in re_mv.captures_iter(&current_text.clone()) {
+            let from: usize = cap[1].parse().unwrap_or(0);
+            let to: usize = cap[2].parse().unwrap_or(0);
+            if from < queue.len() && to < queue.len() && from != to {
+                let item = queue.remove(from);
+                queue.insert(to, item);
+            }
+        }
+        current_text = re_mv.replace_all(&current_text, "").to_string();
+    }
+
+    // ArsClip [TOCLIPBOARD=index] and [CLEAR]
+    if let Ok(re_tocb) = Regex::new(r"(?i)\[TOCLIPBOARD(?:=(\d+))?\]") {
+        current_text = re_tocb.replace_all(&current_text, |caps: &regex::Captures| {
+            let idx: usize = caps.get(1).and_then(|m| m.as_str().parse().ok()).unwrap_or(0);
+            if idx < queue.len() {
+                raw_clipboard = queue[idx].clone();
+            }
+            ""
+        }).to_string();
+    }
+    if current_text.contains("[CLEAR]") {
+        raw_clipboard = String::new();
+        current_text = current_text.replace("[CLEAR]", "");
+    }
+
+    // ArsClip [DELETECLIP=N] or [DELETECLIP:N]
+    if let Ok(re_delclip) = Regex::new(r"(?i)\[DELETECLIP(?:[:=](\d+))?\]") {
+        let mut to_delete = Vec::new();
+        for cap in re_delclip.captures_iter(&current_text) {
+            let idx: usize = cap.get(1).and_then(|m| m.as_str().parse().ok()).unwrap_or(0);
+            to_delete.push(idx);
+        }
+        to_delete.sort_by(|a, b| b.cmp(a));
+        for idx in to_delete {
+            if idx < queue.len() {
+                queue.remove(idx);
+            }
+        }
+        current_text = re_delclip.replace_all(&current_text, "").to_string();
+    }
+
+    // ArsClip [CLEARPOPUP]
+    if current_text.contains("[CLEARPOPUP]") {
+        queue.clear();
+        current_text = current_text.replace("[CLEARPOPUP]", "");
+    }
+
+    // ArsClip [CLEARREMOVED]
+    if current_text.contains("[CLEARREMOVED]") {
+        current_text = current_text.replace("[CLEARREMOVED]", "");
+    }
+
+    // ArsClip [PREPENDCLIPBOARD="prefix"] and [APPENDCLIPBOARD="suffix"]
+    if let Ok(re_prepend) = Regex::new(r#"\[PREPENDCLIPBOARD="([^"]*)"\]"#) {
+        for cap in re_prepend.captures_iter(&current_text.clone()) {
+            raw_clipboard = format!("{}{}", &cap[1], raw_clipboard);
+        }
+        current_text = re_prepend.replace_all(&current_text, "").to_string();
+    }
+    if let Ok(re_append) = Regex::new(r#"\[APPENDCLIPBOARD="([^"]*)"\]"#) {
+        for cap in re_append.captures_iter(&current_text.clone()) {
+            raw_clipboard = format!("{}{}", raw_clipboard, &cap[1]);
+        }
+        current_text = re_append.replace_all(&current_text, "").to_string();
+    }
+
+    // ArsClip [POPUPITEM=N] / [POPUPITEM:N]
+    if let Ok(re_popupitem) = Regex::new(r"(?i)\[POPUPITEM(?:[:=](\d+))?\]") {
+        current_text = re_popupitem.replace_all(&current_text, |caps: &regex::Captures| {
+            let idx: usize = caps.get(1).and_then(|m| m.as_str().parse().ok()).unwrap_or(0);
+            queue.get(idx).cloned().unwrap_or_default()
+        }).to_string();
+    }
+
+    // ArsClip [PINNEDITEM=N] / [PINNEDITEM:N]
+    if let Ok(re_pinneditem) = Regex::new(r"(?i)\[PINNEDITEM(?:[:=](\d+))?\]") {
+        current_text = re_pinneditem.replace_all(&current_text, |caps: &regex::Captures| {
+            let idx: usize = caps.get(1).and_then(|m| m.as_str().parse().ok()).unwrap_or(0);
+            if !queue.is_empty() && idx < queue.len() {
+                queue.get(queue.len() - 1 - idx).cloned().unwrap_or_default()
+            } else {
+                String::new()
+            }
+        }).to_string();
+    }
+
+    // 4. File Directives: [CLIPBOARDFROMFILE], {{file:...}}, and [TOTEXTFILE]
+    // A. Read external file into clipboard: [CLIPBOARDFROMFILE FILENAME="..."] or [CLIPBOARDFROMFILE="..."]
+    if let Ok(re_file_cb) = Regex::new(r#"\[CLIPBOARDFROMFILE(?:\s+FILENAME=|\s*=)?"([^"]*)"\]"#) {
+        for cap in re_file_cb.captures_iter(&current_text.clone()) {
+            let path_str = &cap[1];
+            file_reads.push(path_str.to_string());
+            let path = std::path::Path::new(path_str);
+            if files == FileAccess::Allowed && path.is_file() {
+                if let Ok(content) = std::fs::read_to_string(path) {
+                    if content.len() <= 1024 * 1024 {
+                        raw_clipboard = content.clone();
+                        if !queue.is_empty() {
+                            queue[0] = content;
+                        } else {
+                            queue.push(content);
+                        }
+                    }
+                }
+            }
+        }
+        current_text = re_file_cb.replace_all(&current_text, "").to_string();
+    }
+
+    // B. Inline file inclusion: {{file:path}}
+    if current_text.contains("{{file:") {
+        if let Ok(re_inline_file) = Regex::new(r#"\{\{file:([^}]+)\}\}"#) {
+            current_text = re_inline_file.replace_all(&current_text, |caps: &regex::Captures| {
+                let path_str = caps[1].trim();
+                file_reads.push(path_str.to_string());
+                if files == FileAccess::None {
+                    return format!("[file: {path_str}]");
+                }
+                let path = std::path::Path::new(path_str);
+                if path.is_file() {
+                    if let Ok(content) = std::fs::read_to_string(path) {
+                        if content.len() <= 1024 * 1024 {
+                            return content;
+                        }
+                    }
+                }
+                String::new()
+            }).to_string();
+        }
+    }
+
+    // C. Extract output file writing targets: [TOTEXTFILE FILENAME="..."] or [TOTEXTFILE="..."]
+    let mut to_text_files = Vec::new();
+    if let Ok(re_to_file) = Regex::new(r#"\[TOTEXTFILE(?:\s+FILENAME=|\s*=)?"([^"]*)"\]"#) {
+        for cap in re_to_file.captures_iter(&current_text.clone()) {
+            to_text_files.push(cap[1].to_string());
+        }
+        current_text = re_to_file.replace_all(&current_text, "").to_string();
+    }
+
+    // 5. ArsClip Clipboard transforms: [CLIPBOARDFINDCASE="..." REPLACE="..."], [CLIPBOARDFIND="..." REPLACE="..."], [CLIPBOARDUPPER], etc.
+    // Case-sensitive find & replace (supporting escaped sequences: \n, \t, \r, \\)
+    if let Ok(re_cb_findcase) = Regex::new(r#"\[(?:CLIPBOARDFINDCASE|CLIPBOARDCASEFIND)="([^"]*)"\s+REPLACE="([^"]*)"\]"#) {
+        for cap in re_cb_findcase.captures_iter(&current_text.clone()) {
+            let find_str = unescape_filter_arg(&cap[1]);
+            let replace_str = unescape_filter_arg(&cap[2]);
+            raw_clipboard = raw_clipboard.replace(&find_str, &replace_str);
+            if !queue.is_empty() {
+                queue[0] = queue[0].replace(&find_str, &replace_str);
+            }
+        }
+        current_text = re_cb_findcase.replace_all(&current_text, "").to_string();
+    }
+
+    // Case-insensitive find & replace (supporting escaped sequences: \n, \t, \r, \\)
+    if let Ok(re_cb_find) = Regex::new(r#"\[CLIPBOARDFIND="([^"]*)"\s+REPLACE="([^"]*)"\]"#) {
+        for cap in re_cb_find.captures_iter(&current_text.clone()) {
+            let find_str = unescape_filter_arg(&cap[1]);
+            let replace_str = unescape_filter_arg(&cap[2]);
+            if let Ok(ci_re) = regex::RegexBuilder::new(&regex::escape(&find_str)).case_insensitive(true).build() {
+                raw_clipboard = ci_re.replace_all(&raw_clipboard, &replace_str).to_string();
+                if !queue.is_empty() {
+                    queue[0] = ci_re.replace_all(&queue[0], &replace_str).to_string();
+                }
+            }
+        }
+        current_text = re_cb_find.replace_all(&current_text, "").to_string();
+    }
+
+    if current_text.contains("[CLIPBOARDUPPER]") {
+        raw_clipboard = raw_clipboard.to_uppercase();
+        if !queue.is_empty() { queue[0] = raw_clipboard.clone(); }
+        current_text = current_text.replace("[CLIPBOARDUPPER]", "");
+    }
+    if current_text.contains("[CLIPBOARDLOWER]") {
+        raw_clipboard = raw_clipboard.to_lowercase();
+        if !queue.is_empty() { queue[0] = raw_clipboard.clone(); }
+        current_text = current_text.replace("[CLIPBOARDLOWER]", "");
+    }
+    if current_text.contains("[CLIPBOARDCAPWORDS]") {
+        raw_clipboard = apply_filter(&raw_clipboard, "capwords");
+        if !queue.is_empty() { queue[0] = raw_clipboard.clone(); }
+        current_text = current_text.replace("[CLIPBOARDCAPWORDS]", "");
+    }
+    if current_text.contains("[CLIPBOARDINVERSE]") {
+        raw_clipboard = apply_filter(&raw_clipboard, "inverse");
+        if !queue.is_empty() { queue[0] = raw_clipboard.clone(); }
+        current_text = current_text.replace("[CLIPBOARDINVERSE]", "");
+    }
+    if current_text.contains("[TRIMCLIPBOARD]") || current_text.contains("[CLIPBOARDTRIM]") {
+        raw_clipboard = raw_clipboard.trim().to_string();
+        if !queue.is_empty() { queue[0] = raw_clipboard.clone(); }
+        current_text = current_text.replace("[TRIMCLIPBOARD]", "").replace("[CLIPBOARDTRIM]", "");
+    }
+
+    // 5. Clipboard Splitting & Loops
+    if let Ok(re_split_bracket) = Regex::new(r#"(?s)(?:\[CLIPBOARDSPLIT(?:\s+SEPARATOR="([^"]*)")?\]\s*)?\[SPLITLOOP\](.*?)\[/SPLITLOOP\]"#) {
+        current_text = re_split_bracket.replace_all(&current_text, |caps: &regex::Captures| {
+            let sep_str = caps.get(1).map(|m| m.as_str()).unwrap_or("\n");
+            let sep = match sep_str {
+                "\\n" => "\n",
+                "\\t" => "\t",
+                "\\r" => "\r",
+                s => s,
+            };
+            let body = &caps[2];
+            let items: Vec<&str> = raw_clipboard
+                .split(sep)
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+                .collect();
+            let mut out = String::new();
+            for (idx, item) in items.iter().enumerate() {
+                let iter = body
+                    .replace("[ITEM]", item)
+                    .replace("{{item}}", item)
+                    .replace("[INDEX]", &(idx + 1).to_string())
+                    .replace("{{index}}", &(idx + 1).to_string())
+                    .replace("[INDEX0]", &idx.to_string())
+                    .replace("{{index0}}", &idx.to_string());
+                out.push_str(&iter);
+            }
+            out
+        }).to_string();
+    }
+
+    if let Ok(re_split_hbs) = Regex::new(r#"(?s)\{\{#split\s*(?:clipboard|clip:(\d+))?(?:\s+separator="([^"]*)")?\}\}(.*?)\{\{/split\}\}"#) {
+        current_text = re_split_hbs.replace_all(&current_text, |caps: &regex::Captures| {
+            let clip_idx = caps.get(1).and_then(|m| m.as_str().parse::<usize>().ok()).unwrap_or(0);
+            let text_to_split = queue.get(clip_idx).cloned().unwrap_or_else(|| raw_clipboard.clone());
+            let sep_str = caps.get(2).map(|m| m.as_str()).unwrap_or("\n");
+            let sep = match sep_str {
+                "\\n" => "\n",
+                "\\t" => "\t",
+                "\\r" => "\r",
+                s => s,
+            };
+            let body = &caps[3];
+            let items: Vec<&str> = text_to_split
+                .split(sep)
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+                .collect();
+            let mut out = String::new();
+            for (idx, item) in items.iter().enumerate() {
+                let iter = body
+                    .replace("{{item}}", item)
+                    .replace("[ITEM]", item)
+                    .replace("{{index}}", &(idx + 1).to_string())
+                    .replace("[INDEX]", &(idx + 1).to_string())
+                    .replace("{{index0}}", &idx.to_string())
+                    .replace("[INDEX0]", &idx.to_string());
+                out.push_str(&iter);
+            }
+            out
+        }).to_string();
+    }
+
+    // ArsClip [CLIPBOARDSPLIT SEPARATOR="..."] and [SPLITPIECE=N] (standalone pieces outside of loops)
+    let mut split_pieces: Vec<String> = Vec::new();
+    if let Ok(re_split) = Regex::new(r#"\[CLIPBOARDSPLIT(?:\s+SEPARATOR=|\s*=)?"([^"]*)"\]"#) {
+        if let Some(cap) = re_split.captures(&current_text) {
+            let sep_raw = cap.get(1).map(|m| m.as_str()).unwrap_or(",");
+            let sep = match sep_raw {
+                "\\n" => "\n",
+                "\\t" => "\t",
+                "" => ",",
+                other => other,
+            };
+            split_pieces = raw_clipboard.split(sep).map(|s| s.to_string()).collect();
+        }
+        current_text = re_split.replace_all(&current_text, "").to_string();
+    }
+    if let Ok(re_piece) = Regex::new(r"(?i)\[SPLITPIECE(?:[:=](\d+))?\]") {
+        current_text = re_piece.replace_all(&current_text, |caps: &regex::Captures| {
+            let idx: usize = caps.get(1).and_then(|m| m.as_str().parse().ok()).unwrap_or(0);
+            split_pieces.get(idx).cloned().unwrap_or_default()
+        }).to_string();
+    }
+
+    // 6. Dates & Times brackets
+    if let Ok(re_date) = Regex::new(r#"\[DATE(?:\s+FORMAT="([^"]*)"|="([^"]*)"|:([A-Za-z0-9_\-/: ]+))?\]"#) {
+        current_text = re_date.replace_all(&current_text, |caps: &regex::Captures| {
+            if let Some(fmt) = caps.get(1).or_else(|| caps.get(2)).or_else(|| caps.get(3)) {
+                now.format(&translate_date_spec(fmt.as_str())).to_string()
+            } else {
+                date_str.clone()
+            }
+        }).to_string();
+    }
+    if let Ok(re_datetime) = Regex::new(r#"\[DATETIME(?:\s+FORMAT="([^"]*)")?\]"#) {
+        current_text = re_datetime.replace_all(&current_text, |caps: &regex::Captures| {
+            if let Some(fmt) = caps.get(1) {
+                now.format(&translate_date_spec(fmt.as_str())).to_string()
+            } else {
+                datetime_str.clone()
+            }
+        }).to_string();
+    }
+
+    // 7. ArsClip [RANDOM:min:max]
+    if let Ok(re_rand) = Regex::new(r#"\[RANDOM:(\d+):(\d+)\]"#) {
+        current_text = re_rand.replace_all(&current_text, |caps: &regex::Captures| {
+            let min: i64 = caps[1].parse().unwrap_or(0);
+            let max: i64 = caps[2].parse().unwrap_or(100);
+            generate_random_range(min, max).to_string()
+        }).to_string();
+    }
+
+    // 8. Handlebars {{...}} tokens resolution
+    let mut scan = current_text.chars().peekable();
+    let mut token_buf = String::new();
+    let mut in_token = false;
+    let mut tokens_to_replace = Vec::new();
+
+    while let Some(c) = scan.next() {
+        if !in_token {
+            if c == '{' && scan.peek() == Some(&'{') {
+                scan.next();
+                in_token = true;
+                token_buf.clear();
+            }
+        } else if c == '}' && scan.peek() == Some(&'}') {
+            scan.next();
+            in_token = false;
+            tokens_to_replace.push(token_buf.clone());
+            token_buf.clear();
+        } else {
+            token_buf.push(c);
+        }
+    }
+
+    let mut pop_cursor = 0;
+
+    for raw_token in tokens_to_replace {
+        let full_pattern = format!("{{{{{}}}}}", raw_token);
+        if let Some(spec) = parse_variable_spec(&raw_token) {
+            let lower_name = spec.name.to_lowercase();
+            let is_pop = lower_name == "popclip";
+            let base_val = if is_pop {
+                let val = queue.get(pop_cursor).cloned().unwrap_or_default();
+                pop_cursor += 1;
+                Some(val)
+            } else if let Some(idx_str) = lower_name.strip_prefix("clip:") {
+                let idx = idx_str.trim().parse::<usize>().unwrap_or(0);
+                Some(queue.get(idx).cloned().unwrap_or_default())
+            } else if let Some(rand_spec) = lower_name.strip_prefix("random:") {
+                let parts: Vec<&str> = rand_spec.splitn(2, ':').collect();
+                let min: i64 = parts.first().and_then(|p| p.parse().ok()).unwrap_or(1);
+                let max: i64 = parts.get(1).and_then(|p| p.parse().ok()).unwrap_or(100);
+                Some(generate_random_range(min, max).to_string())
+            } else {
+                match lower_name.as_str() {
+                    "clipboard" => Some(raw_clipboard.clone()),
+                    "selection" => Some(raw_selection.to_string()),
+                    "date" => Some(date_str.clone()),
+                    "time" => Some(time_str.clone()),
+                    "datetime" => Some(datetime_str.clone()),
+                    "uuid" | "guid" => Some(uuid_str.clone()),
+                    "page_url" | "url" => Some(resolved_url.clone()),
+                    "page_title" | "title" => Some(resolved_title.clone()),
+                    "active_domain" | "domain" => Some(resolved_domain.clone()),
+                    _ => {
+                        variables
+                            .get(&spec.name)
+                            .or_else(|| variables.get(&lower_name))
+                            .cloned()
+                            .or_else(|| spec.default_value.clone())
+                    }
+                }
+            };
+
+            if let Some(val) = base_val {
+                let final_val = if let Some(filt) = &spec.filter {
+                    apply_filter(&val, filt)
+                } else {
+                    val
+                };
+                if is_pop {
+                    current_text = current_text.replacen(&full_pattern, &final_val, 1);
+                } else {
+                    current_text = current_text.replace(&full_pattern, &final_val);
+                }
+            }
+        }
+    }
+
+    // 9. ArsClip legacy tokens and multi-clip bracket references
+    while current_text.contains("[POPCLIP]") {
+        let val = queue.get(pop_cursor).cloned().unwrap_or_default();
+        pop_cursor += 1;
+        current_text = current_text.replacen("[POPCLIP]", &val, 1);
+    }
+
+    if let Ok(re_cb_idx) = Regex::new(r#"\[CLIPBOARD\((\d+)\)\]"#) {
+        current_text = re_cb_idx.replace_all(&current_text, |caps: &regex::Captures| {
+            let idx: usize = caps[1].parse().unwrap_or(0);
+            queue.get(idx).cloned().unwrap_or_default()
+        }).to_string();
+    }
+
+    current_text = current_text.replace("[CLIPBOARD]", &raw_clipboard);
+    current_text = current_text.replace("[SELECTION]", raw_selection);
+    current_text = current_text.replace("[DATE]", &date_str);
+    current_text = current_text.replace("[TIME]", &time_str);
+    current_text = current_text.replace("[DATETIME]", &datetime_str);
+    current_text = current_text.replace("[GUID]", &uuid_str);
+    current_text = current_text.replace("[UUID]", &uuid_str);
+    current_text = current_text.replace("[URL]", &resolved_url);
+    current_text = current_text.replace("[PAGETITLE]", &resolved_title);
+    current_text = current_text.replace("[TITLE]", &resolved_title);
+    current_text = current_text.replace("[DOMAIN]", &resolved_domain);
+    current_text = current_text.replace("[ACTIVEDOMAIN]", &resolved_domain);
+
+    for (k, v) in variables {
+        current_text = current_text.replace(&format!("[PROMPT:{}]", k), v);
+    }
+
+    // Replace ArsClip [PROMPT="..."] and [PROMPTOPTIONS="..."]
+    for spec in extract_variable_specs(template) {
+        if let Some(val) = variables.get(&spec.name).or_else(|| spec.default_value.as_ref()) {
+            let bracketed = format!("[{}]", spec.raw);
+            current_text = current_text.replace(&bracketed, val);
+        }
+    }
+
+    // Write resolved text to any requested [TOTEXTFILE] destinations (never in a preview). A relative
+    // path is never written, and a protected one only once the person confirmed that exact path.
+    for target_path in to_text_files.iter().filter(|_| files == FileAccess::Allowed) {
+        let Some(p) = crate::permissions::writable(db, target_path) else { continue };
+        if let Some(parent) = p.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = std::fs::write(p, &current_text);
+    }
+
+    TemplateResolution {
+        text: current_text,
+        auto_submit,
+        clipboard_only,
+        disable_monitoring,
+        mimic,
+        mimic_delay_ms,
+        file_reads,
+        file_writes: to_text_files,
+    }
+}
+
+/// Helper wrapper preserving the (String, bool) signature for basic resolution
+#[allow(dead_code)]
+pub fn resolve_template_text(
+    template: &str,
+    variables: &HashMap<String, String>,
+    selection: Option<&str>,
+    clip_queue: Option<&[String]>,
+    db: Option<&Database>,
+) -> (String, bool) {
+    let res = resolve_template_context(
+        template,
+        variables,
+        selection,
+        clip_queue,
+        db,
+        None,
+        None,
+        None,
+    );
+    (res.text, res.auto_submit)
+}
+
+
+#[cfg(test)]
+mod secret_detector_tests {
+    use super::is_sensitive_clipboard;
+
+    fn fixtures(kind: &str) -> Vec<String> {
+        let raw: serde_json::Value =
+            serde_json::from_str(include_str!("../../src/shared/secretFixtures.json")).unwrap();
+        raw[kind].as_array().unwrap().iter().map(|v| v.as_str().unwrap().replace("<>", "")).collect()
+    }
+
+    #[test]
+    fn flags_every_secret_fixture_anywhere_in_the_text() {
+        for s in fixtures("secret") {
+            assert!(is_sensitive_clipboard(&s), "not flagged: {s}");
+        }
+    }
+
+    #[test]
+    fn leaves_every_clean_fixture_alone() {
+        for s in fixtures("clean") {
+            assert!(!is_sensitive_clipboard(&s), "wrongly flagged: {s}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod preview_tests {
+    use super::{preview_template_context, resolve_template_context};
+    use std::collections::HashMap;
+
+    fn directives(dir: &std::path::Path) -> (String, std::path::PathBuf, std::path::PathBuf) {
+        let input = dir.join("in.txt");
+        std::fs::write(&input, "SECRET FILE BODY").unwrap();
+        let output = dir.join("out").join("written.txt");
+        let template = format!("Context: {{{{file:{}}}}} [TOTEXTFILE=\"{}\"] [CLIPBOARDFROMFILE=\"{}\"]", input.display(), output.display(), input.display());
+        (template, input, output)
+    }
+
+    #[test]
+    fn a_preview_reads_and_writes_no_file_and_lists_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let (template, input, output) = directives(dir.path());
+        let res = preview_template_context(&template, &HashMap::new(), None, None, None, None, None, None);
+        assert!(!res.text.contains("SECRET FILE BODY"), "the preview read the file: {}", res.text);
+        assert!(res.text.contains(&format!("[file: {}]", input.display())), "{}", res.text);
+        assert!(!output.exists(), "the preview wrote the file");
+        let input = input.display().to_string();
+        assert_eq!(res.file_reads, vec![input.clone(), input]);
+        assert_eq!(res.file_writes, vec![output.display().to_string()]);
+    }
+
+    #[test]
+    fn using_the_prompt_still_reads_and_writes_its_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let (template, _input, output) = directives(dir.path());
+        let res = resolve_template_context(&template, &HashMap::new(), None, None, None, None, None, None);
+        assert!(res.text.contains("SECRET FILE BODY"));
+        assert!(output.exists(), "use wrote nothing");
+        assert_eq!(res.file_writes, vec![output.display().to_string()]);
+    }
+}
+
+#[cfg(test)]
+mod bare_pipe_filter_tests {
+    use super::resolve_template_context;
+    use std::collections::HashMap;
+
+    fn fill(t: &str, vars: &[(&str, &str)]) -> String {
+        let v: HashMap<String, String> = vars.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        resolve_template_context(t, &v, None, None, None, None, None, None).text
+    }
+
+    #[test]
+    fn a_filter_after_a_default_applies_to_it() {
+        assert_eq!(fill("{{name=ada lovelace|upper}}", &[]), "ADA LOVELACE");
+        assert_eq!(fill("{{name=ada lovelace|upper}}", &[("name", "grace")]), "GRACE");
+        assert_eq!(fill("{{name|upper}}", &[("name", "grace")]), "GRACE");
+        assert_eq!(fill("{{name | upper}}", &[("name", "grace")]), "GRACE", "the spaced form still works");
+    }
+
+    #[test]
+    fn choice_lists_and_unknown_words_are_not_filters() {
+        assert_eq!(fill("{{tone:Concise|Detailed=Detailed}}", &[]), "Detailed");
+        assert_eq!(fill("{{tone:Concise|Upper=Concise}}", &[]), "Concise");
+        assert_eq!(fill("{{greeting=hi|there}}", &[]), "hi|there", "not a filter name: kept as written");
+    }
+
+    #[test]
+    fn a_prompt_token_default_is_used_when_no_answer_is_given() {
+        let t = r#"for [PROMPT="Audience" DEFAULT="engineers"]"#;
+        assert_eq!(super::extract_variable_specs(t)[0].default_value.as_deref(), Some("engineers"));
+        assert_eq!(fill(t, &[]), "for engineers");
+        assert_eq!(fill(t, &[("Audience", "lawyers")]), "for lawyers");
+        assert_eq!(fill(r#"[PROMPT="Audience"]"#, &[("Audience", "lawyers")]), "lawyers");
+        let choice = r#"[PROMPTOPTIONS="Tone" OPTIONS="Short|Long"]"#;
+        assert_eq!(fill(choice, &[("Tone", "Long")]), "Long");
+        assert_eq!(fill(choice, &[]), "Short", "a choice list's first option is its default");
+    }
+}

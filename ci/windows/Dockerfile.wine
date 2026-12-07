@@ -1,0 +1,7 @@
+# Runs the Windows test binaries under Wine. Wine is not Windows: a pass here shows the Windows build of the
+# code behaves, not that the app works on a Windows desktop. Built for linux/amd64, which the binaries need.
+FROM ubuntu:24.04
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends wine wine64 && rm -rf /var/lib/apt/lists/*
+ENV WINEDEBUG=-all WINEPREFIX=/tmp/wine
+WORKDIR /src/src-tauri

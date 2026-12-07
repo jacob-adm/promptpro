@@ -1,0 +1,57 @@
+[package]
+name = "promptpro"
+version = "1.1.1"
+description = "Offline-first macOS & Linux prompt manager with Chrome extension"
+authors = ["Jacob Adm"]
+license = "Apache-2.0"
+repository = "https://github.com/jacob-adm/promptpro"
+edition = "2021"
+rust-version = "1.57"
+
+[build-dependencies]
+tauri-build = { version = "1.5", features = [] }
+
+[dependencies]
+serde_json = "1.0"
+sha2 = "0.10"
+serde = { version = "1.0", features = ["derive"] }
+tauri = { version = "1.5", features = [ "system-tray", "dialog-confirm", "dialog-open", "clipboard", "global-shortcut", "notification", "window-start-dragging" ] }
+tokio = { version = "1.0", features = ["full"] }
+rusqlite = { version = "0.43", features = ["bundled", "chrono"] }
+anyhow = "1.0"
+thiserror = "1.0"
+tracing = "0.1"
+chrono = { version = "0.4", features = ["serde"] }
+uuid = { version = "1.4", features = ["v4", "serde"] }
+arboard = "3.3.0"
+png = "0.17"
+aes-gcm = "0.10.3"
+base64 = "0.21.7"
+rand = "0.8.5"
+zeroize = { version = "1.6", features = ["derive"] }
+dirs-next = "2.0"
+regex = "1.10"
+enigo = "0.2"
+active-win-pos-rs = "0.8"
+
+[lib]
+name = "promptpro_lib"
+path = "src/lib.rs"
+
+[[bin]]
+name = "promptpro"
+path = "src/main.rs"
+
+[[bin]]
+name = "promptpro-host"
+path = "src/bin/promptpro_host.rs"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc = "0.2"
+cocoa = "0.24"
+
+[features]
+custom-protocol = ["tauri/custom-protocol"]
+
+[dev-dependencies]
+tempfile = "3.8"

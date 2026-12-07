@@ -1,0 +1,34 @@
+# Security
+
+PromptPro keeps prompts, clipboard history and settings in a local SQLite database, and inserts
+prompts into other apps and web pages. Its browser extension reaches the desktop app through a
+native messaging helper, `promptpro-host`, over standard input and output.
+
+## What PromptPro does to keep your data contained
+
+- **No network use.** The app opens no network ports and holds no connection to another machine;
+  the end-to-end tests check this on the running app. There is no auto-updater.
+- **The database is private to your account, and not encrypted.** The file and its folder are
+  readable only by your account. Anyone who can read your files as you can read it.
+- **Private clipboard content is not captured.** Capture is off until you turn it on. It skips
+  anything a password manager marks as private, text that looks like a secret such as an API key,
+  and apps you tell it to ignore.
+- **Web pages cannot read your library.** The extension's prompt picker runs in an extension
+  frame, so a page receives only the text you insert. A page cannot message the extension, and the
+  helper accepts only the PromptPro extension.
+- **Prompts that touch files or send by themselves ask first.** A prompt that reads or writes a
+  file, or presses Enter after inserting, runs only after you allow that prompt in the app, and
+  asks again when it changes. An import allows nothing.
+- **Hidden characters are shown.** Before text with invisible characters is inserted, PromptPro
+  marks each one and lets you strip them.
+- **Sign-in and bank sites are left alone.** The extension saves nothing from password manager,
+  bank and sign-in sites, and you can add your own.
+
+The [security audit](docs/security-audit-2026-11.md) lists what was reviewed, each finding and its
+fix, and what was not covered. Release files are not signed or notarized; check a download against
+the SHA-256 sums in the [release notes](RELEASE_NOTES.md).
+
+## Reporting a vulnerability
+
+Please report security problems privately, through GitHub's "Report a vulnerability" button on the
+repository's Security tab. Please do not open a public issue.

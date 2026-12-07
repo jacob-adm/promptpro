@@ -1,0 +1,1568 @@
+use anyhow::Result;
+use chrono::{DateTime, Utc};
+use rusqlite::{Connection, params, OptionalExtension};
+use serde::{Deserialize, Serialize};
+use tauri::AppHandle;
+use uuid::Uuid;
+use std::collections::HashMap;
+use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
+
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
+pub struct Prompt {
+    pub id: String,
+    pub user_id: String,
+    pub text: String,
+    pub category: String,
+    pub context_id: String,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub is_favorite: bool,
+    pub last_used: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct PromptVersion {
+    pub id: String,
+    pub prompt_id: String,
+    pub version_number: i32,
+    pub content: String,
+    pub notes: Option<String>,
+    pub timestamp: DateTime<Utc>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct VersionComparison {
+    pub old_version: PromptVersion,
+    pub new_version: PromptVersion,
+    pub diff: Vec<DiffLine>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct DiffLine {
+    pub line_type: DiffLineType,
+    pub content: String,
+}
+
+#[derive(Debug, Serialize)]
+pub enum DiffLineType {
+    Added,
+    Removed,
+    Unchanged,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Context {
+    pub id: String,
+    pub name: String,
+    pub user_id: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Upsert {
+    Added,
+    Updated,
+    Unchanged,
+}
+
+/// Switches context and inject method while `app` is the frontmost application.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppContext {
+    pub app: String,
+    pub context_id: String,
+    /// "paste", "type" or "clipboard"; validated by the desktop app.
+    pub method: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Library {
+    pub id: String,
+    pub name: String,
+    pub owner_id: String,
+    pub description: Option<String>,
+}
+
+/// A snippet captured from the system clipboard.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct InboxItem {
+    pub id: String,
+    pub text: String,
+    pub source_app: Option<String>,
+    pub created_at: String,
+    pub last_seen: String,
+    pub deleted_at: Option<String>,
+    /// PNG file name (in the Inbox images folder) when the clip is a picture; `text` is then its label.
+    pub image: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[allow(dead_code)]
+pub struct LibraryPrompt {
+    pub id: String,
+    pub library_id: String,
+    pub prompt_id: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Experiment {
+    pub id: String,
+    pub name: String,
+    pub description: Option<String>,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ExperimentVariant {
+    pub id: String,
+    pub experiment_id: String,
+    pub text: String,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ExperimentLog {
+    pub id: String,
+    pub variant_id: String,
+    pub result: String,
+    pub timestamp: DateTime<Utc>,
+}
+
+/// Creates `dir` if needed; on macOS and Linux only its owner may open it (mode 0700), even if it existed before.
+pub fn create_private_dir(dir: &std::path::Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    restrict(dir, 0o700)
+}
+
+/// Creates `file` empty if it is missing, without truncating it; on macOS and Linux only its owner may read or
+/// write it (mode 0600). Done before SQLite opens the file, so it is never readable by others, not even briefly.
+fn create_private_file(file: &std::path::Path) -> std::io::Result<()> {
+    let mut options = std::fs::OpenOptions::new();
+    options.create(true).append(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(file)?;
+    restrict(file, 0o600)
+}
+
+#[cfg(unix)]
+fn restrict(path: &std::path::Path, mode: u32) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
+}
+
+/// Windows keeps the default access list of the user's AppData folder.
+#[cfg(not(unix))]
+fn restrict(_path: &std::path::Path, _mode: u32) -> std::io::Result<()> {
+    Ok(())
+}
+
+pub struct Database {
+    conn: Connection,
+}
+
+impl Database {
+    pub fn default_db_path() -> Result<std::path::PathBuf> {
+        // The same folder as Tauri's app_data_dir: data_dir() is Roaming AppData on Windows,
+        // ~/Library/Application Support on macOS and ~/.local/share on Linux.
+        let app_dir = dirs_next::data_dir()
+            .map(|p| p.join("com.promptpro.dev"))
+            .ok_or_else(|| anyhow::anyhow!("Failed to determine app data directory"))?;
+
+        create_private_dir(&app_dir)?;
+        Ok(app_dir.join("promptpro.db"))
+    }
+
+    pub fn init_tables(conn: &Connection) -> Result<()> {
+        // Create tables if they don't exist
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS contexts (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                user_id TEXT NOT NULL
+            )",
+            [],
+        )?;
+
+        conn.execute(
+            "INSERT OR IGNORE INTO contexts (id, name, user_id) VALUES ('default', 'Default Context', 'local')",
+            [],
+        )?;
+
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS prompts (
+                id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL,
+                text TEXT NOT NULL,
+                category TEXT NOT NULL,
+                context_id TEXT NOT NULL,
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                is_favorite BOOLEAN DEFAULT 0,
+                last_used DATETIME,
+                FOREIGN KEY (context_id) REFERENCES contexts(id)
+            )",
+            [],
+        )?;
+
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS prompt_versions (
+                id TEXT PRIMARY KEY,
+                prompt_id TEXT NOT NULL,
+                version_number INTEGER NOT NULL,
+                content TEXT NOT NULL,
+                notes TEXT,
+                timestamp DATETIME NOT NULL,
+                FOREIGN KEY (prompt_id) REFERENCES prompts(id)
+            )",
+            [],
+        )?;
+
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS libraries (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                owner_id TEXT NOT NULL,
+                description TEXT,
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                encryption_key TEXT
+            )",
+            [],
+        )?;
+        let has_description: bool = conn
+            .prepare("SELECT 1 FROM pragma_table_info('libraries') WHERE name = 'description'")?
+            .exists([])?;
+        if !has_description {
+            conn.execute("ALTER TABLE libraries ADD COLUMN description TEXT", [])?;
+        }
+
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS shared_libraries (
+                library_id TEXT NOT NULL,
+                shared_with TEXT NOT NULL,
+                permission TEXT NOT NULL,
+                encryption_key TEXT,
+                PRIMARY KEY (library_id, shared_with),
+                FOREIGN KEY (library_id) REFERENCES libraries(id)
+            )",
+            [],
+        )?;
+
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS library_prompts (
+                id TEXT PRIMARY KEY,
+                library_id TEXT NOT NULL,
+                prompt_id TEXT NOT NULL,
+                FOREIGN KEY (library_id) REFERENCES libraries(id),
+                FOREIGN KEY (prompt_id) REFERENCES prompts(id)
+            )",
+            [],
+        )?;
+
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS inbox (
+                id TEXT PRIMARY KEY,
+                text TEXT NOT NULL UNIQUE,
+                source_app TEXT,
+                created_at TEXT NOT NULL,
+                last_seen TEXT NOT NULL,
+                deleted_at TEXT
+            )",
+            [],
+        )?;
+        let has_image: bool = conn
+            .prepare("SELECT 1 FROM pragma_table_info('inbox') WHERE name = 'image'")?
+            .exists([])?;
+        if !has_image {
+            conn.execute("ALTER TABLE inbox ADD COLUMN image TEXT", [])?;
+        }
+
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS experiments (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                description TEXT,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS experiment_variants (
+                id TEXT PRIMARY KEY,
+                experiment_id TEXT NOT NULL REFERENCES experiments(id),
+                text TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS experiment_logs (
+                id TEXT PRIMARY KEY,
+                variant_id TEXT NOT NULL REFERENCES experiment_variants(id),
+                result TEXT NOT NULL,
+                timestamp TEXT NOT NULL
+            );",
+        )?;
+
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+            [],
+        )?;
+
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS prompt_hotkeys (
+                prompt_id TEXT PRIMARY KEY,
+                accelerator TEXT NOT NULL UNIQUE,
+                FOREIGN KEY (prompt_id) REFERENCES prompts(id)
+            )",
+            [],
+        )?;
+
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS app_contexts (
+                app TEXT PRIMARY KEY COLLATE NOCASE,
+                context_id TEXT NOT NULL,
+                method TEXT NOT NULL,
+                FOREIGN KEY (context_id) REFERENCES contexts(id)
+            )",
+            [],
+        )?;
+
+        Ok(())
+    }
+
+    /// Records a captured snippet. Copying the same text again moves it back to the top
+    /// (and out of the trash) instead of adding a duplicate.
+    pub fn capture_inbox(&self, text: &str, source_app: Option<&str>) -> Result<()> {
+        let now = chrono::Utc::now().to_rfc3339();
+        self.conn.execute(
+            "INSERT INTO inbox (id, text, source_app, created_at, last_seen) VALUES (?1, ?2, ?3, ?4, ?4)
+             ON CONFLICT(text) DO UPDATE SET last_seen = excluded.last_seen,
+                 source_app = excluded.source_app, deleted_at = NULL",
+            params![uuid::Uuid::new_v4().to_string(), text, source_app, now],
+        )?;
+        Ok(())
+    }
+
+    /// Records a captured picture: `label` is its unique, readable text; `image` the PNG file name.
+    pub fn capture_inbox_image(&self, label: &str, image: &str, source_app: Option<&str>) -> Result<()> {
+        let now = chrono::Utc::now().to_rfc3339();
+        self.conn.execute(
+            "INSERT INTO inbox (id, text, source_app, created_at, last_seen, image) VALUES (?1, ?2, ?3, ?4, ?4, ?5)
+             ON CONFLICT(text) DO UPDATE SET last_seen = excluded.last_seen,
+                 source_app = excluded.source_app, deleted_at = NULL, image = excluded.image",
+            params![uuid::Uuid::new_v4().to_string(), label, source_app, now, image],
+        )?;
+        Ok(())
+    }
+
+    /// Image files still referenced by an Inbox item (live or in the trash).
+    pub fn inbox_image_files(&self) -> Result<std::collections::HashSet<String>> {
+        let mut stmt = self.conn.prepare("SELECT image FROM inbox WHERE image IS NOT NULL")?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+        rows.collect::<Result<_, _>>().map_err(Into::into)
+    }
+
+    /// Live items (newest first), or the trash (most recently deleted first).
+    pub fn list_inbox(&self, trash: bool, limit: i64) -> Result<Vec<InboxItem>> {
+        let sql = if trash {
+            "SELECT id, text, source_app, created_at, last_seen, deleted_at, image FROM inbox
+             WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC, rowid DESC LIMIT ?1"
+        } else {
+            "SELECT id, text, source_app, created_at, last_seen, deleted_at, image FROM inbox
+             WHERE deleted_at IS NULL ORDER BY last_seen DESC, rowid DESC LIMIT ?1"
+        };
+        let mut stmt = self.conn.prepare(sql)?;
+        let rows = stmt.query_map(params![limit], |row| {
+            Ok(InboxItem {
+                id: row.get(0)?,
+                text: row.get(1)?,
+                source_app: row.get(2)?,
+                created_at: row.get(3)?,
+                last_seen: row.get(4)?,
+                deleted_at: row.get(5)?,
+                image: row.get(6)?,
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
+    pub fn get_inbox_item(&self, id: &str) -> Result<Option<InboxItem>> {
+        let mut items = self.list_inbox(false, i64::MAX)?;
+        items.extend(self.list_inbox(true, i64::MAX)?);
+        Ok(items.into_iter().find(|i| i.id == id))
+    }
+
+    /// Moves an item to the trash (`true`) or restores it (`false`). Errors if the id is unknown.
+    pub fn set_inbox_deleted(&self, id: &str, deleted: bool) -> Result<()> {
+        let at = deleted.then(|| chrono::Utc::now().to_rfc3339());
+        let n = self.conn.execute("UPDATE inbox SET deleted_at = ?1 WHERE id = ?2", params![at, id])?;
+        anyhow::ensure!(n == 1, "inbox item {id} not found");
+        Ok(())
+    }
+
+    pub fn empty_inbox_trash(&self) -> Result<usize> {
+        Ok(self.conn.execute("DELETE FROM inbox WHERE deleted_at IS NOT NULL", [])?)
+    }
+
+    /// Keeps at most `max_live` live items (overflow goes to the trash, oldest first) and
+    /// `max_trash` trashed items (overflow is deleted).
+    pub fn trim_inbox(&self, max_live: i64, max_trash: i64) -> Result<()> {
+        let now = chrono::Utc::now().to_rfc3339();
+        self.conn.execute(
+            "UPDATE inbox SET deleted_at = ?1 WHERE deleted_at IS NULL AND id NOT IN
+             (SELECT id FROM inbox WHERE deleted_at IS NULL ORDER BY last_seen DESC, rowid DESC LIMIT ?2)",
+            params![now, max_live],
+        )?;
+        self.conn.execute(
+            "DELETE FROM inbox WHERE deleted_at IS NOT NULL AND id NOT IN
+             (SELECT id FROM inbox WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC, rowid DESC LIMIT ?1)",
+            params![max_trash],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_setting(&self, key: &str) -> Result<Option<String>> {
+        let mut stmt = self.conn.prepare("SELECT value FROM settings WHERE key = ?1")?;
+        let mut rows = stmt.query(params![key])?;
+        Ok(match rows.next()? {
+            Some(row) => Some(row.get(0)?),
+            None => None,
+        })
+    }
+
+    pub fn set_setting(&self, key: &str, value: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO settings (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![key, value],
+        )?;
+        Ok(())
+    }
+
+    /// All per-prompt global hotkeys as (prompt_id, accelerator).
+    pub fn get_prompt_hotkeys(&self) -> Result<Vec<(String, String)>> {
+        let mut stmt = self.conn.prepare("SELECT prompt_id, accelerator FROM prompt_hotkeys ORDER BY accelerator")?;
+        let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
+    /// Sets or clears (None) a prompt's hotkey. Fails if another prompt already uses the accelerator.
+    pub fn set_prompt_hotkey(&self, prompt_id: &str, accelerator: Option<&str>) -> Result<()> {
+        match accelerator {
+            Some(acc) => self.conn.execute(
+                "INSERT INTO prompt_hotkeys (prompt_id, accelerator) VALUES (?1, ?2)
+                 ON CONFLICT(prompt_id) DO UPDATE SET accelerator = excluded.accelerator",
+                params![prompt_id, acc],
+            )?,
+            None => self.conn.execute("DELETE FROM prompt_hotkeys WHERE prompt_id = ?", params![prompt_id])?,
+        };
+        Ok(())
+    }
+
+    pub fn get_app_contexts(&self) -> Result<Vec<AppContext>> {
+        let mut stmt = self.conn.prepare("SELECT app, context_id, method FROM app_contexts ORDER BY app COLLATE NOCASE")?;
+        let rows = stmt.query_map([], |r| Ok(AppContext { app: r.get(0)?, context_id: r.get(1)?, method: r.get(2)? }))?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
+    /// The rule for an app, matched case-insensitively and ignoring surrounding spaces.
+    pub fn find_app_context(&self, app: &str) -> Result<Option<AppContext>> {
+        self.conn
+            .query_row(
+                "SELECT app, context_id, method FROM app_contexts WHERE app = ?1 COLLATE NOCASE",
+                params![app.trim()],
+                |r| Ok(AppContext { app: r.get(0)?, context_id: r.get(1)?, method: r.get(2)? }),
+            )
+            .optional()
+            .map_err(Into::into)
+    }
+
+    /// Adds or replaces the rule for `rule.app` (one rule per app, case-insensitive).
+    pub fn set_app_context(&self, rule: &AppContext) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO app_contexts (app, context_id, method) VALUES (?1, ?2, ?3)
+             ON CONFLICT(app) DO UPDATE SET app = excluded.app, context_id = excluded.context_id, method = excluded.method",
+            params![rule.app.trim(), rule.context_id, rule.method],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_app_context(&self, app: &str) -> Result<bool> {
+        Ok(self.conn.execute("DELETE FROM app_contexts WHERE app = ?1 COLLATE NOCASE", params![app.trim()])? > 0)
+    }
+
+    /// Opens (or creates) the database at `db_path`; on macOS and Linux only its owner may read or write the file.
+    pub fn from_path(db_path: std::path::PathBuf) -> Result<Self> {
+        create_private_file(&db_path)?;
+        let conn = Connection::open(db_path)?;
+        Self::init_tables(&conn)?;
+        Ok(Self { conn })
+    }
+
+    pub fn open_default() -> Result<Self> {
+        let db_path = Self::default_db_path()?;
+        Self::from_path(db_path)
+    }
+
+    pub fn new(app_handle: &AppHandle) -> Result<Self> {
+        let app_dir = app_handle
+            .path_resolver()
+            .app_data_dir()
+            .or_else(|| Self::default_db_path().ok().and_then(|p| p.parent().map(|d| d.to_path_buf())))
+            .ok_or_else(|| anyhow::anyhow!("Failed to get app data directory"))?;
+        create_private_dir(&app_dir)?;
+
+        let db_path = app_dir.join("promptpro.db");
+        Self::from_path(db_path)
+    }
+
+    /// Writes a consistent copy of the whole database to `path`, which must not exist yet.
+    /// Like the database itself, the copy is readable only by its owner on macOS and Linux.
+    pub fn vacuum_into(&self, path: &std::path::Path) -> Result<()> {
+        self.conn.execute("VACUUM INTO ?1", params![path.to_string_lossy()])?;
+        restrict(path, 0o600)?;
+        Ok(())
+    }
+
+    /// Inserts `prompt`, or overwrites the stored one only if `prompt` was edited more recently.
+    pub fn upsert_prompt_if_newer(&self, prompt: &Prompt) -> Result<Upsert> {
+        let stored: Option<DateTime<Utc>> = self
+            .conn
+            .query_row("SELECT updated_at FROM prompts WHERE id = ?1", params![prompt.id], |r| r.get(0))
+            .optional()?;
+        match stored {
+            None => {
+                self.create_prompt(prompt)?;
+                Ok(Upsert::Added)
+            }
+            Some(at) if prompt.updated_at > at => {
+                self.conn.execute(
+                    "UPDATE prompts SET text = ?2, category = ?3, context_id = ?4, updated_at = ?5, is_favorite = ?6 WHERE id = ?1",
+                    params![prompt.id, prompt.text, prompt.category, prompt.context_id, prompt.updated_at, prompt.is_favorite],
+                )?;
+                Ok(Upsert::Updated)
+            }
+            Some(_) => Ok(Upsert::Unchanged),
+        }
+    }
+
+    pub fn get_contexts(&self) -> Result<Vec<Context>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, name, user_id FROM contexts ORDER BY name",
+        )?;
+
+        let contexts = stmt.query_map([], |row| {
+            Ok(Context {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                user_id: row.get(2)?,
+            })
+        })?;
+
+        contexts.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
+    pub fn create_context(&self, context: &Context) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO contexts (id, name, user_id) VALUES (?1, ?2, ?3)",
+            params![context.id, context.name, context.user_id],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_prompts_by_context(&self, context_id: &str) -> Result<Vec<Prompt>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, user_id, text, category, context_id, created_at, updated_at, is_favorite, last_used 
+             FROM prompts 
+             WHERE context_id = ?1 
+             ORDER BY updated_at DESC",
+        )?;
+
+        let prompts = stmt.query_map(params![context_id], |row| {
+            Ok(Prompt {
+                id: row.get(0)?,
+                user_id: row.get(1)?,
+                text: row.get(2)?,
+                category: row.get(3)?,
+                context_id: row.get(4)?,
+                created_at: row.get(5)?,
+                updated_at: row.get(6)?,
+                is_favorite: row.get(7)?,
+                last_used: row.get(8)?,
+            })
+        })?;
+
+        prompts.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
+    pub fn get_prompts(&self) -> Result<Vec<Prompt>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, user_id, text, category, context_id, created_at, updated_at, is_favorite, last_used 
+             FROM prompts 
+             ORDER BY updated_at DESC",
+        )?;
+
+        let prompts = stmt.query_map([], |row| {
+            Ok(Prompt {
+                id: row.get(0)?,
+                user_id: row.get(1)?,
+                text: row.get(2)?,
+                category: row.get(3)?,
+                context_id: row.get(4)?,
+                created_at: row.get(5)?,
+                updated_at: row.get(6)?,
+                is_favorite: row.get(7)?,
+                last_used: row.get(8)?,
+            })
+        })?;
+
+        prompts.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
+    pub fn delete_prompt(&self, prompt_id: &str) -> Result<()> {
+        self.conn.execute("DELETE FROM prompt_versions WHERE prompt_id = ?", params![prompt_id])?;
+        self.conn.execute("DELETE FROM library_prompts WHERE prompt_id = ?", params![prompt_id])?;
+        self.conn.execute("DELETE FROM prompt_hotkeys WHERE prompt_id = ?", params![prompt_id])?;
+        self.conn.execute("DELETE FROM prompts WHERE id = ?", params![prompt_id])?;
+        Ok(())
+    }
+
+    pub fn create_prompt(&self, prompt: &Prompt) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO prompts (id, user_id, text, category, context_id, created_at, updated_at, is_favorite, last_used)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![
+                prompt.id,
+                prompt.user_id,
+                prompt.text,
+                prompt.category,
+                prompt.context_id,
+                prompt.created_at,
+                prompt.updated_at,
+                prompt.is_favorite,
+                prompt.last_used,
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn update_prompt(&self, prompt: &Prompt) -> Result<()> {
+        self.conn.execute(
+            "UPDATE prompts 
+             SET text = ?1, category = ?2, context_id = ?3, updated_at = ?4 
+             WHERE id = ?5",
+            params![
+                prompt.text,
+                prompt.category,
+                prompt.context_id,
+                prompt.updated_at,
+                prompt.id,
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_prompt_versions(&self, prompt_id: &str) -> Result<Vec<PromptVersion>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, prompt_id, version_number, content, notes, timestamp 
+             FROM prompt_versions 
+             WHERE prompt_id = ?1 
+             ORDER BY version_number DESC",
+        )?;
+
+        let versions = stmt.query_map(params![prompt_id], |row| {
+            Ok(PromptVersion {
+                id: row.get(0)?,
+                prompt_id: row.get(1)?,
+                version_number: row.get(2)?,
+                content: row.get(3)?,
+                notes: row.get(4)?,
+                timestamp: row.get(5)?,
+            })
+        })?;
+
+        versions.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
+    pub fn create_prompt_version(&self, version: &PromptVersion) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO prompt_versions (id, prompt_id, version_number, content, notes, timestamp) 
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                version.id,
+                version.prompt_id,
+                version.version_number,
+                version.content,
+                version.notes,
+                version.timestamp,
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_latest_version_number(&self, prompt_id: &str) -> Result<i32> {
+        let mut stmt = self.conn.prepare(
+            "SELECT MAX(version_number) FROM prompt_versions WHERE prompt_id = ?1",
+        )?;
+        // MAX over no rows is NULL: a prompt without checkpoints is at version 0.
+        let version_number: Option<i32> = stmt.query_row(params![prompt_id], |row| row.get(0))?;
+        Ok(version_number.unwrap_or(0))
+    }
+
+    pub fn get_version_comparison(
+        &self,
+        prompt_id: &str,
+        old_version_id: &str,
+        new_version_id: &str,
+    ) -> Result<VersionComparison> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, prompt_id, version_number, content, notes, timestamp 
+             FROM prompt_versions 
+             WHERE prompt_id = ?1 AND id IN (?2, ?3)",
+        )?;
+
+        let versions = stmt.query_map(params![prompt_id, old_version_id, new_version_id], |row| {
+            Ok(PromptVersion {
+                id: row.get(0)?,
+                prompt_id: row.get(1)?,
+                version_number: row.get(2)?,
+                content: row.get(3)?,
+                notes: row.get(4)?,
+                timestamp: row.get(5)?,
+            })
+        })?;
+
+        let versions: Vec<PromptVersion> = versions.collect::<Result<Vec<_>, _>>()?;
+        if versions.len() != 2 {
+            return Err(anyhow::anyhow!("Failed to find both versions"));
+        }
+
+        let (old_version, new_version) = if versions[0].version_number < versions[1].version_number {
+            (&versions[0], &versions[1])
+        } else {
+            (&versions[1], &versions[0])
+        };
+
+        let diff = compute_diff(&old_version.content, &new_version.content);
+
+        Ok(VersionComparison {
+            old_version: old_version.clone(),
+            new_version: new_version.clone(),
+            diff,
+        })
+    }
+
+    pub fn get_libraries(&self) -> Result<Vec<Library>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, name, owner_id, description FROM libraries ORDER BY name",
+        )?;
+
+        let libraries = stmt.query_map([], |row| {
+            Ok(Library {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                owner_id: row.get(2)?,
+                description: row.get(3)?,
+            })
+        })?;
+
+        libraries.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
+    pub fn create_library(&self, library: &Library) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO libraries (id, name, owner_id, description) VALUES (?1, ?2, ?3, ?4)",
+            params![library.id, library.name, library.owner_id, library.description],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_library_prompts(&self, library_id: &str) -> Result<Vec<Prompt>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT p.id, p.user_id, p.text, p.category, p.context_id, p.created_at, p.updated_at, p.is_favorite, p.last_used 
+             FROM prompts p
+             INNER JOIN library_prompts lp ON p.id = lp.prompt_id
+             WHERE lp.library_id = ?1
+             ORDER BY p.updated_at DESC",
+        )?;
+
+        let prompts = stmt.query_map(params![library_id], |row| {
+            Ok(Prompt {
+                id: row.get(0)?,
+                user_id: row.get(1)?,
+                text: row.get(2)?,
+                category: row.get(3)?,
+                context_id: row.get(4)?,
+                created_at: row.get(5)?,
+                updated_at: row.get(6)?,
+                is_favorite: row.get(7)?,
+                last_used: row.get(8)?,
+            })
+        })?;
+
+        prompts.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
+    pub fn add_prompt_to_library(&self, library_id: &str, prompt_id: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO library_prompts (id, library_id, prompt_id) VALUES (?1, ?2, ?3)",
+            params![Uuid::new_v4().to_string(), library_id, prompt_id],
+        )?;
+        Ok(())
+    }
+
+    pub fn remove_prompt_from_library(&self, library_id: &str, prompt_id: &str) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM library_prompts WHERE library_id = ?1 AND prompt_id = ?2",
+            params![library_id, prompt_id],
+        )?;
+        Ok(())
+    }
+
+    pub fn share_library(
+        &self,
+        library_id: &str,
+        shared_with: &str,
+        permission: &str,
+    ) -> Result<()> {
+        let conn = &self.conn;
+        conn.execute(
+            "INSERT INTO shared_libraries (id, library_id, shared_with, permission) VALUES (?, ?, ?, ?)",
+            params![
+                Uuid::new_v4().to_string(),
+                library_id,
+                shared_with,
+                permission
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn revoke_library_access(
+        &self,
+        library_id: &str,
+        shared_with: &str,
+    ) -> Result<()> {
+        let conn = &self.conn;
+        conn.execute(
+            "DELETE FROM shared_libraries WHERE library_id = ? AND shared_with = ?",
+            params![library_id, shared_with],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_shared_libraries(&self, user_id: &str) -> Result<Vec<Library>> {
+        let conn = &self.conn;
+        let mut stmt = conn.prepare(
+            "SELECT l.* FROM libraries l
+            INNER JOIN shared_libraries sl ON l.id = sl.library_id
+            WHERE sl.shared_with = ?"
+        )?;
+        
+        let libraries = stmt.query_map(params![user_id], |row| {
+            Ok(Library {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                owner_id: row.get(2)?,
+                description: row.get(3)?,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+
+        Ok(libraries)
+    }
+
+    pub fn get_library_permission(
+        &self,
+        library_id: &str,
+        user_id: &str,
+    ) -> Result<Option<String>> {
+        let conn = &self.conn;
+        let mut stmt = conn.prepare(
+            "SELECT permission FROM shared_libraries
+            WHERE library_id = ? AND shared_with = ?"
+        )?;
+        
+        let permission = stmt.query_row(params![library_id, user_id], |row| {
+            row.get::<_, String>(0)
+        }).optional()?;
+
+        Ok(permission)
+    }
+
+    pub fn get_last_used_prompt(&self) -> Result<Option<Prompt>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, user_id, text, category, context_id, created_at, updated_at, is_favorite, last_used 
+             FROM prompts 
+             ORDER BY COALESCE(last_used, updated_at) DESC 
+             LIMIT 1"
+        )?;
+
+        let prompt = stmt.query_row([], |row| {
+            Ok(Prompt {
+                id: row.get(0)?,
+                user_id: row.get(1)?,
+                text: row.get(2)?,
+                category: row.get(3)?,
+                context_id: row.get(4)?,
+                created_at: row.get(5)?,
+                updated_at: row.get(6)?,
+                is_favorite: row.get(7)?,
+                last_used: row.get(8)?,
+            })
+        }).optional()?;
+
+        Ok(prompt)
+    }
+
+    pub fn create_experiment(&self, experiment: &Experiment) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO experiments (id, name, description, created_at) VALUES (?1, ?2, ?3, ?4)",
+            params![
+                experiment.id,
+                experiment.name,
+                experiment.description,
+                experiment.created_at,
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_experiments(&self) -> Result<Vec<Experiment>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, name, description, created_at FROM experiments ORDER BY created_at DESC",
+        )?;
+
+        let experiments = stmt.query_map([], |row| {
+            Ok(Experiment {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                description: row.get(2)?,
+                created_at: row.get(3)?,
+            })
+        })?;
+
+        experiments.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
+    pub fn add_variant_to_experiment(
+        &self,
+        experiment_id: &str,
+        text: &str,
+    ) -> Result<ExperimentVariant> {
+        let variant = ExperimentVariant {
+            id: Uuid::new_v4().to_string(),
+            experiment_id: experiment_id.to_string(),
+            text: text.to_string(),
+            created_at: Utc::now(),
+        };
+        self.conn.execute(
+            "INSERT INTO experiment_variants (id, experiment_id, text, created_at) VALUES (?1, ?2, ?3, ?4)",
+            params![variant.id, variant.experiment_id, variant.text, variant.created_at],
+        )?;
+        Ok(variant)
+    }
+
+    pub fn get_experiment_variants(&self, experiment_id: &str) -> Result<Vec<ExperimentVariant>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, experiment_id, text, created_at FROM experiment_variants WHERE experiment_id = ?1 ORDER BY created_at",
+        )?;
+
+        let variants = stmt.query_map(params![experiment_id], |row| {
+            Ok(ExperimentVariant {
+                id: row.get(0)?,
+                experiment_id: row.get(1)?,
+                text: row.get(2)?,
+                created_at: row.get(3)?,
+            })
+        })?;
+
+        variants.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
+    pub fn log_experiment_result(&self, log: &ExperimentLog) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO experiment_logs (id, variant_id, result, timestamp) VALUES (?1, ?2, ?3, ?4)",
+            params![log.id, log.variant_id, log.result, log.timestamp],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_experiment_results(&self, experiment_id: &str) -> Result<Vec<ExperimentLog>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT l.id, l.variant_id, l.result, l.timestamp 
+             FROM experiment_logs l
+             INNER JOIN experiment_variants v ON l.variant_id = v.id
+             WHERE v.experiment_id = ?1
+             ORDER BY l.timestamp DESC",
+        )?;
+
+        let logs = stmt.query_map(params![experiment_id], |row| {
+            Ok(ExperimentLog {
+                id: row.get(0)?,
+                variant_id: row.get(1)?,
+                result: row.get(2)?,
+                timestamp: row.get(3)?,
+            })
+        })?;
+
+        logs.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
+    /// Result counts per variant: (variant_id, result, count), variants in creation order.
+    pub fn get_experiment_stats(&self, experiment_id: &str) -> Result<Vec<(String, String, i32)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT v.id, l.result, COUNT(*) as count
+             FROM experiment_logs l
+             INNER JOIN experiment_variants v ON l.variant_id = v.id
+             WHERE v.experiment_id = ?1
+             GROUP BY v.id, l.result
+             ORDER BY v.created_at, v.id, count DESC, l.result",
+        )?;
+
+        let stats = stmt.query_map(params![experiment_id], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, i32>(2)?))
+        })?;
+
+        stats.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
+    pub fn get_library_permissions(&self) -> Result<HashMap<String, String>> {
+        let conn = &self.conn;
+        let mut permissions = HashMap::new();
+
+        // Get all libraries
+        let mut stmt = conn.prepare("SELECT id, owner_id FROM libraries")?;
+        let libraries = stmt.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+
+        for library in libraries {
+            let (id, _owner_id) = library?;
+            permissions.insert(id.clone(), "owner".to_string());
+
+            // Get shared permissions
+            let mut shared_stmt = conn.prepare(
+                "SELECT shared_with, permission FROM shared_libraries WHERE library_id = ?"
+            )?;
+            let shared = shared_stmt.query_map(params![id], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?;
+
+            for shared_result in shared {
+                let (shared_with, permission) = shared_result?;
+                permissions.insert(format!("{}:{}", id, shared_with), permission);
+            }
+        }
+
+        Ok(permissions)
+    }
+
+    pub fn store_library_encryption_key(&self, library_id: &str, key: &[u8]) -> Result<()> {
+        let key_str = BASE64.encode(key);
+        self.conn.execute(
+            "UPDATE libraries SET encryption_key = ? WHERE id = ?",
+            params![key_str, library_id],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_library_encryption_key(&self, library_id: &str) -> Result<Option<Vec<u8>>> {
+        let key_str: Option<String> = self.conn.query_row(
+            "SELECT encryption_key FROM libraries WHERE id = ?",
+            params![library_id],
+            |row| row.get(0),
+        ).optional()?;
+
+        Ok(key_str.map(|s| BASE64.decode(s).unwrap()))
+    }
+
+    pub fn store_shared_library_encryption_key(
+        &self,
+        library_id: &str,
+        shared_with: &str,
+        key: &[u8],
+    ) -> Result<()> {
+        let key_str = BASE64.encode(key);
+        self.conn.execute(
+            "UPDATE shared_libraries SET encryption_key = ? WHERE library_id = ? AND shared_with = ?",
+            params![key_str, library_id, shared_with],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_shared_library_encryption_key(
+        &self,
+        library_id: &str,
+        shared_with: &str,
+    ) -> Result<Option<Vec<u8>>> {
+        let key_str: Option<String> = self.conn.query_row(
+            "SELECT encryption_key FROM shared_libraries WHERE library_id = ? AND shared_with = ?",
+            params![library_id, shared_with],
+            |row| row.get(0),
+        ).optional()?;
+
+        Ok(key_str.map(|s| BASE64.decode(s).unwrap()))
+    }
+
+    pub fn update_last_used(&self, prompt_id: &str) -> Result<()> {
+        let conn = &self.conn;
+        conn.execute(
+            "UPDATE prompts SET last_used = CURRENT_TIMESTAMP WHERE id = ?",
+            params![prompt_id],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_recent_prompts(&self, limit: i64) -> Result<Vec<Prompt>> {
+        let conn = &self.conn;
+        let mut stmt = conn.prepare(
+            "SELECT id, user_id, text, category, context_id, created_at, updated_at, is_favorite, last_used
+            FROM prompts
+            WHERE last_used IS NOT NULL
+            ORDER BY last_used DESC
+            LIMIT ?"
+        )?;
+        
+        let prompts = stmt.query_map(params![limit], |row| {
+            Ok(Prompt {
+                id: row.get(0)?,
+                user_id: row.get(1)?,
+                text: row.get(2)?,
+                category: row.get(3)?,
+                context_id: row.get(4)?,
+                created_at: row.get(5)?,
+                updated_at: row.get(6)?,
+                is_favorite: row.get(7)?,
+                last_used: row.get(8)?,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+
+        Ok(prompts)
+    }
+
+    pub fn get_favorite_prompts(&self) -> Result<Vec<Prompt>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, user_id, text, category, context_id, created_at, updated_at, is_favorite, last_used 
+             FROM prompts 
+             WHERE is_favorite = 1 
+             ORDER BY updated_at DESC"
+        )?;
+        
+        let prompts = stmt.query_map([], |row| {
+            Ok(Prompt {
+                id: row.get(0)?,
+                user_id: row.get(1)?,
+                text: row.get(2)?,
+                category: row.get(3)?,
+                context_id: row.get(4)?,
+                created_at: row.get(5)?,
+                updated_at: row.get(6)?,
+                is_favorite: row.get(7)?,
+                last_used: row.get(8)?,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+
+        Ok(prompts)
+    }
+
+    pub fn toggle_favorite(&self, prompt_id: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE prompts 
+             SET is_favorite = CASE WHEN is_favorite = 1 THEN 0 ELSE 1 END,
+                 updated_at = CURRENT_TIMESTAMP
+             WHERE id = ?",
+            params![prompt_id],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_categories(&self) -> Result<Vec<CategoryWithPrompts>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT DISTINCT category FROM prompts ORDER BY category"
+        )?;
+        
+        let categories = stmt.query_map([], |row| {
+            let category: String = row.get(0)?;
+            Ok(category)
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+
+        let mut result = Vec::new();
+        for category in categories {
+            let mut prompt_stmt = self.conn.prepare(
+                "SELECT id, user_id, text, category, context_id, created_at, updated_at, is_favorite, last_used 
+                 FROM prompts 
+                 WHERE category = ? 
+                 ORDER BY updated_at DESC"
+            )?;
+
+            let prompts = prompt_stmt.query_map(params![&category], |row| {
+                Ok(Prompt {
+                    id: row.get(0)?,
+                    user_id: row.get(1)?,
+                    text: row.get(2)?,
+                    category: row.get(3)?,
+                    context_id: row.get(4)?,
+                    created_at: row.get(5)?,
+                    updated_at: row.get(6)?,
+                    is_favorite: row.get(7)?,
+                    last_used: row.get(8)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+
+            result.push(CategoryWithPrompts {
+                category,
+                prompts,
+            });
+        }
+
+        Ok(result)
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct CategoryWithPrompts {
+    pub category: String,
+    pub prompts: Vec<Prompt>,
+}
+
+fn compute_diff(old_content: &str, new_content: &str) -> Vec<DiffLine> {
+    let old_lines: Vec<&str> = old_content.lines().collect();
+    let new_lines: Vec<&str> = new_content.lines().collect();
+
+    let mut diff = Vec::new();
+    let mut i = 0;
+    let mut j = 0;
+
+    while i < old_lines.len() || j < new_lines.len() {
+        if i < old_lines.len() && j < new_lines.len() && old_lines[i] == new_lines[j] {
+            diff.push(DiffLine {
+                line_type: DiffLineType::Unchanged,
+                content: old_lines[i].to_string(),
+            });
+            i += 1;
+            j += 1;
+        } else if j < new_lines.len() && (i >= old_lines.len() || old_lines[i] != new_lines[j]) {
+            diff.push(DiffLine {
+                line_type: DiffLineType::Added,
+                content: new_lines[j].to_string(),
+            });
+            j += 1;
+        } else {
+            diff.push(DiffLine {
+                line_type: DiffLineType::Removed,
+                content: old_lines[i].to_string(),
+            });
+            i += 1;
+        }
+    }
+
+    diff
+} 
+#[cfg(test)]
+mod experiment_tests {
+    use super::*;
+
+    #[test]
+    fn an_experiment_keeps_its_variants_and_counts_results() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::from_path(dir.path().join("t.db")).unwrap();
+        let exp = Experiment { id: "e1".into(), name: "Greeting".into(), description: None, created_at: Utc::now() };
+        db.create_experiment(&exp).unwrap();
+        assert_eq!(db.get_experiments().unwrap()[0].name, "Greeting");
+
+        let hello = db.add_variant_to_experiment("e1", "Say hello").unwrap();
+        let hi = db.add_variant_to_experiment("e1", "Say hi").unwrap();
+        let texts: Vec<String> = db.get_experiment_variants("e1").unwrap().into_iter().map(|v| v.text).collect();
+        assert_eq!(texts, vec!["Say hello", "Say hi"]);
+
+        for (variant, result) in [(&hello, "win"), (&hi, "loss"), (&hello, "win")] {
+            let log = ExperimentLog { id: Uuid::new_v4().to_string(), variant_id: variant.id.clone(), result: result.into(), timestamp: Utc::now() };
+            db.log_experiment_result(&log).unwrap();
+        }
+        assert_eq!(db.get_experiment_results("e1").unwrap().len(), 3);
+        let stat = |v: &ExperimentVariant, r: &str, n: i32| (v.id.clone(), r.to_string(), n);
+        assert_eq!(db.get_experiment_stats("e1").unwrap(), vec![stat(&hello, "win", 2), stat(&hi, "loss", 1)]);
+    }
+}
+
+#[cfg(test)]
+mod library_tests {
+    use super::*;
+
+    fn library(name: &str) -> Library {
+        Library { id: Uuid::new_v4().to_string(), name: name.into(), owner_id: "default".into(), description: Some("notes".into()) }
+    }
+
+    #[test]
+    fn a_created_library_is_listed_with_its_description() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::from_path(dir.path().join("t.db")).unwrap();
+        db.create_library(&library("Writing")).unwrap();
+        let all = db.get_libraries().unwrap();
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].name, "Writing");
+        assert_eq!(all[0].description.as_deref(), Some("notes"));
+    }
+
+    #[test]
+    fn a_database_from_before_descriptions_gets_the_column() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.db");
+        Connection::open(&path).unwrap().execute_batch(
+            "CREATE TABLE libraries (id TEXT PRIMARY KEY, name TEXT NOT NULL, owner_id TEXT NOT NULL,
+             created_at DATETIME DEFAULT CURRENT_TIMESTAMP, encryption_key TEXT);
+             INSERT INTO libraries (id, name, owner_id) VALUES ('old', 'Old', 'default');").unwrap();
+        let db = Database::from_path(path).unwrap();
+        db.create_library(&library("New")).unwrap();
+        let names: Vec<String> = db.get_libraries().unwrap().into_iter().map(|l| l.name).collect();
+        assert_eq!(names, vec!["New", "Old"]);
+    }
+
+    #[cfg(unix)]
+    fn mode(path: &std::path::Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_database_and_its_folder_are_readable_only_by_their_owner() {
+        let tmp = tempfile::tempdir().unwrap();
+        let folder = tmp.path().join("com.promptpro.dev");
+        create_private_dir(&folder).unwrap();
+        let path = folder.join("promptpro.db");
+        let db = Database::from_path(path.clone()).unwrap();
+        db.create_library(&library("Private")).unwrap();
+        assert_eq!(mode(&folder), 0o700, "data folder");
+        assert_eq!(mode(&path), 0o600, "database file");
+        let backup = folder.join("copy.db");
+        db.vacuum_into(&backup).unwrap();
+        assert_eq!(mode(&backup), 0o600, "backup file");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn opening_a_database_others_could_read_makes_it_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let folder = tmp.path().join("com.promptpro.dev");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let path = folder.join("promptpro.db");
+        Database::from_path(path.clone()).unwrap().create_library(&library("Old")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        create_private_dir(&folder).unwrap();
+        let db = Database::from_path(path.clone()).unwrap();
+        assert_eq!(mode(&folder), 0o700, "data folder");
+        assert_eq!(mode(&path), 0o600, "database file");
+        assert_eq!(db.get_libraries().unwrap()[0].name, "Old", "the existing data is kept");
+    }
+}
+
+#[cfg(test)]
+mod inbox_tests {
+    use super::*;
+
+    fn db() -> (tempfile::TempDir, Database) {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::from_path(dir.path().join("t.db")).unwrap();
+        (dir, db)
+    }
+
+    fn texts(items: Vec<InboxItem>) -> Vec<String> {
+        items.into_iter().map(|i| i.text).collect()
+    }
+
+    #[test]
+    fn recopying_moves_to_top_without_duplicating() {
+        let (_d, db) = db();
+        db.capture_inbox("one", Some("Safari")).unwrap();
+        db.capture_inbox("two", None).unwrap();
+        db.capture_inbox("one", Some("Notes")).unwrap();
+        let live = db.list_inbox(false, 10).unwrap();
+        assert_eq!(texts(live.clone()), vec!["one", "two"]);
+        assert_eq!(live[0].source_app.as_deref(), Some("Notes"));
+    }
+
+    #[test]
+    fn trash_restore_and_recopy_from_trash() {
+        let (_d, db) = db();
+        db.capture_inbox("a", None).unwrap();
+        let id = db.list_inbox(false, 10).unwrap()[0].id.clone();
+        db.set_inbox_deleted(&id, true).unwrap();
+        assert!(db.list_inbox(false, 10).unwrap().is_empty());
+        assert_eq!(texts(db.list_inbox(true, 10).unwrap()), vec!["a"]);
+        db.set_inbox_deleted(&id, false).unwrap();
+        assert_eq!(texts(db.list_inbox(false, 10).unwrap()), vec!["a"]);
+        db.set_inbox_deleted(&id, true).unwrap();
+        db.capture_inbox("a", None).unwrap();
+        assert_eq!(texts(db.list_inbox(false, 10).unwrap()), vec!["a"], "copying it again brings it back");
+        assert!(db.set_inbox_deleted("nope", true).is_err());
+    }
+
+    #[test]
+    fn trim_moves_overflow_to_trash_then_drops_old_trash() {
+        let (_d, db) = db();
+        for t in ["1", "2", "3", "4"] {
+            db.capture_inbox(t, None).unwrap();
+        }
+        db.trim_inbox(2, 1).unwrap();
+        assert_eq!(texts(db.list_inbox(false, 10).unwrap()), vec!["4", "3"]);
+        assert_eq!(db.list_inbox(true, 10).unwrap().len(), 1);
+        assert_eq!(db.empty_inbox_trash().unwrap(), 1);
+    }
+
+    #[test]
+    fn settings_round_trip() {
+        let (_d, db) = db();
+        assert_eq!(db.get_setting("k").unwrap(), None);
+        db.set_setting("k", "v1").unwrap();
+        db.set_setting("k", "v2").unwrap();
+        assert_eq!(db.get_setting("k").unwrap().as_deref(), Some("v2"));
+    }
+}
+
+#[cfg(test)]
+mod hotkey_tests {
+    use super::*;
+
+    fn db_with_prompts(ids: &[&str]) -> (tempfile::TempDir, Database) {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::from_path(dir.path().join("t.db")).unwrap();
+        for id in ids {
+            let now = chrono::Utc::now();
+            db.create_prompt(&Prompt {
+                id: id.to_string(),
+                user_id: "local".into(),
+                text: "t".into(),
+                category: "c".into(),
+                context_id: "default".into(),
+                created_at: now,
+                updated_at: now,
+                is_favorite: false,
+                last_used: None,
+            })
+            .unwrap();
+        }
+        (dir, db)
+    }
+
+    #[test]
+    fn set_replace_clear_and_uniqueness() {
+        let (_dir, db) = db_with_prompts(&["a", "b"]);
+        db.set_prompt_hotkey("a", Some("Alt+1")).unwrap();
+        db.set_prompt_hotkey("a", Some("Alt+2")).unwrap();
+        assert_eq!(db.get_prompt_hotkeys().unwrap(), vec![("a".into(), "Alt+2".into())]);
+        assert!(db.set_prompt_hotkey("b", Some("Alt+2")).is_err(), "one accelerator, one prompt");
+        db.set_prompt_hotkey("a", None).unwrap();
+        assert!(db.get_prompt_hotkeys().unwrap().is_empty());
+    }
+
+    #[test]
+    fn deleting_a_prompt_drops_its_hotkey() {
+        let (_dir, db) = db_with_prompts(&["a"]);
+        db.set_prompt_hotkey("a", Some("Alt+1")).unwrap();
+        db.delete_prompt("a").unwrap();
+        assert!(db.get_prompt_hotkeys().unwrap().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod app_context_tests {
+    use super::*;
+
+    fn rule(app: &str, ctx: &str, method: &str) -> AppContext {
+        AppContext { app: app.into(), context_id: ctx.into(), method: method.into() }
+    }
+
+    #[test]
+    fn rules_match_case_insensitively_and_replace_per_app() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::from_path(dir.path().join("t.db")).unwrap();
+        db.set_app_context(&rule(" Visual Studio Code ", "default", "type")).unwrap();
+        assert_eq!(db.find_app_context("visual studio code").unwrap(), Some(rule("Visual Studio Code", "default", "type")));
+        assert_eq!(db.find_app_context("Safari").unwrap(), None);
+
+        db.set_app_context(&rule("VISUAL STUDIO CODE", "default", "paste")).unwrap();
+        assert_eq!(db.get_app_contexts().unwrap(), vec![rule("VISUAL STUDIO CODE", "default", "paste")], "one rule per app");
+
+        assert!(db.delete_app_context("visual studio code").unwrap());
+        assert!(!db.delete_app_context("visual studio code").unwrap());
+        assert!(db.get_app_contexts().unwrap().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod version_tests {
+    use super::*;
+
+    #[test]
+    fn a_prompt_without_checkpoints_is_at_version_zero() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::from_path(dir.path().join("t.db")).unwrap();
+        assert_eq!(db.get_latest_version_number("no-checkpoints-yet").unwrap(), 0);
+    }
+}
+
+#[cfg(test)]
+mod upgrade_tests {
+    // A database written before the SQLite upgrade still opens, reads back and takes new writes.
+    //
+    // tests/fixtures/pre-upgrade.db was written by the build that used rusqlite 0.29 (bundled SQLite),
+    // through that build's own `Database` code: two prompts (one favourite, with a context, a version,
+    // a last-used time and non-ASCII text), a context, a library holding one prompt, a clip and a setting.
+    use super::*;
+    use chrono::TimeZone;
+
+    fn open_copy() -> (tempfile::TempDir, Database) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("promptpro.db");
+        std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/pre-upgrade.db"), &path).unwrap();
+        let db = Database::from_path(path).unwrap();
+        (dir, db)
+    }
+
+    #[test]
+    fn every_record_written_before_the_upgrade_reads_back_unchanged() {
+        let (_dir, db) = open_copy();
+        let t = |d: u32| Utc.with_ymd_and_hms(2026, 11, d, 9, 30, 0).unwrap();
+
+        let mut prompts = db.get_prompts().unwrap();
+        prompts.sort_by(|a, b| a.id.cmp(&b.id));
+        assert_eq!(prompts.len(), 2);
+        let review = &prompts[1];
+        assert_eq!(review.id, "p-review");
+        assert_eq!(review.text, "Review this diff:\n{{clipboard}} — café 👩‍💻");
+        assert_eq!((review.category.as_str(), review.context_id.as_str()), ("Coding", "ctx-work"));
+        assert_eq!((review.created_at, review.updated_at, review.last_used), (t(1), t(2), Some(t(3))));
+        assert!(review.is_favorite);
+        assert_eq!((prompts[0].id.as_str(), prompts[0].text.as_str(), prompts[0].last_used), ("p-plain", "Summarise in three bullets", None));
+
+        assert!(db.get_contexts().unwrap().iter().any(|c| c.id == "ctx-work" && c.name == "Work"));
+        let versions = db.get_prompt_versions("p-review").unwrap();
+        assert_eq!(versions.len(), 1);
+        assert_eq!((versions[0].content.as_str(), versions[0].notes.as_deref(), versions[0].timestamp), ("Review this diff", Some("first"), t(1)));
+        let library: Vec<String> = db.get_library_prompts("lib-1").unwrap().into_iter().map(|p| p.id).collect();
+        assert_eq!(library, ["p-plain"]);
+        let clips = db.list_inbox(false, 10).unwrap();
+        assert_eq!(clips.len(), 1);
+        assert_eq!((clips[0].text.as_str(), clips[0].source_app.as_deref()), ("Copied text from a page", Some("Firefox")));
+        assert_eq!(db.get_setting("theme").unwrap().as_deref(), Some("dark"));
+    }
+
+    #[test]
+    fn the_upgraded_build_writes_to_a_database_from_before_the_upgrade() {
+        let (_dir, db) = open_copy();
+        let now = Utc::now();
+        db.create_prompt(&Prompt { id: "p-new".into(), user_id: "local".into(), text: "Written after the upgrade".into(),
+            category: "General".into(), context_id: "ctx-work".into(), created_at: now, updated_at: now, is_favorite: false, last_used: None }).unwrap();
+        db.capture_inbox("A clip after the upgrade", None).unwrap();
+        db.set_setting("theme", "light").unwrap();
+        db.update_last_used("p-plain").unwrap();
+
+        assert_eq!(db.get_prompts().unwrap().len(), 3);
+        assert_eq!(db.list_inbox(false, 10).unwrap().len(), 2);
+        assert_eq!(db.get_setting("theme").unwrap().as_deref(), Some("light"));
+        assert!(db.get_prompts().unwrap().iter().find(|p| p.id == "p-plain").unwrap().last_used.is_some());
+    }
+}

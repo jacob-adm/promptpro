@@ -1,0 +1,170 @@
+# PromptPro release notes
+
+PromptPro is an offline-first macOS and Linux prompt manager. Its browser extension, for Chrome and other Chromium browsers and for Firefox, reads and writes the same prompt library.
+
+## v1.1.1 (2026-12-07)
+
+1.1.1 is the first release published from this repository. The files of the earlier versions below were not published here, so the download commands and build links in their sections do not resolve.
+
+### What's new since v1.1.0
+
+- **Linux files.** This release ships a `.deb` and an AppImage for x86_64. The `.deb` now asks for `libxdo3`, the library the app loads at start; without it the app did not start on a clean Ubuntu 22.04.
+- **A manual.** The user guide is now a [manual](docs/manual/README.md) with a home page and one page per part of the app, including an install page. The export and import page documents the export file's format.
+- **Repository documents.** [SECURITY.md](SECURITY.md) says how PromptPro keeps your data contained and how to report a vulnerability; [CONTRIBUTING.md](CONTRIBUTING.md) says what a change needs.
+- **Source tidied for publication.** Unused scaffolding and dependencies are gone. The app behaves as 1.1.0 does.
+
+### Files
+
+| Platform | Files |
+| --- | --- |
+| macOS (Apple Silicon) | `PromptPro_1.1.1_aarch64.dmg`, `PromptPro_1.1.1_aarch64.app.zip`, `promptpro-host-1.1.1-macos-aarch64` |
+| Linux (x86_64) | `prompt-pro_1.1.1_amd64.deb`, `prompt-pro_1.1.1_amd64.AppImage` |
+| Browser extension | `promptpro-extension-1.1.1.zip` (Chrome: **Load unpacked**; Firefox: temporary add-on) |
+
+No Windows files are attached to this release (see Known gaps). The [install page](docs/manual/install.md) has the steps for each file.
+
+### How the files are built
+
+The v1.1.1 files were built by hand on 2026-12-07 on an Apple Silicon Mac running macOS 26.7.3, from commit `780b16b` of the development history. That history is not published: this repository starts from the tree of that commit, with these release notes and later documentation changes (the README and the developer guide) added; they change no app code. No hosted build exists for this release.
+
+- macOS: `npm ci` and `npm run build:macos` (Tauri CLI 1.6.3) in a clean copy of the commit. The app zip is `ditto -c -k --keepParent` of the built `PromptPro.app`, and the helper is the `promptpro-host` inside it.
+- Linux: `ci/linux/release.sh`, which builds both files from the commit in a `linux/amd64` Ubuntu 22.04 container (Docker 29.8.1, emulated on the Mac) and starts each on a clean Ubuntu 22.04 before it prints their sums.
+- The extension zip is the `chrome-extension` folder of the commit.
+
+To check the files:
+
+```bash
+gh release download v1.1.1 --repo jacob-adm/promptpro && shasum -a 256 -c SHA256SUMS.txt
+```
+
+| File | SHA-256 |
+| --- | --- |
+| `PromptPro_1.1.1_aarch64.dmg` | `74b015c527a48fd96c1ff8e59e500f02e7645fca87278de0fddc63a31e19d715` |
+| `PromptPro_1.1.1_aarch64.app.zip` | `28e283ea520e7ee8d8a608e0af557d81eed183f07ab654da37e8a18e697bfcb1` |
+| `promptpro-host-1.1.1-macos-aarch64` | `e742e1a475158ad3ede009090ee37b19d5eb60d95b6db9fa6b2638d9810854d2` |
+| `prompt-pro_1.1.1_amd64.deb` | `2b74dfb6873b34eb90c1841f2b57b893b690e0e32eedad525dd8e9265d89e1b1` |
+| `prompt-pro_1.1.1_amd64.AppImage` | `6b2c914d9ab77ccb58729ef655d32b4de343e27686bd891b693e4f9d1f99890f` |
+| `promptpro-extension-1.1.1.zip` | `7163760410af6e62a99d456a4e381c87b2059b0907c86d2a5babc6fbfa2935ae` |
+
+### Verification
+
+On commit `780b16b`, run on 2026-12-07 by the gates in [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md): `ci/linux/run.sh` passed (build, lint, types, dependency audit, Rust and frontend tests, and the `.deb` installed and started on a clean Ubuntu 22.04); `ci/e2e/run.sh` passed 82 of 82 workflow checks on the real Linux app; `ci/macos/run.sh` passed 23 of 23 checks on the real macOS app on its second run (on the first, the four checks of one test file failed in their shared setup, which did not find the app's window while the Linux builds were running on the same machine); `ci/windows/run.sh` passed (the Windows build compiles and its 138 Rust tests pass under Wine; the app is not started).
+
+### Checked on
+
+- macOS 26.7.3, Apple Silicon, 2026-12-07: the automated gates above, with the gates' own Chrome, Firefox and Ladybird.
+- Ubuntu 22.04 (x86_64, emulated, in a container with a virtual display), 2026-12-07: the automated gates above; the release `.deb` installed with `apt` and started; the AppImage's contents, unpacked from the release file, started next to a desktop's font and graphics libraries.
+- The hand checks in sections 2 to 4 of the release checklist were not run for 1.1.1.
+
+### Known gaps
+
+- **Hand checks not run for 1.1.1:** on macOS, inserting with Accessibility allowed in an installed copy (W-52), the Deck's shortcut over another app, a prompt hotkey with blanks, the menu bar menu (W-84) and opening a prompt in an external editor (W-12); on Linux, inserting into another app (W-52), the tray menu (W-84) and the external editor (W-12); the extension's keyboard commands (W-107); Brave and Edge.
+- **Linux:** the files have not been run on a real x86_64 computer or in a desktop session (X11 or Wayland), only emulated in containers. The `.AppImage` was not executed as a file: its contents were unpacked from it and started. An AppImage relies on the font and graphics libraries of a desktop system, and on FUSE to run directly.
+- **Windows:** no Windows files. The app compiles for Windows and its Rust tests pass under Wine, but it has never been started on Windows.
+- **Not signed or notarized:** Gatekeeper warns on first launch of a downloaded copy; right-click the app and choose **Open**.
+- **Firefox:** temporary add-on only until a signed listing exists. Chrome: not on the Chrome Web Store.
+- No auto-update, and no Intel macOS build.
+
+## v1.1.0 (2026-11-28)
+
+### What's new since v1.0.0
+
+- **Security audit fixes** ([docs/security-audit-2026-11.md](docs/security-audit-2026-11.md), findings S-01 to S-11). Approving a prompt that reads or writes files or presses Enter now covers what its included prompts do, so a changed included prompt asks again. Writing into a protected place (outside your home and temp folders, hidden folders, start-up items) needs its own confirmation. The extension's background answers only PromptPro's own pages. Dependency advisories are cleared and the build checks npm and Rust advisories. Placeholder encryption commands are gone. Save, export and import dialogs are opened by the app itself, not by the window.
+- **Hidden characters.** Zero-width, direction and tag characters are shown as `⟦U+…⟧` in the picker, the side panel, the Command Deck and the prompt editor, with **Strip and insert** or **Insert as is**. Imports and folder sync name the prompts that bring them in. You can choose to strip them without asking per site in the extension and per route in the app (Settings › Hidden characters).
+- **Firefox.** The extension runs in Firefox 128 or later, with Firefox's sidebar in place of the side panel. The app registers its helper for Firefox too. The extension is not on addons.mozilla.org yet: load it from `about:debugging` › **This Firefox** › **Load Temporary Add-on…** (Firefox removes it when it quits).
+- **Fix: inserting from the Command Deck on macOS no longer stops the app.** The keyboard layout lookup now runs where macOS requires it. Without Accessibility permission, the Deck comes back and says so; the prompt is on the clipboard.
+- **Command Deck and capture.** The Deck asks for a prompt's blanks before inserting, also when a hotkey or the tray uses the prompt; it can be dragged and goes away when you click elsewhere. Clipboard capture asks before it starts, skips clips a password manager marks private, and detects secrets in copied text. Unsaved edits survive quitting.
+- **Extension.** Works without the desktop app, from its own storage. The in-page picker runs in a frame the page cannot read. Save Selection saves nothing on bank, password manager and sign-in sites, or on sites you add. The open side panel shows prompts saved elsewhere.
+- **Checked in more browsers.** On macOS the gates now run the extension in the installed Google Chrome and in Firefox, and insert from the Command Deck into the Ladybird browser.
+
+### Files
+
+| Platform | Files |
+| --- | --- |
+| macOS (Apple Silicon) | `PromptPro_1.1.0_aarch64.dmg`, `PromptPro_1.1.0_aarch64.app.zip`, `promptpro-host-1.1.0-macos-aarch64` |
+| Browser extension | `promptpro-extension-1.1.0.zip` (Chrome: **Load unpacked**; Firefox: temporary add-on) |
+
+No Linux or Windows files are attached to this release (see Known gaps).
+
+### How the files are built
+
+The v1.1.0 files were built by hand on 2026-11-28 on an Apple Silicon Mac running macOS 26.7.3, from commit `367204d`, with `npm ci` and `npm run build:macos` (Tauri CLI 1.6.3). No CI build exists for this release. The release notes were added after that commit; they change no code. The app zip is `ditto -c -k --keepParent` of the built `PromptPro.app`, the helper is the `promptpro-host` inside it, and the extension zip is the `chrome-extension` folder of that commit. To check the files:
+
+```bash
+gh release download v1.1.0 --repo jacob-adm/promptpro && shasum -a 256 -c SHA256SUMS.txt
+```
+
+| File | SHA-256 |
+| --- | --- |
+| `PromptPro_1.1.0_aarch64.dmg` | `dc5133f0a9fbcaebd11b5f3d5547f240c2ea2e3f8601899e7fb4502b7463b6c7` |
+| `PromptPro_1.1.0_aarch64.app.zip` | `8b94c815df0a472c709018aee6b94f167bce9d311b11910151dca11ac133cc4c` |
+| `promptpro-host-1.1.0-macos-aarch64` | `1d9984c8aedd427eb10feb23ee0a55e4951ca5e9e1df3c8d65441165b38f3219` |
+| `promptpro-extension-1.1.0.zip` | `a706ab6ef27029e638ed1b07898c42c4811101cea87ee104ac98ad71af47b925` |
+
+### Verification
+
+On commit `367204d`, run on 2026-11-28 by the gates in [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md): `ci/linux/run.sh` passed (build, lint, types, dependency audit, Rust and frontend tests); `ci/e2e/run.sh` passed 82 of 82 workflow checks on the real Linux app; `ci/macos/run.sh` passed 23 of 23 checks on the real macOS app.
+
+### Checked on
+
+- macOS 26.7.3, Apple Silicon, 2026-11-28: the automated gates above, with the gates' own Chrome 158, Firefox 161 and Ladybird 2026.48.0.
+- The hand checks in sections 2 to 4 of the release checklist were not run for 1.1.0.
+
+### Known gaps
+
+- **Hand checks not run for 1.1.0:** on macOS, inserting with Accessibility allowed in an installed copy (W-52), the Deck's shortcut over another app, a prompt hotkey with blanks, the menu bar menu (W-84) and opening a prompt in an external editor (W-12); the extension's keyboard commands (W-107); Brave and Edge.
+- **Linux:** no Linux files in this release; the Linux gates passed, but no Linux build was made by hand and the Linux hand checks were not run.
+- **Windows:** not built or tested. The Firefox helper registration for Windows is written but has never run.
+- **Not signed or notarized:** Gatekeeper warns on first launch of a downloaded copy; right-click the app and choose **Open**.
+- **Firefox:** temporary add-on only until a signed listing exists. Chrome: not on the Chrome Web Store.
+- No auto-update, and no Intel macOS build.
+
+## v1.0.0
+
+PromptPro is an offline-first macOS and Linux prompt manager. It ships with a Chrome extension that reads and writes the same prompt library.
+
+### What's included
+
+- **Desktop app (Tauri):** system tray, global hotkeys, local SQLite storage, prompt versioning with restore, libraries and categories, favorites, and a prompt experiment (A/B) workspace.
+- **Template engine:** variables with choices, pipe filters, sub-prompt inclusion, and `[PROMPT=…]` / `[DATE=…]` / `[MIMIC DELAY=…]` directives.
+- **Clip queue and text inspector:** a multi-clip queue, plus JSON/URL decode and transform tools.
+- **Security:** a sensitive-content guard that blocks API keys (`sk-…`, `ghp_…`, `AKIA…`), bearer tokens, JWTs and private keys during substitution, and a Privacy page with a secret check.
+- **Chrome extension (Manifest V3):** a quick palette (`Cmd+Shift+K` on macOS, `Alt+Shift+K` elsewhere), a side panel (`Cmd+Shift+P` on macOS, `Alt+Shift+P` elsewhere), right-click save, and an Insert button that types a prompt into the text box you last clicked on the page. Insertion into specific sites is not covered by an automated test yet.
+- **Native messaging host (`promptpro-host`):** connects the extension to the desktop app over stdio with length-prefixed JSON. It opens no network ports.
+
+### Artifacts
+
+| Platform | Files |
+| --- | --- |
+| macOS (Apple Silicon) | `PromptPro.app`, `PromptPro_1.0.0_aarch64.dmg`, `promptpro-host` |
+| Linux (x86_64) | `.deb`, `.AppImage`, `promptpro-host` |
+| Chrome | `promptpro-extension-1.0.0.zip` (load unpacked) |
+
+### How the files are built
+
+The files attached to the v1.0.0 draft release were built on 2026-11-07 by GitHub Actions run [42328002312](https://github.com/jacob-adm/promptpro/actions/runs/42328002312), from commit `c784339`, the commit the `v1.0.0` tag points to, with the `.github/workflows/ci.yml` of that commit (Linux files on Ubuntu 22.04, macOS files on a macOS runner). The SHA-256 sums in the release's `SHA256SUMS.txt` match that run's uploaded artifacts byte for byte (checked on 2026-11-25). The release is a draft, so only people with write access to the repository can download its files. To check it, while the run's artifacts are kept (until 2027-02-05):
+
+```bash
+gh release download v1.0.0 --repo jacob-adm/promptpro && shasum -a 256 -c SHA256SUMS.txt
+gh run download 42328002312 --repo jacob-adm/promptpro --dir run && find run -type f -exec shasum -a 256 {} +
+```
+
+No GitHub Actions run has succeeded since 2026-11-13, and recent runs fail within seconds without starting a job (GitHub reports a billing problem on the account), so no CI build exists for any commit after that date. The v1.1.0 files were built by hand; see that release's section above.
+
+
+### Installation
+
+1. Install the desktop app from the `.dmg` (macOS), or from the `.deb` or `.AppImage` (Linux).
+2. Start PromptPro once. It registers the helper the extension uses.
+3. In Chrome, go to `chrome://extensions`, enable Developer mode, choose **Load unpacked**, and select the unzipped extension folder.
+
+### Known limitations
+
+- The macOS builds are not code-signed or notarized, so Gatekeeper will warn on first launch. Right-click the app and choose **Open**.
+- There is no auto-update. Install new versions manually.
+- There is no Intel macOS build in this release.
+- The extension is not published on the Chrome Web Store.
+
+### Verification
+
+At release: 229 frontend tests (42 test files), 97 Rust tests (lib, app, and native host), zero ESLint errors, and a clean TypeScript build. End-to-end verified workflows are tracked in [`docs/workflows.md`](docs/workflows.md).

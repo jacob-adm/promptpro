@@ -1,0 +1,421 @@
+// Chrome extension workflows, driven on the real app.
+// Test names start with the workflow ID from docs/workflows.md.
+import { after, before, test } from 'node:test'
+import assert from 'node:assert/strict'
+import { accessSync, constants, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
+import { spawnSync } from 'node:child_process'
+import { createServer } from 'node:http'
+import { dirname, join, resolve } from 'node:path'
+import { launch, resetData, startDriver, stopDriver } from './app.mjs'
+import { EXTENSION_ID, openExtension, sleep, withPage } from './chromium.mjs'
+import { blockedSite, clipStream, ownBlockedSites, panelFollowsSaves, commandBar, copyAndInsertFromCard, pickerAlwaysStrip, pickerByKeyboard, pickerHiddenChars, withoutTheApp } from './extensionFlows.mjs'
+
+before(startDriver)
+after(stopDriver)
+
+test('W-91 Register the helper the Chrome extension uses when PromptPro starts', async () => {
+  resetData()
+  const chrome = join(homedir(), '.config/google-chrome')
+  const manifest = join(chrome, 'NativeMessagingHosts/com.promptpro.host.json')
+  rmSync(chrome, { recursive: true, force: true })
+  mkdirSync(chrome, { recursive: true })
+  const app = await launch()
+  try {
+    const deadline = Date.now() + 15000
+    let m
+    while (!m && Date.now() < deadline) {
+      try { m = JSON.parse(readFileSync(manifest, 'utf8')) } catch { await new Promise(r => setTimeout(r, 250)) }
+    }
+    assert.ok(m, `no manifest at ${manifest}`)
+    assert.equal(m.name, 'com.promptpro.host')
+    assert.deepEqual(m.allowed_origins, [`chrome-extension://${EXTENSION_ID}/`])
+    accessSync(m.path, constants.X_OK)
+    assert.match(m.path, /promptpro-host$/)
+  } finally {
+    await app.quit()
+    rmSync(chrome, { recursive: true, force: true })
+  }
+})
+
+/** Sends one native-messaging request to the bundled helper, as the extension does. */
+function askHelper(request) {
+  const host = join(dirname(resolve(process.env.PROMPTPRO_BIN ?? 'src-tauri/target/debug/prompt-pro')), 'promptpro-host')
+  const body = Buffer.from(JSON.stringify(request))
+  const head = Buffer.alloc(4)
+  head.writeUInt32LE(body.length)
+  const out = spawnSync(host, { input: Buffer.concat([head, body]), timeout: 15000 })
+  assert.equal(out.status, 0, `helper failed: ${out.stderr}`)
+  return JSON.parse(out.stdout.subarray(4, 4 + out.stdout.readUInt32LE(0)).toString())
+}
+
+test('W-92 A prompt saved through the extension helper appears when the app regains focus', async () => {
+  resetData()
+  const text = `Saved in the browser ${Date.now()}`
+  const app = await launch()
+  try {
+    await app.seeText('Prompts')
+    const reply = askHelper({ type: 'save_prompt', text, category: 'Browser' })
+    assert.equal(reply.status, 'ok', JSON.stringify(reply))
+    await app.neverText(text) // nothing reloads the list until the window regains focus
+    await app.run(`window.dispatchEvent(new Event('focus'))`)
+    await app.seeText(text)
+  } finally {
+    await app.quit()
+  }
+})
+
+
+test('W-90 Share prompts between the Chrome extension and the app', async () => {
+  resetData()
+  const chromium = join(homedir(), '.config/chromium')
+  rmSync(chromium, { recursive: true, force: true })
+  mkdirSync(chromium, { recursive: true }) // installed, so the app registers its helper for it
+  const fromApp = `Made in the app ${Date.now()}`
+  const fromExtension = `Saved in the extension ${Date.now()}`
+  const app = await launch()
+  let browser
+  try {
+    await app.clickButton('New')
+    await app.fill('#prompt-main-textarea', fromApp)
+    await app.clickCss('form button[type="submit"]')
+    await app.seeText(fromApp)
+
+    browser = await openExtension(chromium)
+    await app.step('extension lists the app prompt through the helper', async () => {
+      const listed = await browser.send({ action: 'LIST_PROMPTS' })
+      assert.equal(listed.isNative, true, 'the extension fell back to its own storage')
+      assert.ok(listed.prompts.some(p => p.text === fromApp), JSON.stringify(listed.prompts.map(p => p.text)))
+    })
+    await app.step('extension saves a prompt through the helper', async () => {
+      const saved = await browser.send({ action: 'SAVE_PROMPT', prompt: { text: fromExtension, category: 'Browser' } })
+      assert.equal(saved.success, true, JSON.stringify(saved))
+    })
+    await app.run(`window.dispatchEvent(new Event('focus'))`)
+    await app.seeText(fromExtension)
+  } finally {
+    await browser?.close()
+    await app.quit()
+    try { rmSync(chromium, { recursive: true, force: true, maxRetries: 5 }) } catch { /* never hide the test's own error */ }
+  }
+})
+
+/** Starts the app on an empty library and the extension on the Chromium profile the app registers its helper for. */
+async function withExtension(fn) {
+  resetData()
+  const chromium = join(homedir(), '.config/chromium')
+  rmSync(chromium, { recursive: true, force: true })
+  mkdirSync(chromium, { recursive: true }) // installed, so the app registers its helper for it
+  const app = await launch()
+  let browser
+  try {
+    await app.seeText('Prompts')
+    const manifest = join(chromium, 'NativeMessagingHosts/com.promptpro.host.json')
+    for (let i = 0; i < 60; i++) {
+      try { readFileSync(manifest); break } catch { await sleep(250) }
+    }
+    browser = await openExtension(chromium)
+    await fn(app, browser)
+  } finally {
+    await browser?.close()
+    await app.quit()
+    try { rmSync(chromium, { recursive: true, force: true, maxRetries: 5 }) } catch { /* never hide the test's own error */ }
+  }
+}
+
+/** Lists the library through the extension, failing if it fell back to its own storage. */
+async function listed(browser) {
+  const reply = await browser.send({ action: 'LIST_PROMPTS' })
+  assert.equal(reply.isNative, true, 'the extension fell back to its own storage')
+  return reply.prompts
+}
+
+/** Saves `texts` into the library through the helper and returns their ids, as the extension lists them. */
+async function seed(browser, ...texts) {
+  for (const text of texts) assert.equal(askHelper({ type: 'save_prompt', text, category: 'Seeded' }).status, 'ok')
+  const prompts = await listed(browser)
+  return texts.map(text => {
+    const p = prompts.find(q => q.text === text)
+    assert.ok(p, `${text} is not listed`)
+    return p.id
+  })
+}
+
+const refocus = app => app.run(`window.dispatchEvent(new Event('focus'))`)
+
+test('W-93 Delete a prompt from the extension and it leaves the app', async () => {
+  await withExtension(async (app, browser) => {
+    const gone = `Delete me ${Date.now()}`
+    const kept = `Keep me ${Date.now()}`
+    const [id] = await seed(browser, gone, kept)
+    await refocus(app)
+    await app.seeText(gone)
+    assert.equal((await browser.send({ action: 'DELETE_PROMPT', id })).success, true)
+    const texts = (await listed(browser)).map(p => p.text)
+    assert.ok(!texts.includes(gone) && texts.includes(kept), JSON.stringify(texts))
+    await refocus(app)
+    await app.seeText(kept)
+    await app.neverText(gone)
+  })
+})
+
+test('W-94 Mark a prompt as a favourite from the extension and the app lists it under Favorites', async () => {
+  await withExtension(async (app, browser) => {
+    const fav = `Favourite from the browser ${Date.now()}`
+    const other = `Not a favourite ${Date.now()}`
+    const [id] = await seed(browser, fav, other)
+    assert.equal((await browser.send({ action: 'TOGGLE_FAVORITE', id })).success, true)
+    const prompts = await listed(browser)
+    assert.equal(prompts.find(p => p.text === fav).is_favorite, true, JSON.stringify(prompts))
+    assert.equal(prompts.find(p => p.text === other).is_favorite, false, JSON.stringify(prompts))
+    await refocus(app)
+    await app.seeText(other)
+    await app.clickButton('Favorites')
+    await app.seeText(fav)
+    await app.neverText(other)
+  })
+})
+
+test('W-95 Fill a prompt from the extension: variables and an included prompt from the library', async () => {
+  await withExtension(async (app, browser) => {
+    const signoff = `Best regards from the library ${Date.now()}`
+    const [id] = await seed(browser, signoff)
+    const reply = await browser.send({ action: 'RESOLVE_TEMPLATE', text: `Dear {{name}},\n{{include:${id}}}`, variables: { name: 'Ada' } })
+    assert.equal(reply.success, true, JSON.stringify(reply))
+    // Only the helper can include another prompt: the extension's own fallback has no library to read.
+    assert.equal(reply.resolved, `Dear Ada,\n${signoff}`, JSON.stringify(reply))
+  })
+})
+
+test('W-96 Insert a prompt from the extension into the text box last clicked on a web page', async () => {
+  // The extension's page script runs on http://127.0.0.1 pages; two text boxes, the second one clicked.
+  const server = createServer((req, res) => {
+    res.setHeader('content-type', 'text/html')
+    res.end(req.url.includes('no-box')
+      ? '<!doctype html><title>Article</title><p id="plain">Nothing to type into</p>'
+      : '<!doctype html><title>Chat</title><textarea id="first"></textarea><textarea id="second"></textarea><p id="plain">Not a text box</p>')
+  })
+  await new Promise(r => server.listen(0, '127.0.0.1', r))
+  const url = `http://127.0.0.1:${server.address().port}/`
+  try {
+    await withExtension(async (app, browser) => {
+      const text = `Inserted from the extension ${Date.now()}`
+      const page = await browser.openTab(url)
+      const clickOn = async css => {
+        const [x, y] = await page.value(`(() => { const r = document.querySelector('${css}').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2] })()`)
+        for (const type of ['mousePressed', 'mouseReleased']) {
+          await page.call('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 })
+        }
+      }
+      await clickOn('#second')
+      assert.equal(await page.value('document.activeElement.id'), 'second')
+      await clickOn('#plain') // focus leaves the text box; the extension still targets the last one clicked
+      assert.notEqual(await page.value('document.activeElement.id'), 'second')
+      // The answer comes once the text is in the box, so the box is checked straight away.
+      assert.deepEqual(await browser.send({ action: 'INJECT_INTO_ACTIVE_TAB', text }), { success: true })
+      assert.deepEqual(await page.value(`[document.querySelector('#first').value, document.querySelector('#second').value]`), ['', text])
+
+      // A page with nothing to type into: Insert says it failed, so the side panel copies the text instead.
+      await browser.openTab(`${url}no-box`)
+      const failed = await browser.send({ action: 'INJECT_INTO_ACTIVE_TAB', text })
+      assert.equal(failed.success, false, `reply: ${JSON.stringify(failed)}`)
+      assert.ok(failed.error, 'the reply says why')
+    })
+  } finally {
+    server.close()
+  }
+})
+
+test('W-101 The web page cannot read the in-page picker: prompts, the variables form or the clipboard', async () => {
+  const server = createServer((req, res) => {
+    res.setHeader('content-type', 'text/html')
+    res.end('<!doctype html><title>Chat</title><textarea id="box"></textarea>')
+  })
+  await new Promise(r => server.listen(0, '127.0.0.1', r))
+  const url = `http://127.0.0.1:${server.address().port}/`
+  try {
+    await withExtension(async (app, browser) => {
+      const secret = `Private prompt ${Date.now()}`
+      await seed(browser, `${secret} about {{topic}}`)
+      const page = await browser.openTab(url)
+      await page.value(`document.querySelector('#box').focus()`)
+      const worker = await browser.worker()
+      try {
+        await worker.value(`chrome.tabs.query({ active: true, lastFocusedWindow: true }).then(([t]) => chrome.tabs.sendMessage(t.id, { action: 'TOGGLE_PICKER' }))`)
+      } finally {
+        worker.close()
+      }
+      const picker = await browser.pickerFrame()
+      try {
+        // The picker shows the private prompt, and its variables form once the prompt is chosen.
+        for (let i = 0; i < 40 && !(await picker.value(`document.body.innerText.includes(${JSON.stringify(secret)})`)); i++) await sleep(250)
+        assert.ok(await picker.value(`document.body.innerText.includes(${JSON.stringify(secret)})`), 'the picker does not list the prompt')
+        await picker.value(`[...document.querySelectorAll('.promptpro-item')].find(e => e.textContent.includes(${JSON.stringify(secret)})).click()`)
+        for (let i = 0; i < 20 && !(await picker.value(`!!document.querySelector('.promptpro-vars-form input')`)); i++) await sleep(250)
+        assert.ok(await picker.value(`!!document.querySelector('.promptpro-vars-form input')`), 'no variables form')
+
+        // What the page's own JavaScript can reach: every element, attribute, open shadow root and frame.
+        const seen = await page.value(`(() => {
+          const out = [document.documentElement.outerHTML]
+          const walk = root => root.querySelectorAll('*').forEach(el => {
+            for (const a of el.attributes) out.push(a.value)
+            if (el.shadowRoot) { out.push(el.shadowRoot.innerHTML); walk(el.shadowRoot) }
+            if (el.tagName === 'IFRAME') {
+              try { out.push(el.contentDocument?.documentElement?.outerHTML ?? '') } catch (e) { out.push('blocked') }
+              try { out.push(String(el.contentWindow.document)) } catch (e) { out.push('blocked') }
+            }
+          })
+          walk(document)
+          return { text: out.join(' | '), frames: document.querySelectorAll('iframe').length, open: [...document.querySelectorAll('*')].some(e => e.shadowRoot) }
+        })()`)
+        assert.equal(seen.frames, 1, 'the picker is not in a frame')
+        assert.equal(seen.open, false, 'an open shadow root is readable by the page')
+        assert.ok(!seen.text.includes(secret), 'the page can read the private prompt')
+        assert.ok(!seen.text.includes('promptpro-vars-form'), 'the page can read the variables form')
+
+        // The picker still inserts into the page: fill the variable and insert.
+        await picker.value(`(() => { const i = document.querySelector('.promptpro-vars-form input'); i.value = 'tests'; i.dispatchEvent(new Event('input', { bubbles: true })) })()`)
+        await picker.value(`document.querySelector('#promptpro-btn-inject-vars').click()`)
+      } finally {
+        picker.close()
+      }
+      let inserted = ''
+      for (let i = 0; i < 40 && !inserted; i++) {
+        inserted = await page.value(`document.querySelector('#box').value`)
+        if (!inserted) await sleep(250)
+      }
+      assert.equal(inserted, `${secret} about tests`)
+      assert.equal(await page.value(`document.querySelectorAll('iframe').length`), 0, 'the picker frame stayed open')
+    })
+  } finally {
+    server.close()
+  }
+})
+
+test('W-102 Manage the library from the side panel: new, search, category, favourite, edit and delete', async () => {
+  await withExtension(async (app, browser) => {
+    const ui = browser.ui
+    const text = `Side panel prompt ${Date.now()}`
+    const card = `[...document.querySelectorAll('.prompt-card')].find(c => c.textContent.includes(${JSON.stringify(text)}))`
+    await ui.click('#btn-new-prompt')
+    await ui.until(`getComputedStyle(document.querySelector('#edit-modal')).display !== 'none'`, 'the New Prompt form')
+    await ui.type('#edit-prompt-text', text)
+    await ui.type('#edit-prompt-category', 'Writing')
+    await ui.click('#edit-modal-save')
+    await ui.until(`!!${card}`, 'the new card')
+    assert.ok((await listed(browser)).some(p => p.text === text && p.category === 'Writing'), 'not saved in the library')
+    await refocus(app)
+    await app.seeText(text)
+
+    // Search narrows the list; clearing it brings everything back.
+    const other = `Unrelated ${Date.now()}`
+    await seed(browser, other)
+    await ui.click('#btn-sync')
+    await ui.until(`document.body.innerText.includes(${JSON.stringify(other)})`, 'the seeded prompt after Sync')
+    await ui.type('#search-input', 'Side panel prompt')
+    await ui.until(`!document.body.innerText.includes(${JSON.stringify(other)}) && !!${card}`, 'search to filter')
+    await ui.click('#search-clear-btn')
+    await ui.until(`document.body.innerText.includes(${JSON.stringify(other)})`, 'search to clear')
+
+    // A category pill shows only that category.
+    await ui.click('.cat-pill', 'Writing')
+    await ui.until(`!!${card} && !document.body.innerText.includes(${JSON.stringify(other)})`, 'the Writing category')
+    await ui.click('.cat-pill', 'All')
+
+    // The star marks a favourite, in the library too, and the Favs pill lists it.
+    await ui.value(`${card}.querySelector('.star-btn').setAttribute('data-test-target', '1')`)
+    await ui.click('[data-test-target="1"]')
+    await ui.until(`${card}?.classList.contains('is-favorite')`, 'the star')
+    assert.equal((await listed(browser)).find(p => p.text === text).is_favorite, true)
+    await ui.click('.cat-pill', 'Favs')
+    await ui.until(`!!${card} && !document.body.innerText.includes(${JSON.stringify(other)})`, 'the Favs pill')
+    await ui.click('.cat-pill', 'All')
+
+    // Edit changes the text in the library and the app.
+    const edited = `${text} edited`
+    await ui.value(`${card}.querySelector('[title="Edit Prompt"]').setAttribute('data-test-target', '2')`)
+    await ui.click('[data-test-target="2"]')
+    await ui.until(`document.querySelector('#edit-prompt-text').value === ${JSON.stringify(text)}`, 'the Edit form')
+    await ui.type('#edit-prompt-text', edited)
+    await ui.click('#edit-modal-save')
+    await ui.until(`document.body.innerText.includes(${JSON.stringify(edited)})`, 'the edited card')
+    const after = await listed(browser)
+    assert.ok(after.some(p => p.text === edited) && !after.some(p => p.text === text), JSON.stringify(after.map(p => p.text)))
+    await refocus(app)
+    await app.seeText(edited)
+
+    // Delete asks first, then removes it from the library and the app.
+    const editedCard = `[...document.querySelectorAll('.prompt-card')].find(c => c.textContent.includes(${JSON.stringify(edited)}))`
+    await ui.value(`${editedCard}.querySelector('[title="Delete Prompt"]').setAttribute('data-test-target', '3')`)
+    ui.acceptNextDialog()
+    await ui.click('[data-test-target="3"]')
+    await ui.until(`!${editedCard}`, 'the card to go')
+    assert.ok(!(await listed(browser)).some(p => p.text === edited), 'still in the library')
+    await refocus(app)
+    await app.neverText(edited)
+  })
+})
+
+test('W-103 Copy and insert a prompt from its side panel card, filling its variables first', async () => {
+  await withPage(url => withExtension((app, browser) => copyAndInsertFromCard(browser, url, seed)))
+})
+
+test('W-104 Use the side panel clip stream: starts empty, grab (never a secret), select, merge, JSON, clean, copy, insert, pop, delete and purge', async () => {
+  await withPage(url => withExtension((app, browser) => clipStream(browser, url)))
+})
+
+test('W-105 Run a prompt from the side panel command bar, and switch views and sound', async () => {
+  await withPage(url => withExtension((app, browser) => commandBar(browser, url, seed)))
+})
+
+test('W-106 Search the in-page picker and choose a prompt with the keyboard', async () => {
+  await withPage(url => withExtension((app, browser) => pickerByKeyboard(browser, url, seed)))
+})
+
+test('W-113 A prompt with hidden characters asks before the picker inserts it, and Strip and insert drops them', async () => {
+  await withPage(url => withExtension((app, browser) => pickerHiddenChars(browser, url, seed)))
+})
+
+test('W-116 Always strip on a site inserts there without asking, and Remove in the side panel asks again', async () => {
+  await withPage(url => withExtension((app, browser) => pickerAlwaysStrip(browser, url, seed)))
+})
+
+test('W-97 Save text selected on a web page as a prompt, as the right-click menu item does', async () => {
+  await withExtension(async (app, browser) => {
+    const text = `Selected on a web page ${Date.now()}`
+    const worker = await browser.worker()
+    try {
+      // What Chromium passes when "PromptPro: Save Selection as Prompt" is chosen.
+      await worker.value(`onContextMenuClicked({ menuItemId: 'promptpro_save_selection', selectionText: ${JSON.stringify(`  ${text}\n`)} }, { url: 'https://example.com/article' })`)
+    } finally {
+      worker.close()
+    }
+    const saved = (await listed(browser)).find(p => p.text === text)
+    assert.ok(saved, 'the selection was not saved into the library')
+    assert.equal(saved.category, 'Saved')
+    await refocus(app)
+    await app.seeText(text)
+  })
+})
+
+test('W-109 Save Selection on a password manager, bank or sign-in site saves nothing and says why', async () => {
+  await withPage(url => withExtension((app, browser) => blockedSite(browser, url)))
+})
+
+test('W-110 Add and remove your own blocked sites in the side panel, and Save Selection follows the list', async () => {
+  await withPage(url => withExtension((app, browser) => ownBlockedSites(browser, url)))
+})
+
+test('W-120 The open side panel shows prompts saved by Save Selection or the desktop app, without refresh', async () => {
+  await withPage(url => withExtension((app, browser) => panelFollowsSaves(browser, url, seed)))
+})
+
+test('W-108 Use the extension without the desktop app: library, insert and grab work from its own storage', async () => {
+  // A person who installs only the extension: no app, so no helper is registered in this profile.
+  const profile = mkdtempSync(join(tmpdir(), 'promptpro-no-helper-'))
+  try {
+    await withPage(url => withoutTheApp(() => openExtension(profile), url))
+  } finally {
+    try { rmSync(profile, { recursive: true, force: true, maxRetries: 5 }) } catch { /* never hide the test's own error */ }
+  }
+})

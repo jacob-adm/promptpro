@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PromptPro - Cybernetic Command Deck</title>
+  <link rel="stylesheet" href="sidepanel.css">
+</head>
+<body>
+  <div class="app-container">
+    <!-- Header -->
+    <header class="app-header">
+      <div class="brand">
+        <div class="brand-icon">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="4 17 10 11 4 5"></polyline>
+            <line x1="12" y1="19" x2="20" y2="19"></line>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <span class="brand-title">PromptPro</span>
+          <span class="status-badge" id="daemon-status" title="Connecting...">
+            <span class="status-dot"></span>
+            <span class="status-label">Checking</span>
+          </span>
+        </div>
+      </div>
+      <div class="header-actions">
+        <button id="btn-blocked-sites" class="icon-btn" title="Blocked sites: where Save Selection saves nothing" aria-label="Blocked sites">
+          <span aria-hidden="true">🛡️</span>
+        </button>
+        <button id="btn-sound-toggle" class="icon-btn" title="Toggle Synthetic Audio Feedback">
+          <span id="sound-icon">🔊</span>
+        </button>
+        <button id="btn-omnibar" class="icon-btn" title="Open Command Deck Omnibar (Cmd+K)">
+          <kbd class="hdr-kbd">⌘K</kbd>
+        </button>
+        <button id="btn-sync" class="icon-btn" title="Sync with Native Host (Cmd+R)">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"/>
+          </svg>
+        </button>
+        <button id="btn-new-prompt" class="btn btn-primary" title="New Prompt (Cmd+N)">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="12" y1="5" x2="12" y2="19"></line>
+            <line x1="5" y1="12" x2="19" y2="12"></line>
+          </svg>
+          <span>New</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Cybernetic Deck Mode Switcher -->
+    <nav class="deck-mode-bar" aria-label="Deck Workspace Views">
+      <button id="mode-tab-prompts" class="mode-tab-btn active" type="button">
+        <span>⚡ Prompts Studio</span>
+        <span id="prompts-badge" class="mode-badge">0</span>
+      </button>
+      <button id="mode-tab-stream" class="mode-tab-btn" type="button">
+        <span>🌊 Ambient Stream</span>
+        <span id="stream-badge" class="mode-badge">0</span>
+      </button>
+    </nav>
+
+    <!-- SECTION 1: PROMPTS STUDIO CONTAINER -->
+    <div id="prompts-container" class="deck-section-container">
+      <!-- Search Section -->
+      <section class="search-section">
+        <div class="search-input-wrapper">
+          <svg class="search-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="11" cy="11" r="8"></circle>
+            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+          </svg>
+          <input type="text" id="search-input" placeholder="Search prompts or variables (/)..." autocomplete="off" spellcheck="false">
+          <span class="search-shortcut-hint">/</span>
+          <button id="search-clear-btn" class="search-clear-btn" title="Clear search" style="display: none;">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+              <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+          </button>
+        </div>
+      </section>
+
+      <!-- Category Filter Bar -->
+      <nav class="category-nav" id="category-bar" aria-label="Prompt Categories">
+        <button class="cat-pill active" data-category="All">All <span class="pill-count" id="count-all">0</span></button>
+        <button class="cat-pill" data-category="Favorites">⭐ Favs <span class="pill-count" id="count-favs">0</span></button>
+        <button class="cat-pill" data-category="Coding">Coding</button>
+        <button class="cat-pill" data-category="Writing">Writing</button>
+        <button class="cat-pill" data-category="Engineering">Engineering</button>
+      </nav>
+
+      <!-- Prompts List Container -->
+      <main class="prompts-main">
+        <div id="prompts-list" class="prompts-list" role="region" aria-live="polite">
+          <!-- Rendered dynamically -->
+        </div>
+        <div id="empty-state" class="empty-state" style="display: none;">
+          <div class="empty-icon">📋</div>
+          <h3 class="empty-title">No prompts found</h3>
+          <p class="empty-subtitle">Try adjusting your search query or create a new prompt template.</p>
+          <button id="empty-create-btn" class="btn btn-secondary">Create Prompt</button>
+        </div>
+      </main>
+    </div>
+
+    <!-- SECTION 2: AMBIENT CLIP STREAM CONTAINER -->
+    <div id="stream-container" class="deck-section-container" style="display: none;">
+      <!-- Stream Controls Bar -->
+      <div class="stream-toolbar">
+        <div class="stream-toolbar-left">
+          <button id="btn-grab-clipboard" class="btn btn-sm btn-emerald" title="Read active system clipboard and push to queue">
+            <span>📥 Grab Clip</span>
+          </button>
+          <button id="btn-pop-stream" class="btn btn-sm btn-primary" title="Pop head clip into active webpage">
+            <span>⚡ Pop [0]</span>
+          </button>
+          <button id="btn-purge-stream" class="btn btn-sm btn-danger" title="Purge volatile memory queue">
+            <span>🗑️ Purge</span>
+          </button>
+        </div>
+        <div class="stream-toolbar-right">
+          <button id="btn-toggle-select-all" class="btn-link" title="Toggle selection of all clips">
+            Select All
+          </button>
+        </div>
+      </div>
+
+      <!-- Batch Surgery HUD (Slides down when >= 1 clip selected) -->
+      <div id="stream-batch-hud" class="batch-surgery-hud" style="display: none;">
+        <div class="batch-hud-header">
+          <span class="batch-pulse-dot"></span>
+          <span id="batch-selected-count" class="batch-count-text">0 clips selected</span>
+        </div>
+        <div class="batch-actions-row">
+          <button id="btn-batch-newline" class="btn-batch" title="Merge selected clips with newlines">
+            🔗 Merge (\n)
+          </button>
+          <button id="btn-batch-comma" class="btn-batch" title="Merge selected clips with commas">
+            콤 Merge (,)
+          </button>
+          <button id="btn-batch-json" class="btn-batch" title="Merge selected clips as JSON array">
+            📦 JSON
+          </button>
+          <button id="btn-batch-cleanse" class="btn-batch" title="Trim whitespace and collapse blank lines">
+            🧽 Cleanse
+          </button>
+          <button id="btn-batch-delete" class="btn-batch btn-batch-danger" title="Delete selected clips">
+            🗑️ Delete
+          </button>
+          <button id="btn-batch-cancel" class="btn-batch-icon" title="Cancel selection">
+            ✕
+          </button>
+        </div>
+      </div>
+
+      <!-- Ambient Stream Cards List -->
+      <main class="stream-main">
+        <div id="stream-list" class="stream-list" role="region" aria-live="polite">
+          <!-- Rendered dynamically -->
+        </div>
+        <div id="stream-empty-state" class="empty-state" style="display: none;">
+          <div class="empty-icon">🌊</div>
+          <h3 class="empty-title">No clips yet</h3>
+          <p class="empty-subtitle">Copy some text, then press Grab Clip to add it here.</p>
+        </div>
+      </main>
+    </div>
+
+    <!-- Footer Stats / Shortcuts -->
+    <footer class="app-footer">
+      <div class="footer-left">
+        <span id="footer-count">0 prompts</span>
+      </div>
+      <div class="footer-right">
+        <span class="shortcut-tip"><kbd>⌘K</kbd> omnibar • <kbd>1-9</kbd> clips</span>
+      </div>
+    </footer>
+  </div>
+
+  <!-- Command Deck Omnibar Modal -->
+  <div id="omnibar-modal" class="modal-backdrop" style="display: none;">
+    <div class="omnibar-card">
+      <div class="omnibar-search-header">
+        <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+          <circle cx="11" cy="11" r="8"></circle>
+          <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+        </svg>
+        <input type="text" id="omnibar-input" placeholder="Type a prompt, macro, or tap [1-9] for instant clip..." autocomplete="off" spellcheck="false">
+        <kbd class="kbd-esc" id="omnibar-esc-btn">ESC</kbd>
+      </div>
+      <div id="omnibar-list" class="omnibar-list">
+        <!-- Rendered dynamically -->
+      </div>
+      <div class="omnibar-footer">
+        <span><kbd>↑</kbd> <kbd>↓</kbd> navigate</span>
+        <span><kbd>↵</kbd> insert</span>
+        <span><kbd>1-9</kbd> clip chord</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Variable Resolution Modal -->
+  <div id="variable-modal" class="modal-backdrop" style="display: none;">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 class="modal-title">Fill Prompt Variables</h3>
+        <button id="var-modal-close" class="modal-close-btn">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-desc">Provide values for the template variables below before injecting into the active tab:</p>
+        <div id="variable-inputs-container" class="variable-inputs">
+          <!-- Dynamically populated variable input fields -->
+        </div>
+        <div class="modal-preview-box">
+          <div class="preview-header">
+            <span>Live Ghost Preview</span>
+            <button id="var-preview-copy-btn" class="btn-micro" type="button">📋 Copy</button>
+          </div>
+          <pre id="variable-live-preview" class="preview-text"></pre>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button id="var-modal-cancel" class="btn btn-ghost">Cancel</button>
+        <button id="var-modal-copy" class="btn btn-secondary">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+            <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+          </svg>
+          Copy
+        </button>
+        <button id="var-modal-inject" class="btn btn-primary">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <polyline points="9 10 4 15 9 20"></polyline>
+            <path d="M20 4v7a4 4 0 0 1-4 4H4"></path>
+          </svg>
+          Inject Prompt
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Blocked Sites Modal -->
+  <div id="sites-modal" class="modal-backdrop" style="display: none;">
+    <div class="modal-card" role="dialog" aria-labelledby="sites-modal-title">
+      <div class="modal-header">
+        <h3 id="sites-modal-title" class="modal-title">Blocked sites</h3>
+        <button id="sites-modal-close" class="modal-close-btn" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p class="sites-intro">Save Selection saves nothing you select on these sites or their subdomains.</p>
+        <form id="sites-form" class="sites-add" onsubmit="return false;">
+          <input type="text" id="sites-input" aria-label="Site to block" placeholder="mybank.example or a full address" spellcheck="false" autocomplete="off">
+          <button id="sites-add" type="submit" class="btn btn-primary">Add</button>
+        </form>
+        <p id="sites-error" class="sites-error" role="alert" hidden></p>
+        <h4 class="sites-heading">Your sites</h4>
+        <ul id="sites-mine" class="sites-list"></ul>
+        <p id="sites-mine-empty" class="sites-note">None yet.</p>
+        <h4 class="sites-heading">Built in</h4>
+        <p id="sites-builtin" class="sites-note"></p>
+        <h4 class="sites-heading">Hidden characters stripped without asking</h4>
+        <ul id="strip-sites" class="sites-list"></ul>
+        <p id="strip-sites-empty" class="sites-note">None. PromptPro asks before inserting text with hidden characters.</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Create / Edit Prompt Modal -->
+  <div id="edit-modal" class="modal-backdrop" style="display: none;">
+    <div class="modal-card modal-lg">
+      <div class="modal-header">
+        <h3 id="edit-modal-title" class="modal-title">New Prompt</h3>
+        <button id="edit-modal-close" class="modal-close-btn">&times;</button>
+      </div>
+      <div class="modal-body">
+        <form id="prompt-form" onsubmit="return false;">
+          <input type="hidden" id="edit-prompt-id">
+          <div class="form-group">
+            <div class="label-row">
+              <label for="edit-prompt-text">Prompt Template</label>
+              <div class="chip-group">
+                <span class="chip-label">Insert:</span>
+                <button type="button" class="var-chip" data-var="{{selection}}">{{selection}}</button>
+                <button type="button" class="var-chip" data-var="{{clipboard}}">{{clipboard}}</button>
+                <button type="button" class="var-chip" data-var="[AUTOSUBMIT]">[AUTOSUBMIT]</button>
+                <button type="button" class="var-chip" data-var="[MIMIC DELAY=&quot;20&quot;]">[MIMIC]</button>
+                <button type="button" class="var-chip" data-var="[KEYS=&quot;Tab|Space|Enter&quot;]">[KEYS]</button>
+                <button type="button" class="var-chip" data-var="[URL]">[URL]</button>
+                <button type="button" class="var-chip" data-var="[DOMAIN]">[DOMAIN]</button>
+                <button type="button" class="var-chip" data-var="[POPCLIP]">[POPCLIP]</button>
+                <button type="button" class="var-chip" data-var="[CLIPBOARDTRIM]">[CLIPBOARDTRIM]</button>
+              </div>
+            </div>
+            <textarea id="edit-prompt-text" rows="7" placeholder="Type prompt template here... E.g. Review this code for vulnerabilities: &#10;&#10;```{{language}}&#10;{{selection}}&#10;```&#10;&#10;[AUTOSUBMIT]" required spellcheck="false"></textarea>
+          </div>
+
+          <!-- In-Situ Variable Holograms Bar in Edit Modal -->
+          <div id="edit-holograms-bar" class="holograms-bar" style="display: none;">
+            <div class="holograms-title">
+              <span class="holo-dot"></span>
+              <span>In-Situ Dynamic Variables</span>
+            </div>
+            <div id="edit-holograms-chips" class="holograms-chips"></div>
+          </div>
+
+          <div class="form-row">
+            <div class="form-group flex-1">
+              <label for="edit-prompt-category">Category</label>
+              <input type="text" id="edit-prompt-category" list="category-datalist" placeholder="Coding, Writing, etc." value="Coding">
+              <datalist id="category-datalist">
+                <option value="Coding">
+                <option value="Writing">
+                <option value="Engineering">
+                <option value="General">
+              </datalist>
+            </div>
+            <div class="form-group toggle-group">
+              <label for="edit-prompt-favorite">Favorite</label>
+              <label class="switch">
+                <input type="checkbox" id="edit-prompt-favorite">
+                <span class="slider"></span>
+              </label>
+            </div>
+          </div>
+        </form>
+      </div>
+      <div class="modal-footer">
+        <button id="edit-modal-cancel" class="btn btn-ghost">Cancel</button>
+        <button id="edit-modal-save" class="btn btn-primary">Save Prompt</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification Container -->
+  <div id="toast-container" class="toast-container" aria-live="assertive"></div>
+
+  <script src="../hidden-chars.js"></script>
+  <script src="sidepanel.js"></script>
+</body>
+</html>

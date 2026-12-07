@@ -1,0 +1,37 @@
+{
+  "unnamed": {},
+  "placeholder": {},
+  "contrast": [
+    {
+      "text": "Add rule",
+      "ratio": 4.47,
+      "need": 4.5,
+      "el": "button.w-full.px-2",
+      "fg": "#ffffff",
+      "bg": "#6366f1",
+      "theme": "dark",
+      "screens": [
+        "page-settings--empty--dark",
+        "page-settings--filled--dark",
+        "page-settings--filled-full--dark",
+        "page-settings--focus--dark",
+        "phone-settings--filled-full--dark"
+      ]
+    },
+    {
+      "text": "Add rule",
+      "ratio": 4.47,
+      "need": 4.5,
+      "el": "button.w-full.px-2",
+      "fg": "#ffffff",
+      "bg": "#6366f1",
+      "theme": "light",
+      "screens": [
+        "page-settings--empty--light",
+        "page-settings--filled--light",
+        "page-settings--filled-full--light"
+      ]
+    }
+  ],
+  "small": {}
+}

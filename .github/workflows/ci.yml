@@ -1,0 +1,83 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  web:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npx tsc --noEmit
+
+  bundle:
+    needs: web
+    strategy:
+      fail-fast: false
+      matrix:
+        # macOS runners cost 10x the minutes; macOS is checked with local builds instead.
+        os: [ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Linux system dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.0-dev libgtk-3-dev \
+            libayatana-appindicator3-dev librsvg2-dev libssl-dev \
+            libdbus-1-dev libxdo-dev patchelf
+      - run: npm ci
+      - name: Rust tests
+        working-directory: src-tauri
+        run: cargo test
+      - name: Build debug native host for IPC tests
+        working-directory: src-tauri
+        run: cargo build --bin promptpro-host
+      - run: npm test
+      - name: Build bundles
+        run: npx tauri build
+      - name: Linux launcher offers the PromptPro actions
+        if: runner.os == 'Linux'
+        run: |
+          deb=$(ls src-tauri/target/release/bundle/deb/*.deb | head -1)
+          dpkg-deb -x "$deb" deb-root
+          launcher=$(find deb-root -name '*.desktop' | head -1)
+          test -n "$launcher"
+          cat "$launcher"
+          grep -q '^Actions=deck;new-prompt;toggle-capture;' "$launcher"
+          grep -q '^Exec=.* --deck$' "$launcher"
+      - name: Build native messaging host
+        working-directory: src-tauri
+        run: cargo build --release --bin promptpro-host
+      - uses: actions/upload-artifact@v4
+        with:
+          name: promptpro-${{ runner.os }}
+          path: |
+            src-tauri/target/release/bundle/dmg/*.dmg
+            src-tauri/target/release/bundle/deb/*.deb
+            src-tauri/target/release/bundle/appimage/*.AppImage
+            src-tauri/target/release/promptpro-host
+
+  extension:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: cd chrome-extension && zip -r ../promptpro-extension-1.0.0.zip .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: promptpro-extension
+          path: promptpro-extension-1.0.0.zip

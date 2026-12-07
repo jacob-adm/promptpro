@@ -1,0 +1,250 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* =========================================================================
+   PROMPTPRO BLEEDING-EDGE DESIGN SYSTEM
+   Modern CSS Tokens, Light/Dark Modes, Glassmorphism & Top-Layer Transitions
+   ========================================================================= */
+
+:root {
+  color-scheme: light dark;
+  font-family: 'Inter Variable', 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  line-height: 1.5;
+  font-weight: 400;
+
+  /* Light Scheme Palette */
+  --bg-canvas: #f8fafc;
+  --bg-surface: #ffffff;
+  --bg-surface-elevated: #f1f5f9;
+  --bg-surface-glass: rgba(255, 255, 255, 0.75);
+  --border-subtle: rgba(203, 213, 225, 0.7);
+  --border-prominent: rgba(148, 163, 184, 0.8);
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #5b6474;
+  --accent-primary: #6366f1;
+  --accent-hover: #4f46e5;
+  --accent-glow: rgba(99, 102, 241, 0.25);
+  --accent-gradient: linear-gradient(135deg, #6366f1 0%, #a855f7 100%);
+  --success-glow: rgba(16, 185, 129, 0.2);
+  --danger-glow: rgba(239, 68, 68, 0.2);
+  --shadow-elevated: 0 10px 25px -5px rgba(0, 0, 0, 0.05), 0 8px 10px -6px rgba(0, 0, 0, 0.05);
+}
+
+:root.dark,
+:root:has(> head > meta[name="color-scheme"][content="dark"]) {
+  color-scheme: dark;
+
+  /* Bleeding-Edge Dark Mode Palette */
+  --bg-canvas: #080c16;
+  --bg-surface: #0f172a;
+  --bg-surface-elevated: #162036;
+  --bg-surface-glass: rgba(15, 23, 42, 0.75);
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-prominent: rgba(255, 255, 255, 0.16);
+  --text-primary: #f8fafc;
+  --text-secondary: #94a3b8;
+  --text-muted: #8391a7;
+  --accent-primary: #818cf8;
+  --accent-hover: #6366f1;
+  --accent-glow: rgba(129, 140, 248, 0.35);
+  --accent-gradient: linear-gradient(135deg, #6366f1 0%, #c084fc 100%);
+  --success-glow: rgba(52, 211, 153, 0.25);
+  --danger-glow: rgba(248, 113, 113, 0.25);
+  --shadow-elevated: 0 20px 30px -10px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.05);
+}
+
+body {
+  margin: 0;
+  min-width: 320px;
+  min-height: 100vh;
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  background-image: 
+    radial-gradient(at 100% 0%, rgba(99, 102, 241, 0.08) 0px, transparent 50%),
+    radial-gradient(at 0% 100%, rgba(168, 85, 247, 0.05) 0px, transparent 50%);
+  background-attachment: fixed;
+  transition: background-color 0.25s ease, color 0.25s ease;
+}
+
+/* =========================================================================
+   GLASSMORPHISM & SURFACE UTILITIES
+   ========================================================================= */
+
+.glass-panel {
+  background: var(--bg-surface-glass);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid var(--border-subtle);
+  border-radius: 14px;
+  box-shadow: var(--shadow-elevated);
+}
+
+.glass-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.glass-card:hover {
+  border-color: var(--accent-primary);
+  box-shadow: 0 8px 24px -4px var(--accent-glow);
+  transform: translateY(-1px);
+}
+
+.specular-border {
+  position: relative;
+}
+.specular-border::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.15) 0%, rgba(255, 255, 255, 0) 100%);
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+}
+
+/* =========================================================================
+   TOP-LAYER & MODERN MODAL TRANSITIONS (@starting-style)
+   ========================================================================= */
+
+.modal-enter {
+  transition: opacity 0.25s ease-out, transform 0.25s cubic-bezier(0.16, 1, 0.3, 1), overlay 0.25s allow-discrete, display 0.25s allow-discrete;
+}
+
+@starting-style {
+  .modal-enter {
+    opacity: 0;
+    transform: scale(0.95) translateY(8px);
+  }
+}
+
+/* =========================================================================
+   CUSTOM SLEEK SCROLLBARS
+   ========================================================================= */
+
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.25);
+  border-radius: 9999px;
+  transition: background 0.2s ease;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.45);
+}
+
+/* =========================================================================
+   INTERACTIVE TOKEN CHIPS & SYNTAX BADGES
+   ========================================================================= */
+
+.token-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: 'JetBrains Mono Variable', 'JetBrains Mono', monospace;
+  font-size: 11px;
+  font-weight: 500;
+  padding: 2px 7px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  transition: all 0.15s ease;
+}
+
+.token-badge-var {
+  background: rgba(99, 102, 241, 0.12);
+  color: #818cf8;
+  border-color: rgba(99, 102, 241, 0.25);
+}
+
+.token-badge-macro {
+  background: rgba(245, 158, 11, 0.12);
+  color: #fbbf24;
+  border-color: rgba(245, 158, 11, 0.25);
+}
+
+.token-badge-security {
+  background: rgba(16, 185, 129, 0.12);
+  color: #34d399;
+  border-color: rgba(16, 185, 129, 0.25);
+}
+
+.token-badge-filter {
+  background: rgba(168, 85, 247, 0.12);
+  color: #c084fc;
+  border-color: rgba(168, 85, 247, 0.25);
+}
+
+/* =========================================================================
+   LIGHT THEME TEXT CONTRAST
+   The coloured text classes below are pale shades chosen for the dark
+   background. In the light theme each is drawn in a dark shade of the same
+   hue instead, which keeps at least 4.5:1 (WCAG AA) on the light surfaces
+   and on 25% tints of that hue, used for badges.
+   tests/unit/lightContrast.test.ts checks that every pale coloured text
+   class in src/ is listed here, and recomputes each colour's contrast.
+   ========================================================================= */
+
+:root:not(.dark) :is(.text-primary-100, .text-primary-300, .text-primary-400,
+  .text-indigo-300, .text-indigo-400, .text-indigo-500) { color: #4338ca; }
+:root:not(.dark) :is(.text-rose-300, .text-rose-400, .text-rose-500) { color: #9f1239; }
+:root:not(.dark) :is(.text-red-500, .text-red-600) { color: #991b1b; }
+:root:not(.dark) :is(.text-emerald-300, .text-emerald-400) { color: #065f46; }
+:root:not(.dark) :is(.text-amber-300, .text-amber-400, .text-amber-500) { color: #92400e; }
+:root:not(.dark) .text-sky-300 { color: #075985; }
+:root:not(.dark) .text-purple-300 { color: #6b21a8; }
+
+:root:not(.dark) .token-badge-var { color: #4338ca; }
+:root:not(.dark) .token-badge-macro { color: #92400e; }
+:root:not(.dark) .token-badge-security { color: #065f46; }
+:root:not(.dark) .token-badge-filter { color: #6b21a8; }
+
+/* =========================================================================
+   PREFERS-REDUCED-MOTION
+   ========================================================================= */
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+/* Drop-downs draw with the theme's colours instead of the platform's native grey control.
+   :not([multiple]) outranks a padding utility, so the arrow never sits on the text. */
+select:not([multiple]) {
+  -webkit-appearance: none;
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='%238391a7'%3E%3Cpath d='M5.5 7.5 10 12l4.5-4.5z'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.5rem center;
+  background-size: 1rem;
+  padding-right: 2rem;
+}
+select option {
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+}
+
+/* Every button-like control is at least 24 x 24 px, the WCAG 2.2 minimum target size (2.5.8). */
+button, [role="button"], [role="tab"], [role="menuitem"], [role="checkbox"], [role="switch"] {
+  min-height: 24px;
+  min-width: 24px;
+}
