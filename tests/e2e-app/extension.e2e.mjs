@@ -344,12 +344,20 @@ test('W-102 Manage the library from the side panel: new, search, category, favou
     await refocus(app)
     await app.seeText(edited)
 
-    // Delete asks first, then removes it from the library and the app.
+    // Delete asks inside the panel. Cancel and Escape keep the prompt; Delete removes it from the library and the app.
     const editedCard = `[...document.querySelectorAll('.prompt-card')].find(c => c.textContent.includes(${JSON.stringify(edited)}))`
-    await ui.value(`${editedCard}.querySelector('[title="Delete Prompt"]').setAttribute('data-test-target', '3')`)
-    ui.acceptNextDialog()
-    await ui.click('[data-test-target="3"]')
+    const asking = `getComputedStyle(document.querySelector('#delete-modal')).display !== 'none'`
+    for (const keep of [() => ui.click('#delete-modal-cancel'), () => ui.key('Escape')]) {
+      await ui.clickWithin(editedCard, '[title="Delete Prompt"]')
+      await ui.until(`${asking} && document.querySelector('#delete-modal-text').textContent === ${JSON.stringify(edited)}`, 'the delete question')
+      await keep()
+      await ui.until(`!(${asking}) && !!${editedCard}`, 'the question to close and the card to stay')
+      assert.ok((await listed(browser)).some(p => p.text === edited), 'deleted without a yes')
+    }
+    await ui.clickWithin(editedCard, '[title="Delete Prompt"]')
+    await ui.click('#delete-modal-confirm')
     await ui.until(`!${editedCard}`, 'the card to go')
+    await ui.until(`document.querySelector('#toast-container').innerText.includes('Prompt deleted')`, 'the deleted message')
     assert.ok(!(await listed(browser)).some(p => p.text === edited), 'still in the library')
     await refocus(app)
     await app.neverText(edited)

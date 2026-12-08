@@ -2,7 +2,84 @@
 
 PromptPro is an offline-first macOS and Linux prompt manager. Its browser extension, for Chrome and other Chromium browsers and for Firefox, reads and writes the same prompt library.
 
+## v1.1.4 (2026-12-07)
+
+1.1.4 fixes a fault that could delete prompts again after you restored a backup, and corrects the manual. Use it instead of 1.1.3 on macOS and Linux.
+
+**If you keep prompts as files:** a backup made by 1.1.3 or earlier while **Prompts as files** was on can still lose prompts when it is restored, in any version. Click **Back up now** in **Settings** once after you update, and use backups made from then on.
+
+### What's new since v1.1.3
+
+- **A restored backup keeps its prompts.** A backup made while **Prompts as files** was on remembered the folder and its files. After a restore, PromptPro deleted again every prompt whose file had been deleted since the backup. Backups are now saved with Prompts as files off. Choose the folder again after a restore; that merges the two and deletes nothing.
+- **Steps to restore a backup.** The manual's [Settings page](docs/manual/settings.md#restore-a-backup) says how to restore a backup and how to undo it. There is still no restore button.
+- **Choice lists in the Command Deck.** A choice list without a default, such as `{{length:short|long}}`, showed its first choice as selected but kept the button disabled until you picked another one. It now starts on the first choice.
+- **Deleting a prompt in the extension.** The side panel now asks in the panel itself. It used a browser dialog, which stopped the panel and could open on another monitor, so the panel looked frozen. When the app cannot be reached, the panel now says the prompt was deleted in this browser only, instead of reporting it as deleted. When the app refuses the delete, the prompt stays.
+- **The manual is corrected.** It now says that deleting a file in the prompts folder deletes its prompt, and the other way round; that the active clip queue is lost when you quit; how many Inbox items and backups are kept; how to insert from the Command Deck; and how to open the extension's picker and on which sites it opens.
+
+### Files
+
+| Platform | Files |
+| --- | --- |
+| macOS (Apple Silicon) | `PromptPro_1.1.4_aarch64.dmg`, `PromptPro_1.1.4_aarch64.app.zip`, `promptpro-host-1.1.4-macos-aarch64` |
+| Linux (x86_64) | `prompt-pro_1.1.4_amd64.deb`, `prompt-pro_1.1.4_amd64.AppImage` |
+| Browser extension | `promptpro-extension-1.1.4.zip` (Chrome: **Load unpacked**; Firefox: temporary add-on) |
+
+No Windows files are attached to this release (see Known gaps). The [install page](docs/manual/install.md) has the steps for each file.
+
+### How the files are built
+
+The v1.1.4 files were built by hand on 2026-12-07 on an Apple Silicon Mac running macOS 26.7.3, from commit `e6b193b` of the development history. That history is not published: this repository's 1.1.4 commit is the tree of that commit with these release notes and the test that checks them added; they change no app code. No hosted build exists for this release.
+
+- macOS: `npm ci` and `npm run build:macos` (Tauri CLI 1.6.3) in a clean copy of the commit. The build signs the app bundle with an ad-hoc signature (`codesign` identity `-`). The app zip is `ditto -c -k --keepParent` of the built `PromptPro.app`, and the helper is the `promptpro-host` inside it.
+- Linux: `ci/linux/release.sh`, which builds both files from the commit in a `linux/amd64` Ubuntu 22.04 container (Docker 29.8.1, emulated on the Mac) and starts each on a clean Ubuntu 22.04 before it prints their sums.
+- The extension zip is the `chrome-extension` folder of the commit.
+
+To check the files:
+
+```bash
+gh release download v1.1.4 --repo jacob-adm/promptpro && shasum -a 256 -c SHA256SUMS.txt
+```
+
+| File | SHA-256 |
+| --- | --- |
+| `PromptPro_1.1.4_aarch64.dmg` | `afa7c73547841d033a43e2532c4e5b92abf8bac2ea06459eb3681d51fe7ad62f` |
+| `PromptPro_1.1.4_aarch64.app.zip` | `0596cfd26cc78b82fa6ea7de5e9ce0f0a7c87deb00385716ef18222c3734152c` |
+| `promptpro-host-1.1.4-macos-aarch64` | `05b47ee069ee615e45b3ceb98cffbcb0f1fd312e4ee751663d727152ac68f4b4` |
+| `prompt-pro_1.1.4_amd64.deb` | `e0cd65026757c384b8963cd2619f15ae2f8da75e290c419cb3d6225bcb67e99c` |
+| `prompt-pro_1.1.4_amd64.AppImage` | `43a70b9da3ce4fec3ee8d94842c38be664a7c2a3da6e236ecbbab4894f6fb370` |
+| `promptpro-extension-1.1.4.zip` | `861a57f2310e8867d245cfc658468de258f5c68942b6eb3bd313a36d812491d3` |
+
+### Verification
+
+On 2026-12-07, by the gates in [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md): `ci/linux/run.sh` passed (build, lint, types, dependency audit, Rust and frontend tests, and the `.deb` installed and started on a clean Ubuntu 22.04); `ci/e2e/run.sh` passed 83 of 83 workflow checks on the real Linux app; `ci/macos/run.sh` passed 23 of 23 checks on the real macOS app, with no check retried; `ci/windows/run.sh` passed (the Windows build compiles and its 139 Rust tests pass under Wine; the app is not started). All four ran on the code of commit `e6b193b` with the release notes and the test that checks them added.
+
+Restoring a backup: an end-to-end test (W-123) follows the manual's steps on the real Linux app with a prompts folder on. A Rust test of the fault failed before the fix and passes after it.
+
+`codesign --verify --deep --strict` accepts the app unpacked from the release zip and the app inside the release disk image.
+
+### Checked on
+
+- macOS 26.7.3, Apple Silicon, 2026-12-07: the automated gates above, with the installed Google Chrome and the gates' own Chromium, Firefox and Ladybird; the signature checks above.
+- Ubuntu 22.04 (in a container with a virtual display), 2026-12-07: the automated gates above. The x86_64 release files, emulated: the `.deb` installed with `apt` and started; the AppImage's contents, unpacked from the release file, started next to a desktop's font and graphics libraries.
+- The hand checks in sections 2 to 4 of the release checklist were not run for 1.1.4.
+
+### Known gaps
+
+- **Hand checks not run for 1.1.4:** on macOS, inserting with Accessibility allowed in an installed copy (W-52), the Deck's shortcut over another app, a prompt hotkey with blanks, the menu bar menu (W-84) and opening a prompt in an external editor (W-12); on Linux, inserting into another app (W-52), the tray menu (W-84) and the external editor (W-12); the extension's keyboard commands (W-107); Brave and Edge.
+- **The extension can lose the app** if you open PromptPro from a download folder, the disk image or an AppImage. PromptPro then registers the extension's helper at a temporary place, and the extension cannot reach your library once that place is gone. On macOS, drag PromptPro to Applications before you open it, and start it from there once to register the helper again. On Linux, use the `.deb`, or keep the AppImage running while you use the extension.
+- **The side panel's delete question** is checked with the app on Linux, and without the app on Linux and macOS, in Chromium. It was not looked at with two monitors.
+- **Restoring a backup** was not tried on macOS, and undoing a restore has no test.
+- **First launch of a downloaded copy** was checked with the 1.1.2 disk image and not repeated; 1.1.4 is signed the same way.
+- **Menu bar icon on a light menu bar** was not looked at; a template image follows the menu bar's colour.
+- **Linux:** the files have not been run on a real x86_64 computer or in a desktop session (X11 or Wayland), only emulated in containers. The `.AppImage` was not executed as a file: its contents were unpacked from it and started. An AppImage relies on the font and graphics libraries of a desktop system, and on FUSE to run directly.
+- **Windows:** no Windows files. The app compiles for Windows and its Rust tests pass under Wine, but it has never been started on Windows.
+- **Not notarized:** the macOS app carries an ad-hoc signature, not a Developer ID. macOS blocks the first launch of a downloaded copy until you choose **Open Anyway** in System Settings › Privacy & Security.
+- **Firefox:** temporary add-on only until a signed listing exists. Chrome: not on the Chrome Web Store.
+- No auto-update, and no Intel macOS build.
+
 ## v1.1.3 (2026-12-07)
+
+**Correction (2026-12-07):** a backup made by 1.1.3 or earlier while **Prompts as files** was on can lose prompts again after it is restored; see the 1.1.4 section.
 
 1.1.3 fixes the macOS menu bar icon. Use it instead of 1.1.2 on macOS; the Linux files and the extension behave as in 1.1.2.
 

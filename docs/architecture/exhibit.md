@@ -6,7 +6,7 @@ A tour of how PromptPro is built and what is proven about it. Every figure and i
 
 | Measure | Figure | Source |
 | --- | --- | --- |
-| Workflows a person can do | 82: 78 verified by an end-to-end test, 4 checked by hand | [workflows](../workflows.md) |
+| Workflows a person can do | 83: 79 verified by an end-to-end test, 4 checked by hand | [workflows](../workflows.md) |
 | Backend commands | 82 registered, 16 with no caller in the loaded interface | [commands](commands.md) |
 | Browser extension | 16 actions in the background worker, 11 requests the helper answers | [extension](extension.md) |
 | Screens under pixel comparison | 63 | [visual baselines](visual.md) |
@@ -49,7 +49,7 @@ One capture per surface, from the real, built app (Linux, 1280 × 800 or 390 × 
 | `page-text-inspector` | <img src="../../tests/e2e-app/visual/page-text-inspector--filled--dark.png" width="360" alt="Text inspector"> | W-40, W-41, W-42, W-119 | A-02 |
 | `page-libraries` | <img src="../../tests/e2e-app/visual/page-libraries--filled--dark.png" width="360" alt="Libraries"> | W-70, W-71 | none |
 | `page-a-b-testing` | <img src="../../tests/e2e-app/visual/page-a-b-testing--filled--dark.png" width="360" alt="A/B testing"> | W-75 | none |
-| `page-settings` | <img src="../../tests/e2e-app/visual/page-settings--filled--dark.png" width="360" alt="Settings"> | W-60, W-61, W-62, W-63, W-64 | A-02, A-09 |
+| `page-settings` | <img src="../../tests/e2e-app/visual/page-settings--filled--dark.png" width="360" alt="Settings"> | W-60, W-61, W-62, W-63, W-64, W-123 | A-02, A-09 |
 | `page-privacy` | <img src="../../tests/e2e-app/visual/page-privacy--filled--dark.png" width="360" alt="Privacy"> | none | A-02 |
 | `phone-menu`, `phone-prompts`, `phone-inbox`, `phone-clip-queue`, `phone-settings`, `phone-text-inspector`, `phone-libraries`, `phone-a-b-testing`, `phone-privacy` | <img src="../../tests/e2e-app/visual/phone-prompts--filled--dark.png" width="180" alt="Prompts at phone width"> | W-86 | A-01, A-11, A-13 |
 

@@ -75,8 +75,8 @@ test('W-51 Find a prompt in the Deck and copy it (Alt+Enter)', async () => {
 test('W-111 Use a prompt with blanks from the Deck: it asks for each one, then copies the filled prompt', async () => {
   resetData()
   const stamp = Date.now()
-  const text = `Deck blanks ${stamp}: write about {{topic}} for [PROMPTOPTIONS="Audience" OPTIONS="engineers|lawyers"] at {{tone=formal}}`
-  const filled = `Deck blanks ${stamp}: write about caching for lawyers at formal`
+  const text = `Deck blanks ${stamp}: write about {{topic}} for [PROMPTOPTIONS="Audience" OPTIONS="engineers|lawyers"] at {{tone=formal}}, {{length:short|long}}`
+  const filled = `Deck blanks ${stamp}: write about caching for lawyers at formal, short`
   const app = await launch()
   try {
     await createPrompt(app, text)

@@ -175,7 +175,7 @@ export async function openExtension(profile, { port = 9333, args = ['--no-sandbo
     }
     assert.fail('the picker frame did not open')
   }
-  /** Drives the side panel page as a person does: real mouse clicks, typing, and answers to its dialogs. */
+  /** Drives the side panel page as a person does: real mouse clicks and typing. */
   await panel.call('Page.enable')
   const ui = {
     value: panel.value,
@@ -246,15 +246,6 @@ export async function openExtension(profile, { port = 9333, args = ['--no-sandbo
       for (const type of ['keyDown', 'keyUp']) {
         await panel.call('Input.dispatchKeyEvent', { type, key: name, code: name, windowsVirtualKeyCode: codes[name], nativeVirtualKeyCode: codes[name] })
       }
-    },
-    /** Accepts the next confirm() dialog, as a person pressing OK. */
-    acceptNextDialog: () => {
-      const seen = panel.events.length
-      const timer = setInterval(() => {
-        const d = panel.events.slice(seen).find(e => e.method === 'Page.javascriptDialogOpening')
-        if (d) { clearInterval(timer); panel.call('Page.handleJavaScriptDialog', { accept: true }) }
-      }, 100)
-      setTimeout(() => clearInterval(timer), 15000)
     },
   }
   return { send, openTab, worker, pickerFrame, ui, close }

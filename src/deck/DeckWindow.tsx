@@ -144,7 +144,7 @@ export const DeckWindow: React.FC = () => {
   const use = async (id: string, text: string, method: InjectMethod) => {
     const specs = await invoke<VariableSpec[]>('prompt_variables', { promptId: id })
     if (specs.length) {
-      setFilling({ id, text, method, specs, values: Object.fromEntries(specs.map(s => [s.name, s.default_value ?? ''])) })
+      setFilling({ id, text, method, specs, values: Object.fromEntries(specs.map(s => [s.name, s.default_value ?? s.options?.[0] ?? ''])) })
       return
     }
     await send(id, method, {})

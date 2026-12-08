@@ -43,6 +43,19 @@ fn prune(dir: &Path, keep: usize) -> Result<(), String> {
     Ok(())
 }
 
+/// Copies the database to `path` with file sync turned off in the copy. Sync state in a restored
+/// backup would name files deleted since, and the next pass would delete their prompts again.
+fn write_backup(db: &Database, path: &Path) -> Result<(), String> {
+    db.vacuum_into(path).map_err(|e| e.to_string())?;
+    let off = Database::from_path(path.to_path_buf())
+        .map_err(|e| e.to_string())
+        .and_then(|copy| crate::files::save_state(&copy, &Default::default()));
+    if off.is_err() {
+        let _ = std::fs::remove_file(path);
+    }
+    off
+}
+
 /// Writes today's backup if there is none yet, then keeps only the newest `keep`.
 /// Returns the new file, or None when today's backup already existed.
 pub fn daily_backup(db: &Database, dir: &Path, today: NaiveDate, keep: usize) -> Result<Option<PathBuf>, String> {
@@ -55,7 +68,7 @@ pub fn daily_backup(db: &Database, dir: &Path, today: NaiveDate, keep: usize) ->
         return Ok(None);
     }
     let path = dir.join(format!("promptpro-{stamp}.db"));
-    db.vacuum_into(&path).map_err(|e| e.to_string())?;
+    write_backup(db, &path)?;
     prune(dir, keep)?;
     Ok(Some(path))
 }
@@ -64,7 +77,7 @@ pub fn daily_backup(db: &Database, dir: &Path, today: NaiveDate, keep: usize) ->
 pub fn backup_now_in(db: &Database, dir: &Path, keep: usize) -> Result<PathBuf, String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let path = dir.join(format!("promptpro-{}.db", Local::now().format("%Y-%m-%d-%H%M%S")));
-    db.vacuum_into(&path).map_err(|e| e.to_string())?;
+    write_backup(db, &path)?;
     prune(dir, keep)?;
     Ok(path)
 }

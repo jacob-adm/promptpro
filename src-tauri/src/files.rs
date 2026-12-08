@@ -270,7 +270,7 @@ pub fn load_state(db: &Database) -> SyncState {
     db.get_setting(SETTINGS_KEY).ok().flatten().and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_default()
 }
 
-fn save_state(db: &Database, state: &SyncState) -> Result<(), String> {
+pub fn save_state(db: &Database, state: &SyncState) -> Result<(), String> {
     db.set_setting(SETTINGS_KEY, &serde_json::to_string(state).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
 }
 
@@ -732,6 +732,32 @@ mod tests {
         turn_on(&db, &folder);
         sync_once(&db).unwrap();
         (db, folder.join("hello-a.md"))
+    }
+
+    /// Deletes the synced prompt after a backup, then starts from that backup as a restore does.
+    #[test]
+    fn a_restored_backup_does_not_lose_its_prompts_to_sync_again() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (db, path) = synced_one(tmp.path());
+        let backup = crate::data::backup_now_in(&db, &tmp.path().join("backups"), 14).unwrap();
+        assert!(load_state(&db).folder.is_some(), "a backup leaves sync on in the live database");
+        db.delete_prompt("a").unwrap();
+        sync_once(&db).unwrap();
+        assert!(!path.exists(), "the deletion reached the folder");
+
+        let restored = Database::from_path(backup).unwrap();
+        for _ in 0..3 {
+            sync_once(&restored).unwrap();
+        }
+        assert_eq!(restored.get_prompts().unwrap().len(), 1, "sync deleted the restored prompt");
+
+        // Choosing the same folder again writes the prompt back to it.
+        turn_on(&restored, path.parent().unwrap());
+        for _ in 0..3 {
+            sync_once(&restored).unwrap();
+        }
+        assert_eq!(restored.get_prompts().unwrap().len(), 1);
+        assert!(path.exists());
     }
 
     #[test]

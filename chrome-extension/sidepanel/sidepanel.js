@@ -182,6 +182,8 @@
   const variableLivePreview = document.getElementById('variable-live-preview');
 
   const sitesModal = document.getElementById('sites-modal');
+  const deleteModal = document.getElementById('delete-modal');
+  let deletingId = null;
   const sitesInput = document.getElementById('sites-input');
   const sitesError = document.getElementById('sites-error');
   const sitesMine = document.getElementById('sites-mine');
@@ -744,7 +746,7 @@
     deleteBtn.innerHTML = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>`;
     deleteBtn.onclick = (e) => {
       e.stopPropagation();
-      deletePrompt(prompt.id);
+      openDeleteModal(prompt);
     };
 
     actions.appendChild(starBtn);
@@ -1372,17 +1374,29 @@
     }
   }
 
-  // Delete Prompt
+  // Delete Prompt. The question is asked in the panel: confirm() stops the panel, and its dialog can open on another monitor.
+  function openDeleteModal(prompt) {
+    deletingId = prompt.id;
+    document.getElementById('delete-modal-text').textContent =
+      prompt.text.length > 200 ? `${prompt.text.slice(0, 200)}…` : prompt.text;
+    deleteModal.style.display = 'flex';
+    document.getElementById('delete-modal-cancel').focus();
+  }
+
+  function closeDeleteModal() {
+    deleteModal.style.display = 'none';
+    deletingId = null;
+  }
+
   async function deletePrompt(id) {
-    if (!confirm('Are you sure you want to delete this prompt template?')) {
-      return;
-    }
     try {
-      await sendMessageAsync({ action: 'DELETE_PROMPT', id });
+      const resp = await sendMessageAsync({ action: 'DELETE_PROMPT', id });
+      if (!resp?.success) throw new Error(resp?.error);
       prompts = prompts.filter(p => p.id !== id);
       renderCategories();
       renderPrompts();
-      showToast('Prompt deleted', 'success');
+      if (resp.isNative) showToast('Prompt deleted', 'success');
+      else showToast('Deleted in this browser only: the PromptPro app was not reached', 'info');
     } catch {
       showToast('Failed to delete prompt', 'error');
     }
@@ -2174,6 +2188,8 @@
           closeEditModal();
         } else if (sitesModal.style.display !== 'none') {
           closeSitesModal();
+        } else if (deleteModal.style.display !== 'none') {
+          closeDeleteModal();
         } else if (document.activeElement === searchInput) {
           searchInput.blur();
         }
@@ -2251,6 +2267,13 @@
   document.getElementById('sites-modal-close').addEventListener('click', closeSitesModal);
   document.getElementById('sites-form').addEventListener('submit', e => { e.preventDefault(); addSite(); });
   sitesModal.addEventListener('click', e => { if (e.target === sitesModal) closeSitesModal(); });
+  document.getElementById('delete-modal-cancel').addEventListener('click', closeDeleteModal);
+  document.getElementById('delete-modal-confirm').addEventListener('click', () => {
+    const id = deletingId;
+    closeDeleteModal();
+    if (id !== null) deletePrompt(id);
+  });
+  deleteModal.addEventListener('click', e => { if (e.target === deleteModal) closeDeleteModal(); });
 
   // Launch
   init();

@@ -5,21 +5,21 @@ PromptPro stores your prompts, collects what you copy, and puts prompts back on 
 | Page | What it covers |
 | --- | --- |
 | [Install](install.md) | Get PromptPro onto macOS or Linux, add the browser extension, and find your data. |
-| [Open PromptPro](open.md) | Start the app, and the launcher and Dock shortcuts. |
+| [Open PromptPro](open.md) | Start the app, find its pages, and use the launcher, Dock and tray menus. |
 | [Prompts](prompts.md) | Create, find and organise prompts, placeholders and version history. |
 | [Export and import](export-and-import.md) | Move prompts between computers, and the export file format. |
-| [Capture and the Inbox](capture.md) | Keep what you copy, pause capture, and the trash. |
+| [Capture and the Inbox](capture.md) | Keep what you copy, choose what is never kept, pause capture, and the trash. |
 | [Clip queue](clip-queue.md) | Line clips up and copy them back out one at a time. |
 | [Text inspector](text-inspector.md) | Count, transform and check text for secrets. |
 | [Command Deck and command palette](command-deck.md) | Insert a prompt into any app, fill in blanks, and run commands. |
 | [Browser extension](browser-extension.md) | The side panel, the in-page picker, Save Selection and blocked sites, in Chrome and Firefox. |
 | [Hidden characters](hidden-characters.md) | What PromptPro does with invisible characters in a prompt. |
-| [Settings](settings.md) | Rules by app, sounds, hotkeys, backups and a prompts folder. |
+| [Settings](settings.md) | Backups and how to restore one, prompts as files, rules by app, sounds and hotkeys. |
 | [Libraries and A/B testing](libraries-and-ab-testing.md) | Group prompts into libraries and compare variants. |
 | [Not covered in this manual](not-covered.md) | Features the manual leaves out, and why. |
 
 ## How this manual is checked
 
-The manual describes only what an end-to-end test has proven on the real, built app. Each statement names its workflow IDs (`W-01`, `W-02`, ...) from the [workflow inventory](../workflows.md), and a unit test fails if the manual names a workflow that is not verified, leaves a verified one out, or holds a link that goes nowhere.
+A statement that ends with a workflow ID (`W-01`, `W-02`, ...) is about a workflow that an end-to-end test runs on the real, built app; the [workflow inventory](../workflows.md) names the test. A statement without an ID describes what the code does, and no end-to-end test is claimed for it. A unit test fails if the manual names a workflow that is not verified, leaves a verified one out, or holds a link that goes nowhere.
 
 New here? Start with [Install](install.md).

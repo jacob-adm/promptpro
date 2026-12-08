@@ -1188,15 +1188,22 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         }
 
         case 'DELETE_PROMPT': {
+          let isNative = false;
           try {
-            await sendNative({ type: 'delete_prompt', id: message.id });
+            const nativeResp = await sendNative({ type: 'delete_prompt', id: message.id });
+            if (nativeResp?.status !== 'ok') {
+              // The library still holds the prompt, so this browser's copy stays too.
+              sendResponse({ success: false, error: 'The PromptPro library did not delete the prompt' });
+              return;
+            }
+            isNative = true;
           } catch {
-            // Native host error handled; proceed with local storage deletion
+            // No helper: the prompt can only be removed from this browser, and the answer says so.
           }
           const data = await chrome.storage.local.get(['prompts']);
           const prompts = (data.prompts || []).filter(p => p.id !== message.id);
           await chrome.storage.local.set({ prompts });
-          sendResponse({ success: true });
+          sendResponse({ success: true, isNative });
           break;
         }
 

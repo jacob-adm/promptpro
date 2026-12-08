@@ -6,7 +6,7 @@ Every thing a person can do with PromptPro, and how we know it works.
 | :--- | :--- |
 | `verified` | An end-to-end test drives the real, built app through it on every run of `ci/e2e/run.sh` (Linux), or of `ci/macos/run.sh` for tests under `tests/macos`. Evidence names the test file. |
 | `manual` | Cannot run in the Linux end-to-end tests (Evidence says why). Checked by hand or with AppleScript on macOS. |
-| `untested` | Not proven yet. The user manual does not describe it. |
+| `untested` | Not proven yet. The user manual gives no ID for it. |
 
 `tests/unit/workflowInventory.test.ts` fails if a `verified` row has no test with its ID, or a test ID has no `verified` row.
 
@@ -62,6 +62,7 @@ Both runs also check the Privacy page's two facts on the running app (`privacy.e
 | W-61 | Settings | Turn sounds on and off | verified | tests/e2e-app/settings.e2e.mjs |
 | W-62 | Settings | Set a hotkey for a prompt, and it works at once | verified | tests/e2e-app/settings.e2e.mjs |
 | W-63 | Settings | See where data is stored and make a backup | verified | tests/e2e-app/settings.e2e.mjs |
+| W-123 | Settings | Restore a backup by following the manual, with prompts kept as files | verified | tests/e2e-app/settings.e2e.mjs |
 | W-64 | Settings | Choose a prompts folder | verified | tests/e2e-app/settings.e2e.mjs |
 | W-70 | Libraries | Create a library and add a prompt to it | verified | tests/e2e-app/libraries.e2e.mjs |
 | W-71 | Libraries | Remove a prompt from a library | verified | tests/e2e-app/libraries.e2e.mjs |

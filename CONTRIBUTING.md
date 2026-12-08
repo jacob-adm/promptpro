@@ -22,6 +22,6 @@ Changes reach `main` only through pull requests.
 1. Fork the repository and create a branch.
 2. Make the change with a test that fails without it. A new or changed feature also needs its row
    in the [workflow inventory](docs/workflows.md) and its end-to-end test; the
-   [manual](docs/manual/README.md) may describe only workflows that such a test verifies.
+   [manual](docs/manual/README.md) must describe every workflow that such a test verifies, with its ID.
 3. Run the checks above; all must pass.
 4. Open a pull request against `main` that says what changed and how you verified it.

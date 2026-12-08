@@ -2,10 +2,10 @@
 // Test names start with the workflow ID from docs/workflows.md.
 import { after, before, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, renameSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { launch, pressKeys, readClipboard, resetData, startDriver, stopDriver, writeClipboard } from './app.mjs'
+import { dirname, join } from 'node:path'
+import { answerDialog, launch, pressKeys, readClipboard, resetData, startDriver, stopDriver, writeClipboard } from './app.mjs'
 
 before(startDriver)
 after(stopDriver)
@@ -126,6 +126,52 @@ test('W-63 See where data is stored and make a backup', async () => {
     await app.seeText(name)
     const dir = await app.waitFor('backup folder', `return [...document.querySelectorAll('details p')].map(p => p.innerText.trim()).find(t => t.includes('com.promptpro.dev'))`)
     await app.step(`${dir}/${name} exists`, async () => assert.ok(existsSync(join(dir, name)), `${name} is in ${dir}`))
+  } finally {
+    await app.quit()
+  }
+})
+
+test('W-123 Restore a backup by following the manual, with prompts kept as files', async () => {
+  resetData()
+  const lost = `Lost prompt ${Date.now()}`
+  const later = `Later prompt ${Date.now()}`
+  const folder = mkdtempSync(join(tmpdir(), 'prompts-'))
+  const files = () => readdirSync(folder).map(f => readFileSync(join(folder, f), 'utf8'))
+  let app = await launch()
+  let data, backup
+  try {
+    await createPrompt(app, lost)
+    await app.step('set the prompts folder', async () => assert.ok(!(await app.ipc('set_prompts_folder', { folder })).err))
+    await waitFor('the prompt is written as a file', () => files().some(t => t.includes(lost)))
+    await app.go('Settings')
+    await app.clickButton('Back up now')
+    const name = await app.waitFor('backup toast', `return (window.__e2eErrors || []).map(m => m.match(/Backed up to (\\S+)/)).filter(Boolean).map(m => m[1]).pop()`)
+    const dir = await app.waitFor('backup folder', `return [...document.querySelectorAll('details p')].map(p => p.textContent.trim()).find(t => t.includes('com.promptpro.dev'))`)
+    backup = join(dir, name)
+    data = dirname(dir)
+    await app.go('Prompts')
+    await answerDialog('OK', () => app.clickInCard(lost, 'Delete prompt'))
+    await waitFor('the deletion reaches the folder', () => !files().some(t => t.includes(lost)))
+    await createPrompt(app, later)
+  } finally {
+    await app.quit()
+  }
+
+  // The manual's steps: quit, rename the database, copy the backup into its place, start.
+  assert.ok(!existsSync(join(data, 'promptpro.db-journal')), 'quitting leaves no journal')
+  renameSync(join(data, 'promptpro.db'), join(data, 'promptpro-before-restore.db'))
+  copyFileSync(backup, join(data, 'promptpro.db'))
+
+  app = await launch()
+  try {
+    await app.seeText(lost)
+    await app.neverText(later, 500)
+    await app.go('Settings')
+    await app.seeText('Choose folder…') // file sync is off in a restored backup
+    await sleep(10000) // several sync passes
+    await app.go('Prompts')
+    await app.seeText(lost)
+    assert.ok(existsSync(join(data, 'promptpro-before-restore.db')), 'the replaced database is kept')
   } finally {
     await app.quit()
   }

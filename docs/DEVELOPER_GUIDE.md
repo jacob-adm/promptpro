@@ -70,7 +70,7 @@ The three `ci/` scripts test a committed revision (`git archive`), and keep carg
 
 ## Workflows and documentation guards
 
-[`docs/workflows.md`](workflows.md) lists every user workflow with an ID (`W-01`, `W-02`, ...). A workflow is `verified` only when an end-to-end test drives it in the real app; otherwise it is `manual`, with the reason stated. The [manual](manual/README.md) may describe only workflows in that list.
+[`docs/workflows.md`](workflows.md) lists every user workflow with an ID (`W-01`, `W-02`, ...). A workflow is `verified` only when an end-to-end test drives it in the real app; otherwise it is `manual`, with the reason stated. The [manual](manual/README.md) describes every verified workflow and gives its ID; a statement there without an ID claims no end-to-end test.
 
 Tests in `tests/unit/` keep these honest:
 

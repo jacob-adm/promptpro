@@ -6,7 +6,7 @@ Keep the prompts you reuse in one library on your own computer, and put any of t
 
 PromptPro is a desktop app for macOS and Linux, with a browser extension for Chrome, other Chromium browsers and Firefox that reads and writes the same library. Prompts, clipboard history and settings stay in a local database. There is no account, and the app opens no network connection.
 
-Status: 1.1.3. It runs on macOS (Apple Silicon) and Linux (x86_64); there is no Windows or Intel Mac build. The macOS build is not signed, and the Linux files have so far been run only in containers. The [release notes](RELEASE_NOTES.md) list what was checked, on what, and every known gap.
+Status: 1.1.4. It runs on macOS (Apple Silicon) and Linux (x86_64); there is no Windows or Intel Mac build. The macOS build is not signed, and the Linux files have so far been run only in containers. The [release notes](RELEASE_NOTES.md) list what was checked, on what, and every known gap.
 
 ![PromptPro: the prompt library, the browser extension side panel and the command palette](docs/images/hero.png)
 
@@ -77,7 +77,7 @@ PromptPro stores everything in a SQLite database, `promptpro.db`, in its app dat
 
 The database is not encrypted. **Settings** shows the folder and makes backups. The extension reaches the app through a native messaging helper (`promptpro-host`) over standard input and output; it opens no network ports. Without the desktop app, the extension keeps working from the browser's own storage.
 
-Every user workflow has an ID in the [workflow inventory](docs/workflows.md), and each one marked `verified` there has an end-to-end test that drives the real, built app. The manual describes only verified workflows.
+Every user workflow has an ID in the [workflow inventory](docs/workflows.md), and each one marked `verified` there has an end-to-end test that drives the real, built app. The manual gives the ID wherever a statement is about a verified workflow.
 
 ## Documentation
 

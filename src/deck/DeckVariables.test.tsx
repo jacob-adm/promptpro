@@ -60,6 +60,20 @@ describe('Command Deck: a prompt with blanks', () => {
     expect(calls('inject_prompt')).toHaveLength(0)
   })
 
+  it('starts a choice list without a default on its first choice, and sends that choice', async () => {
+    const base = mockInvoke.getMockImplementation()!
+    mockInvoke.mockImplementation(async (cmd, args) =>
+      cmd === 'prompt_variables' ? [{ name: 'length', options: ['short', 'long'] }] : base(cmd, args))
+    render(<DeckWindow />)
+    await useWithAltEnter()
+    expect((screen.getByLabelText(/length/) as HTMLSelectElement).value).toBe('short')
+    const copy = screen.getByRole('button', { name: 'Copy' })
+    expect(copy).toHaveProperty('disabled', false)
+    fireEvent.click(copy)
+    await waitFor(() => expect(calls('inject_prompt')).toHaveLength(1))
+    expect(calls('inject_prompt')[0][1]).toMatchObject({ variables: { length: 'short' } })
+  })
+
   it('inserts the prompt filled with the answers, after showing the filled text', async () => {
     render(<DeckWindow />)
     await useWithAltEnter()

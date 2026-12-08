@@ -100,7 +100,6 @@ export async function clipStream(browser, url) {
   await focusBox(page)
   await ui.clickWithin(clipWith('spaced'), '.btn-inject')
   await boxHolds(page, 'spaced\n\nout')
-  ui.acceptNextDialog() // in case Delete asks
   await ui.clickWithin(clipWith('spaced'), '.btn-card-del')
   await ui.until(`!${clipWith('spaced')}`, 'the deleted clip to go')
 
@@ -112,7 +111,6 @@ export async function clipStream(browser, url) {
   await ui.until(`!${clipWith('pop me')}`, 'the popped clip to leave the stream')
   await grab('delete me')
   await ui.click('#btn-toggle-select-all')
-  ui.acceptNextDialog()
   await ui.click('#btn-batch-delete')
   await ui.until(`document.querySelectorAll('.stream-card').length === 0`, 'batch Delete')
   await grab('purge me')
@@ -346,9 +344,10 @@ export async function withoutTheApp(open, url) {
     // Delete removes it.
     await browser.ui.click('#mode-tab-prompts')
     await browser.ui.until(`!!${cardWith(edited)}`, 'the card after restart')
-    browser.ui.acceptNextDialog()
     await browser.ui.clickWithin(cardWith(edited), '[title="Delete Prompt"]')
+    await browser.ui.click('#delete-modal-confirm')
     await browser.ui.until(`!${cardWith(edited)}`, 'the card to go')
+    await browser.ui.until(`document.querySelector('#toast-container').innerText.includes('Deleted in this browser only')`, 'the message that the app was not reached')
     assert.ok(!(await localList()).some(p => p.text === edited), 'still stored after delete')
   } finally {
     await browser.close()
