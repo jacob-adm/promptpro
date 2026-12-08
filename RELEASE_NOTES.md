@@ -2,7 +2,79 @@
 
 PromptPro is an offline-first macOS and Linux prompt manager. Its browser extension, for Chrome and other Chromium browsers and for Firefox, reads and writes the same prompt library.
 
+## v1.1.3 (2026-12-07)
+
+1.1.3 fixes the macOS menu bar icon. Use it instead of 1.1.2 on macOS; the Linux files and the extension behave as in 1.1.2.
+
+### What's new since v1.1.2
+
+- **The macOS menu bar icon is the PromptPro mark.** In 1.1.2 and earlier it was a solid square: the full-colour app icon was used as a menu bar template image, and macOS draws a template from its outline alone. The macOS build now has its own outline image. The Linux tray icon is unchanged.
+
+### Files
+
+| Platform | Files |
+| --- | --- |
+| macOS (Apple Silicon) | `PromptPro_1.1.3_aarch64.dmg`, `PromptPro_1.1.3_aarch64.app.zip`, `promptpro-host-1.1.3-macos-aarch64` |
+| Linux (x86_64) | `prompt-pro_1.1.3_amd64.deb`, `prompt-pro_1.1.3_amd64.AppImage` |
+| Browser extension | `promptpro-extension-1.1.3.zip` (Chrome: **Load unpacked**; Firefox: temporary add-on) |
+
+No Windows files are attached to this release (see Known gaps). The [install page](docs/manual/install.md) has the steps for each file.
+
+### How the files are built
+
+The v1.1.3 files were built by hand on 2026-12-07 on an Apple Silicon Mac running macOS 26.7.3, from commit `730b721` of the development history. That history is not published: this repository's 1.1.3 commit is the tree of that commit with these release notes added; they change no app code. No hosted build exists for this release.
+
+- macOS: `npm ci` and `npm run build:macos` (Tauri CLI 1.6.3) in a clean copy of the commit. The build signs the app bundle with an ad-hoc signature (`codesign` identity `-`). The app zip is `ditto -c -k --keepParent` of the built `PromptPro.app`, and the helper is the `promptpro-host` inside it.
+- Linux: `ci/linux/release.sh`, which builds both files from the commit in a `linux/amd64` Ubuntu 22.04 container (Docker 29.8.1, emulated on the Mac) and starts each on a clean Ubuntu 22.04 before it prints their sums.
+- The extension zip is the `chrome-extension` folder of the commit.
+
+To check the files:
+
+```bash
+gh release download v1.1.3 --repo jacob-adm/promptpro && shasum -a 256 -c SHA256SUMS.txt
+```
+
+| File | SHA-256 |
+| --- | --- |
+| `PromptPro_1.1.3_aarch64.dmg` | `a776e66f3f58872f7575aa273203d5ae23b92b27c0dba9c81bcfaf608dc84f25` |
+| `PromptPro_1.1.3_aarch64.app.zip` | `1d44be3035457f3cedb2a962bbe96015812b1f8db28a97bb6982754867168543` |
+| `promptpro-host-1.1.3-macos-aarch64` | `3457356009538e8090d23cb563635538abae9663cd5312fc99df6b5df6accff1` |
+| `prompt-pro_1.1.3_amd64.deb` | `dc0daa76f4871277b6d128c2063358c2f19ff2ac5489ea59154a5ac766fff47c` |
+| `prompt-pro_1.1.3_amd64.AppImage` | `e9972f160592fbcfe4742fc0545e6c31b785bf77da18fc228b47d5fbf635b81d` |
+| `promptpro-extension-1.1.3.zip` | `3c924b5b5ce63741a81f7acc435d821e81ac584060982a35d5fe00bd451efa7b` |
+
+### Verification
+
+On commit `730b721`, run on 2026-12-07 by the gates in [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md): `ci/linux/run.sh` passed (build, lint, types, dependency audit, Rust and frontend tests, and the `.deb` installed and started on a clean Ubuntu 22.04); `ci/e2e/run.sh` passed 82 of 82 workflow checks on the real Linux app; `ci/macos/run.sh` passed 23 of 23 checks on the real macOS app, with no check retried; `ci/windows/run.sh` passed (the Windows build compiles and its 138 Rust tests pass under Wine; the app is not started). The Linux and macOS gates ran on the change before it was merged; its files are identical to the commit's.
+
+The menu bar icon: the app built from the change was started and its menu bar item captured; it shows the mark in the menu bar's colour. The capture was on a dark menu bar.
+
+`codesign --verify --deep --strict` accepts the app unpacked from the release zip and the app inside the release disk image.
+
+Two gaps listed for 1.1.2 are closed:
+
+- **Command Deck from the Dock menu (W-100).** The failure was a disturbed desktop, not the app. With nobody using the machine, the window checks passed 10 of 10 runs on the 1.1.2 app, and the whole macOS gate passed on the 1.1.3 code as above. With another app made to take focus every two seconds during the run, the same checks fail. The macOS gate needs a desktop nobody is using.
+- **First launch of a downloaded copy.** The 1.1.2 disk image was downloaded with Chrome from the release page and the app opened: macOS showed "Apple could not verify", and **Open Anyway** in System Settings › Privacy & Security started the app. 1.1.3 is signed the same way; this was not repeated with the 1.1.3 file.
+
+### Checked on
+
+- macOS 26.7.3, Apple Silicon, 2026-12-07: the automated gates above, with the gates' own Chrome, Firefox and Ladybird; the menu bar, signature and first-launch checks above.
+- Ubuntu 22.04 (x86_64, emulated, in a container with a virtual display), 2026-12-07: the automated gates above; the release `.deb` installed with `apt` and started; the AppImage's contents, unpacked from the release file, started next to a desktop's font and graphics libraries.
+- The hand checks in sections 2 to 4 of the release checklist were not run for 1.1.3.
+
+### Known gaps
+
+- **Hand checks not run for 1.1.3:** on macOS, inserting with Accessibility allowed in an installed copy (W-52), the Deck's shortcut over another app, a prompt hotkey with blanks, the menu bar menu (W-84) and opening a prompt in an external editor (W-12); on Linux, inserting into another app (W-52), the tray menu (W-84) and the external editor (W-12); the extension's keyboard commands (W-107); Brave and Edge.
+- **Menu bar icon on a light menu bar** was not looked at; a template image follows the menu bar's colour.
+- **Linux:** the files have not been run on a real x86_64 computer or in a desktop session (X11 or Wayland), only emulated in containers. The `.AppImage` was not executed as a file: its contents were unpacked from it and started. An AppImage relies on the font and graphics libraries of a desktop system, and on FUSE to run directly.
+- **Windows:** no Windows files. The app compiles for Windows and its Rust tests pass under Wine, but it has never been started on Windows.
+- **Not notarized:** the macOS app carries an ad-hoc signature, not a Developer ID. macOS blocks the first launch of a downloaded copy until you choose **Open Anyway** in System Settings › Privacy & Security.
+- **Firefox:** temporary add-on only until a signed listing exists. Chrome: not on the Chrome Web Store.
+- No auto-update, and no Intel macOS build.
+
 ## v1.1.2 (2026-12-07)
+
+**Correction (2026-12-07):** the macOS menu bar icon of 1.1.2 is a solid square; use 1.1.3 on macOS. The two macOS gaps listed below (the Command Deck from the Dock menu, and the first launch) were closed after this release; see the 1.1.3 section.
 
 1.1.2 fixes the macOS download. Use it instead of 1.1.1 on macOS; the Linux files and the extension behave as in 1.1.1.
 
