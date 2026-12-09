@@ -11,7 +11,7 @@ flowchart LR
   APP["PromptPro app"] --> DB
 ```
 
-When PromptPro starts, it writes the helper's manifest (`com.promptpro.host.json`) for Chrome, Chromium, Brave and Edge, so the extension needs no setup step (W-91).
+When PromptPro starts, it writes the helper's manifest (`com.promptpro.host.json`) for Chrome, Chromium, Brave and Edge, so the extension needs no setup step (W-91). The manifest names the helper next to the app. When the app runs from a place that goes away (a download that macOS runs from a temporary folder, the disk image, or an AppImage), PromptPro keeps a copy of the helper in its data folder and the manifest names that copy.
 
 The background worker answers only PromptPro's own pages. The picker frame may list prompts, resolve them, read the clipboard and send its three `PICKER_*` actions; everything else comes from the side panel. Content scripts on web pages are refused, and `tests/unit/brokerSender.test.ts` checks this against the real `background.js`.
 
@@ -27,7 +27,7 @@ The side panel sends these actions to the background worker. Actions with a help
 | --- | --- | --- |
 | `CHECK_STATUS` | `ping` | Verified by W-108. The side panel shows "Host Active" when the helper answers and "Browser Local" when it does not. |
 | `LIST_PROMPTS` | `list_prompts` | Verified by W-90 on Linux and macOS. |
-| `SAVE_PROMPT` | `save_prompt` | Verified by W-90, and by W-108 without the helper, when the prompt is kept in the extension's own storage instead; saving with an existing id edits that prompt. |
+| `SAVE_PROMPT` | `save_prompt` | Verified by W-90, and by W-108 without the helper, when the prompt is kept in the extension's own storage instead; saving with an existing id edits that prompt. A save, favourite or delete that does not reach the helper is also kept in `waitingChanges` and sent before the next listing or change (W-124). |
 | `DELETE_PROMPT` | `delete_prompt` | Verified by W-93. |
 | `TOGGLE_FAVORITE` | `toggle_favorite` | Verified by W-94. |
 | `RESOLVE_TEMPLATE` | `resolve_template` | Verified by W-95. Fills a prompt's variables before it is inserted. |

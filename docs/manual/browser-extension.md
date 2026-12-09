@@ -7,7 +7,7 @@ The extension lists the prompts in your desktop library, inserts them into web p
 - Each time it starts, PromptPro registers the helper that its browser extension uses to reach your library, for Chrome, Chromium, Brave, Edge and Firefox. No setup script is needed (W-91; for Firefox, W-122).
 - The Chrome extension lists the prompts in your PromptPro library and saves new ones into it, with no setup (W-90). On macOS this is also checked in Google Chrome itself: the picker and a side panel card insert your app's prompts into a page, and Save Selection saves into the app (W-117).
 - Prompts the extension saves through that helper appear in the app when you switch back to its window (W-92).
-- Deleting a prompt in the extension deletes it from your library (W-93). The side panel asks first, and **Cancel** or **Esc** keeps the prompt (W-102). If the extension cannot reach the app's helper, it deletes only the browser's copy and says so; the prompt returns when the extension reaches your library again.
+- Deleting a prompt in the extension deletes it from your library (W-93). The side panel asks first, and **Cancel** or **Esc** keeps the prompt (W-102). If the extension cannot reach your library, it says so and keeps the change; see [Without the desktop app](#without-the-desktop-app).
 - Marking a prompt as a favourite in the extension puts it under **Favorites** in the app (W-94).
 - Before the extension inserts a prompt, it fills the prompt's variables and any prompt it includes from your library (W-95).
 - The extension's **Insert** types the prompt into the text box you last clicked on the page, even after you click elsewhere on the page (W-96).
@@ -34,6 +34,7 @@ The extension lists the prompts in your desktop library, inserts them into web p
 ## Without the desktop app
 
 - The extension also works without the desktop app. The side panel then shows **Browser Local** and keeps your prompts and clips in the browser's own storage: you can add, edit, favourite, delete and insert prompts, and grab clips, and they are still there after the browser restarts. Grab reads the clipboard itself, which is why Chrome lists "Read data you copy and paste" when you add the extension, and it still leaves out text that looks like a secret (W-108).
+- Prompts you save, edit, favourite or delete while the extension cannot reach the app are kept, and the extension makes the same changes in your library, in order, the next time it lists your prompts and can reach it (W-124). If you edited the same prompt in the app in the meantime, the browser's edit replaces it.
 
 ## Firefox
 

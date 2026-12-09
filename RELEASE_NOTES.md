@@ -2,6 +2,86 @@
 
 PromptPro is an offline-first macOS and Linux prompt manager. Its browser extension, for Chrome and other Chromium browsers and for Firefox, reads and writes the same prompt library.
 
+## v1.1.5 (2026-12-08)
+
+1.1.5 fixes clipboard capture turning on again after you paused it, and keeps the browser extension connected to your library. Use it instead of 1.1.4 on macOS and Linux, and update the extension too.
+
+**If you update from 1.1.3 or earlier and keep prompts as files:** backups made before 1.1.4 can lose prompts when they are restored. Click **Back up now** in **Settings** once after you update; the [1.1.4 release](https://github.com/jacob-adm/promptpro/releases/tag/v1.1.4) explains why.
+
+### What's new since v1.1.4
+
+- **Paused capture stays paused.** If you paused capture from the menu bar or tray menu, the macOS Dock menu or the command line while the Inbox was open, the Inbox kept showing **Capturing**. Saving a privacy filter there then turned capture on again without asking. The Inbox now shows the change, and saving a filter changes only that filter.
+- **The extension keeps its connection.** If you opened PromptPro from your downloads, the disk image or an AppImage, the extension could lose your library once that copy was gone. PromptPro now keeps a copy of the extension's helper in its data folder for these cases.
+- **Changes made while the app cannot be reached are kept.** Prompts you saved, edited, favourited or deleted in the extension without a connection could be lost or come back. They are now kept in the browser and sent to your library, in order, the next time the extension lists your prompts and can reach it. If you edited the same prompt in the app in the meantime, the browser's edit replaces it. Changes made before this version are not recovered.
+- **Save Selection reports a refused save.** It used to say the prompt was saved and keep nothing. It now keeps the prompt and tries again.
+- **Favourite in the extension's prompt form** now reaches your library.
+- **One permission fewer.** The extension no longer asks for `commands`, which is not a permission. Chrome still warns about `sidebar_action`, a setting only Firefox uses; the warning is harmless.
+
+### Files
+
+| Platform | Files |
+| --- | --- |
+| macOS (Apple Silicon) | `PromptPro_1.1.5_aarch64.dmg`, `PromptPro_1.1.5_aarch64.app.zip`, `promptpro-host-1.1.5-macos-aarch64` |
+| Linux (x86_64) | `prompt-pro_1.1.5_amd64.deb`, `prompt-pro_1.1.5_amd64.AppImage` |
+| Browser extension | `promptpro-extension-1.1.5.zip` (Chrome: **Load unpacked**; Firefox: temporary add-on) |
+
+No Windows files are attached to this release (see Known gaps). The [install page](docs/manual/install.md) has the steps for each file.
+
+### How the files are built
+
+The v1.1.5 files were built by hand on 2026-12-08 on an Apple Silicon Mac running macOS 26.7.3, from commit `fee88f6` of the development history. That history is not published: this repository's 1.1.5 commit is the tree of that commit with these release notes and the test that checks them added; they change no app code. No hosted build exists for this release.
+
+- macOS: `npm ci` and `npm run build:macos` (Tauri CLI 1.6.3) in a clean copy of the commit. The build signs the app bundle with an ad-hoc signature (`codesign` identity `-`). The app zip is `ditto -c -k --keepParent` of the built `PromptPro.app`, and the helper is the `promptpro-host` inside it.
+- Linux: `ci/linux/release.sh`, which builds both files from the commit in a `linux/amd64` Ubuntu 22.04 container (Docker 29.8.1, emulated on the Mac) and starts each on a clean Ubuntu 22.04 before it prints their sums.
+- The extension zip is the `chrome-extension` folder of the commit.
+
+To check the files:
+
+```bash
+gh release download v1.1.5 --repo jacob-adm/promptpro && shasum -a 256 -c SHA256SUMS.txt
+```
+
+| File | SHA-256 |
+| --- | --- |
+| `PromptPro_1.1.5_aarch64.dmg` | `fe7f5f0f31af18db69f844a34092c6bb63ff24c7a7dd46178a6d90dcce0e79df` |
+| `PromptPro_1.1.5_aarch64.app.zip` | `a113269c115f36a43894b04dcc6206591224cef96caf7265002ba566098e4691` |
+| `promptpro-host-1.1.5-macos-aarch64` | `1f95584b2c55103393437fdd8100818834e84748ca020b0d3ef942480537ea99` |
+| `prompt-pro_1.1.5_amd64.deb` | `19e600b5be1befd455fb7af1e81fc076d91c9c8f0edaea1f9d85553cd418470a` |
+| `prompt-pro_1.1.5_amd64.AppImage` | `9424b1cb3db09f2886cd5d3620272d76abc6b613d2e238a5dbbb831a47fdb2b7` |
+| `promptpro-extension-1.1.5.zip` | `81264a76f6ce28b896c27cd983aaaabce7024991a190c2367b6dceb03dcbdff6` |
+
+### Verification
+
+On 2026-12-08, by the gates in [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md): `ci/linux/run.sh` passed (build, lint, types, dependency audit, Rust and frontend tests, and the `.deb` installed and started on a clean Ubuntu 22.04); `ci/e2e/run.sh` passed 85 of 85 workflow checks on the real Linux app, after one retry of starting the app; `ci/macos/run.sh` passed 23 of 23 checks on the real macOS app, with no check retried; `ci/windows/run.sh` passed (the Windows build compiles and its 140 Rust tests pass under Wine; the app is not started). All four ran on the files of commit `fee88f6`, before these release notes were added.
+
+Capture: six unit tests of the faults failed before the fix and pass after it. An end-to-end test (W-82) pauses capture from the command line with the Inbox open on the real Linux app, saves the filters, and checks that capture stays paused.
+
+The extension's connection: an end-to-end test (W-91) deletes the folder the Linux app ran from and checks that the helper still answers. Another (W-124) changes prompts in Chromium while the helper is hidden and checks that each change reaches the library once.
+
+`codesign --verify --deep --strict` accepts the app unpacked from the release zip and the app inside the release disk image.
+
+### Checked on
+
+- macOS 26.7.3, Apple Silicon, 2026-12-08: the automated gates above, with the installed Google Chrome and the gates' own Chromium, Firefox and Ladybird; the signature checks above.
+- The same Mac, by hand, 2026-12-08: the release's app zip, downloaded with Google Chrome from a server on the same Mac and opened from the downloads folder without moving it, through **Open Anyway**. After PromptPro was quit and the download deleted, the side panel in Chrome still listed the library. With the Inbox open, pausing from the menu bar menu changed the Inbox, and **Save filters** left capture paused.
+- Ubuntu 22.04 (in a container with a virtual display), 2026-12-08: the automated gates above. The x86_64 release files, emulated: the `.deb` installed with `apt` and started; the AppImage's contents, unpacked from the release file, started next to a desktop's font and graphics libraries.
+- The other hand checks in sections 2 to 4 of the release checklist were not run for 1.1.5.
+
+### Known gaps
+
+- **Hand checks not run for 1.1.5:** on macOS, inserting with Accessibility allowed in an installed copy (W-52), the Deck's shortcut over another app, a prompt hotkey with blanks, the rest of the menu bar menu (W-84) and opening a prompt in an external editor (W-12); on Linux, inserting into another app (W-52), the tray menu (W-84) and the external editor (W-12); the extension's keyboard commands (W-107); Brave and Edge.
+- **The extension's connection** was not tried by hand from the disk image or from a mounted AppImage; tests cover the rules for both.
+- **Pausing at the moment a filter is saved:** a pause from the menu in the instant the Inbox is saving a filter can still be undone by that save.
+- **The side panel's delete question** is checked with the app on Linux, and without the app on Linux and macOS, in Chromium. It was not looked at with two monitors.
+- **Restoring a backup** was not tried on macOS, and undoing a restore has no test.
+- **First launch of a downloaded copy** was checked with the app zip. The disk image was last checked with 1.1.2; 1.1.5 is signed the same way.
+- **Menu bar icon on a light menu bar** was not looked at; a template image follows the menu bar's colour.
+- **Linux:** the files have not been run on a real x86_64 computer or in a desktop session (X11 or Wayland), only emulated in containers. The `.AppImage` was not executed as a file: its contents were unpacked from it and started. An AppImage relies on the font and graphics libraries of a desktop system, and on FUSE to run directly.
+- **Windows:** no Windows files. The app compiles for Windows and its Rust tests pass under Wine, but it has never been started on Windows.
+- **Not notarized:** the macOS app carries an ad-hoc signature, not a Developer ID. macOS blocks the first launch of a downloaded copy until you choose **Open Anyway** in System Settings › Privacy & Security.
+- **Firefox:** temporary add-on only until a signed listing exists. Chrome: not on the Chrome Web Store.
+- No auto-update, and no Intel macOS build.
+
 ## v1.1.4 (2026-12-07)
 
 1.1.4 fixes a fault that could delete prompts again after you restored a backup, and corrects the manual. Use it instead of 1.1.3 on macOS and Linux.

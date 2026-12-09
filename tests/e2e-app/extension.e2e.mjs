@@ -2,9 +2,9 @@
 // Test names start with the workflow ID from docs/workflows.md.
 import { after, before, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { accessSync, constants, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { accessSync, constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { createServer } from 'node:http'
 import { dirname, join, resolve } from 'node:path'
 import { launch, resetData, startDriver, stopDriver } from './app.mjs'
@@ -38,9 +38,37 @@ test('W-91 Register the helper the Chrome extension uses when PromptPro starts',
   }
 })
 
-/** Sends one native-messaging request to the bundled helper, as the extension does. */
-function askHelper(request) {
-  const host = join(dirname(resolve(process.env.PROMPTPRO_BIN ?? 'src-tauri/target/debug/prompt-pro')), 'promptpro-host')
+const BIN = resolve(process.env.PROMPTPRO_BIN ?? 'src-tauri/target/debug/prompt-pro')
+const HELPER = join(dirname(BIN), 'promptpro-host')
+
+test('W-91 The registered helper still answers after an app run from an AppImage mount is closed and the mount is gone', async () => {
+  resetData()
+  const chrome = join(homedir(), '.config/google-chrome')
+  const manifest = join(chrome, 'NativeMessagingHosts/com.promptpro.host.json')
+  rmSync(chrome, { recursive: true, force: true })
+  mkdirSync(chrome, { recursive: true })
+  // What an AppImage does: the app and its helper run from a temporary folder named in APPDIR.
+  const mount = mkdtempSync(join(tmpdir(), '.mount_prompt'))
+  for (const file of [BIN, HELPER]) copyFileSync(file, join(mount, file.slice(dirname(BIN).length + 1)))
+  const app = spawn(join(mount, 'prompt-pro'), [], { env: { ...process.env, APPDIR: mount }, stdio: 'ignore' })
+  const closed = new Promise(done => app.once('exit', done))
+  try {
+    for (let i = 0; i < 60 && !existsSync(manifest); i++) await sleep(250)
+    const { path } = JSON.parse(readFileSync(manifest, 'utf8'))
+    app.kill()
+    await closed
+    rmSync(mount, { recursive: true })
+    assert.equal(path, join(homedir(), '.local/share/com.promptpro.dev/promptpro-host'))
+    assert.equal(askHelper({ type: 'ping' }, path).status, 'ok')
+  } finally {
+    app.kill('SIGKILL')
+    rmSync(mount, { recursive: true, force: true })
+    rmSync(chrome, { recursive: true, force: true })
+  }
+})
+
+/** Sends one native-messaging request to the helper (the bundled one by default), as the extension does. */
+function askHelper(request, host = HELPER) {
   const body = Buffer.from(JSON.stringify(request))
   const head = Buffer.alloc(4)
   head.writeUInt32LE(body.length)
@@ -377,7 +405,19 @@ test('W-105 Run a prompt from the side panel command bar, and switch views and s
 })
 
 test('W-106 Search the in-page picker and choose a prompt with the keyboard', async () => {
-  await withPage(url => withExtension((app, browser) => pickerByKeyboard(browser, url, seed)))
+  await withPage(url => withExtension(async (app, browser) => {
+    const worker = await browser.worker()
+    try {
+      // Pressing the shortcuts is checked by hand (W-107); here, that Chromium registered them and knows every permission.
+      const names = await worker.value(`chrome.commands.getAll().then(all => all.map(c => c.name).sort())`)
+      assert.deepEqual(names, ['_execute_action', 'inject_prompt'])
+      const { asked, granted } = await worker.value(`chrome.permissions.getAll().then(p => ({ asked: chrome.runtime.getManifest().permissions, granted: p.permissions }))`)
+      assert.deepEqual([...granted].sort(), [...asked].sort(), 'the manifest asks for something that is not a permission')
+    } finally {
+      worker.close()
+    }
+    await pickerByKeyboard(browser, url, seed)
+  }))
 })
 
 test('W-113 A prompt with hidden characters asks before the picker inserts it, and Strip and insert drops them', async () => {
@@ -416,6 +456,48 @@ test('W-110 Add and remove your own blocked sites in the side panel, and Save Se
 
 test('W-120 The open side panel shows prompts saved by Save Selection or the desktop app, without refresh', async () => {
   await withPage(url => withExtension((app, browser) => panelFollowsSaves(browser, url, seed)))
+})
+
+test('W-124 Prompts saved, edited, starred and deleted while the app cannot be reached are in the library once it can', async () => {
+  await withExtension(async (app, browser) => {
+    const ui = browser.ui
+    const now = Date.now()
+    const [starred, edited, deleted, created, selected] = ['Star', 'Edit', 'Delete', 'New', 'Selected'].map(w => `${w} offline ${now}`)
+    const [starId, editId, deleteId] = await seed(browser, starred, edited, deleted)
+    const manifest = join(homedir(), '.config/chromium/NativeMessagingHosts/com.promptpro.host.json')
+    renameSync(manifest, `${manifest}.away`) // the browser no longer finds the helper
+    try {
+      await ui.click('#btn-new-prompt')
+      await ui.type('#edit-prompt-text', created)
+      await ui.click('#edit-modal-save')
+      await ui.until(`document.querySelector('#toast-container').innerText.includes('Saved in this browser.')`, 'the message that the app was not reached')
+      for (const message of [
+        { action: 'TOGGLE_FAVORITE', id: starId },
+        { action: 'SAVE_PROMPT', prompt: { id: editId, text: `${edited} changed`, category: 'Seeded' } },
+        { action: 'DELETE_PROMPT', id: deleteId },
+      ]) {
+        const reply = await browser.send(message)
+        assert.deepEqual([reply.success, reply.isNative], [true, false], JSON.stringify(reply))
+      }
+      const worker = await browser.worker()
+      try {
+        await worker.value(`onContextMenuClicked({ menuItemId: 'promptpro_save_selection', selectionText: ${JSON.stringify(selected)} }, { url: 'https://example.com/article' })`)
+      } finally {
+        worker.close()
+      }
+    } finally {
+      renameSync(`${manifest}.away`, manifest)
+    }
+    const library = await listed(browser)
+    const texts = library.map(p => p.text)
+    for (const text of [created, selected, `${edited} changed`]) assert.equal(texts.filter(t => t === text).length, 1, `${text}: ${JSON.stringify(texts)}`)
+    assert.ok(!texts.includes(edited) && !texts.includes(deleted), JSON.stringify(texts))
+    assert.equal(library.find(p => p.id === starId).is_favorite, true)
+    await refocus(app)
+    await app.seeText(created)
+    await app.seeText(selected)
+    await app.neverText(deleted)
+  })
 })
 
 test('W-108 Use the extension without the desktop app: library, insert and grab work from its own storage', async () => {

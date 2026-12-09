@@ -347,7 +347,7 @@ export async function withoutTheApp(open, url) {
     await browser.ui.clickWithin(cardWith(edited), '[title="Delete Prompt"]')
     await browser.ui.click('#delete-modal-confirm')
     await browser.ui.until(`!${cardWith(edited)}`, 'the card to go')
-    await browser.ui.until(`document.querySelector('#toast-container').innerText.includes('Deleted in this browser only')`, 'the message that the app was not reached')
+    await browser.ui.until(`document.querySelector('#toast-container').innerText.includes('Deleted in this browser.')`, 'the message that the app was not reached')
     assert.ok(!(await localList()).some(p => p.text === edited), 'still stored after delete')
   } finally {
     await browser.close()

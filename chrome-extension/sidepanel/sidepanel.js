@@ -1350,7 +1350,8 @@
     try {
       const resp = await sendMessageAsync({ action: 'SAVE_PROMPT', prompt: payload });
       if (resp && resp.success) {
-        showToast('Prompt saved successfully!', 'success');
+        if (resp.isNative) showToast('Prompt saved successfully!', 'success');
+        else showToast('Saved in this browser. It joins your library once the PromptPro app is reached.', 'info');
         closeEditModal();
         await loadPrompts();
       } else {
@@ -1364,13 +1365,14 @@
   // Toggle Favorite
   async function toggleFavorite(id) {
     try {
-      await sendMessageAsync({ action: 'TOGGLE_FAVORITE', id });
+      const resp = await sendMessageAsync({ action: 'TOGGLE_FAVORITE', id });
+      if (!resp?.success) throw new Error(resp?.error);
       const p = prompts.find(x => x.id === id);
       if (p) p.is_favorite = !p.is_favorite;
       renderCategories();
       renderPrompts();
     } catch {
-      // State sync failure handled silently
+      showToast('Failed to change the favourite', 'error');
     }
   }
 
@@ -1396,7 +1398,7 @@
       renderCategories();
       renderPrompts();
       if (resp.isNative) showToast('Prompt deleted', 'success');
-      else showToast('Deleted in this browser only: the PromptPro app was not reached', 'info');
+      else showToast('Deleted in this browser. Your library follows once the PromptPro app is reached.', 'info');
     } catch {
       showToast('Failed to delete prompt', 'error');
     }

@@ -180,8 +180,14 @@ test('W-82 Pause or resume capture from the launcher action (--toggle-capture)',
     await app.go('Inbox')
     await app.seeText('Pause capture')
     if (openAgain('--toggle-capture') !== 0) throw new Error('promptpro --toggle-capture failed')
-    await app.go('Prompts')
-    await app.go('Inbox')
+    // The open page follows, and saving the filters on it does not turn capture on again.
+    await app.seeText('Resume capture')
+    await app.clickText('Privacy filters')
+    await app.replace('#ignored-apps', 'Signal')
+    await app.clickButton('Save filters')
+    await app.step('the saved filters', () => app.waitFor('the saved filters', `return document.body.innerText.includes('Capture settings saved')`))
+    const { ok: stored } = await app.ipc('get_capture_settings')
+    if (!stored?.paused || stored.ignoredApps.join() !== 'Signal') throw new Error(`stored after Save filters: ${JSON.stringify(stored)}`)
     await app.seeText('Resume capture')
     const hidden = `Copied after the launcher paused capture ${Date.now()}`
     writeClipboard(hidden)

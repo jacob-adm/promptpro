@@ -119,7 +119,38 @@ fn register_windows(data_dir: &Path, host: &Path) -> std::io::Result<Vec<PathBuf
     Ok(vec![file, firefox])
 }
 
-/// Registers the host that ships next to the running app binary.
+/// Whether the app runs from a place that goes away: the folder macOS runs a downloaded app from until it is
+/// moved (App Translocation), PromptPro's disk image, or an AppImage's mount (`appdir`, from `APPDIR`).
+fn runs_from_temporary_place(exe: &Path, appdir: Option<&Path>) -> bool {
+    let disk_image = exe
+        .strip_prefix("/Volumes")
+        .ok()
+        .and_then(|p| p.components().next())
+        .is_some_and(|volume| volume.as_os_str().to_string_lossy().starts_with("PromptPro"));
+    disk_image
+        || exe.components().any(|c| c.as_os_str() == "AppTranslocation")
+        || appdir.is_some_and(|dir| !dir.as_os_str().is_empty() && exe.starts_with(dir))
+}
+
+/// Keeps a copy of `host` in the data folder and returns its path. The bytes are written to a new file, so the
+/// copy does not take over the download's quarantine mark, and renamed into place, so a browser that is running
+/// the previous copy is not disturbed.
+#[cfg(not(windows))]
+fn keep_copy(host: &Path, data_dir: &Path) -> std::io::Result<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    let kept = data_dir.join("promptpro-host");
+    let body = std::fs::read(host)?;
+    if std::fs::read(&kept).ok().as_deref() != Some(body.as_slice()) {
+        let new = data_dir.join(format!("promptpro-host.new-{}", std::process::id()));
+        std::fs::write(&new, body)?;
+        std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o700))?;
+        std::fs::rename(&new, &kept)?;
+    }
+    Ok(kept)
+}
+
+/// Registers the host that ships next to the running app binary, or a kept copy of it when the app runs from a
+/// temporary place: a manifest that names a file that is gone cuts the extension off from the library.
 pub fn register() -> anyhow::Result<Vec<PathBuf>> {
     let exe = std::env::current_exe()?;
     let name = if cfg!(windows) { "promptpro-host.exe" } else { "promptpro-host" };
@@ -133,6 +164,13 @@ pub fn register() -> anyhow::Result<Vec<PathBuf>> {
     #[cfg(not(windows))]
     {
         let home = dirs_next::home_dir().ok_or_else(|| anyhow::anyhow!("no home folder"))?;
+        let appdir = std::env::var_os("APPDIR").map(PathBuf::from);
+        let host = if runs_from_temporary_place(&exe, appdir.as_deref()) {
+            let db = promptpro_lib::db::Database::default_db_path()?;
+            keep_copy(&host, db.parent().unwrap_or(Path::new(".")))?
+        } else {
+            host
+        };
         Ok(register_files(&home, &host)?)
     }
 }
@@ -167,6 +205,45 @@ mod tests {
         let moved = Path::new("/new/place/promptpro-host");
         register_files(home.path(), moved).unwrap();
         assert_eq!(std::fs::read_to_string(&file).unwrap(), manifest(moved));
+    }
+
+    #[test]
+    fn knows_the_temporary_places_an_app_runs_from() {
+        let temporary = |exe: &str, appdir: Option<&str>| runs_from_temporary_place(Path::new(exe), appdir.map(Path::new));
+        let app = "PromptPro.app/Contents/MacOS/PromptPro";
+        assert!(temporary(&format!("/private/var/folders/j7/x/T/AppTranslocation/0EDEB3B8/d/{app}"), None));
+        assert!(temporary(&format!("/Volumes/PromptPro/{app}"), None));
+        assert!(temporary(&format!("/Volumes/PromptPro 1/{app}"), None), "a second mounted image");
+        assert!(temporary("/tmp/.mount_promptAb12/usr/bin/prompt-pro", Some("/tmp/.mount_promptAb12")));
+
+        assert!(!temporary(&format!("/Applications/{app}"), None));
+        assert!(!temporary(&format!("/Volumes/External/Applications/{app}"), None), "an app kept on another drive");
+        assert!(!temporary("/usr/bin/prompt-pro", None));
+        assert!(!temporary("/usr/bin/prompt-pro", Some("/tmp/.mount_other")), "started by another program's AppImage");
+        assert!(!temporary("/usr/bin/prompt-pro", Some("")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_kept_copy_runs_after_the_temporary_one_is_gone_and_follows_updates() {
+        use std::os::unix::fs::PermissionsExt;
+        let data = tempfile::tempdir().unwrap();
+        let mount = tempfile::tempdir().unwrap();
+        let host = mount.path().join("promptpro-host");
+        let says = |text: &str| std::fs::write(&host, format!("#!/bin/sh\necho {text}\n")).unwrap();
+        let run = |p: &Path| String::from_utf8(std::process::Command::new(p).output().unwrap().stdout).unwrap();
+
+        says("first");
+        let kept = keep_copy(&host, data.path()).unwrap();
+        assert_eq!(kept, data.path().join("promptpro-host"));
+        assert_eq!(run(&kept), "first\n");
+        assert_eq!(std::fs::metadata(&kept).unwrap().permissions().mode() & 0o777, 0o700);
+
+        says("second");
+        assert_eq!(keep_copy(&host, data.path()).unwrap(), kept);
+        drop(mount);
+        assert_eq!(run(&kept), "second\n");
+        assert_eq!(std::fs::read_dir(data.path()).unwrap().count(), 1, "no temporary file is left");
     }
 
     #[test]

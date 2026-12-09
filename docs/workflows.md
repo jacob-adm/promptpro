@@ -105,6 +105,7 @@ Both runs also check the Privacy page's two facts on the running app (`privacy.e
 | W-120 | Extension | The open side panel shows prompts saved by Save Selection or the desktop app, without refresh | verified | tests/e2e-app/extension.e2e.mjs |
 | W-121 | Command Deck | On macOS, insert a prompt from the Command Deck into a page in the Ladybird browser | verified | tests/macos/ladybird.macos.mjs |
 | W-122 | Extension | In Firefox on macOS, the extension reaches the app, inserts its prompt with the picker and saves a selection into it | verified | tests/macos/firefox.macos.mjs |
+| W-124 | Extension | Prompts saved, edited, starred and deleted while the app cannot be reached are in the library once it can | verified | tests/e2e-app/extension.e2e.mjs |
 
 W-64: the real-app test sets the folder through the same command the folder dialog calls. Picking the folder in GTK's Select Folder dialog is checked by hand, because that dialog takes no input under Xvfb.
 

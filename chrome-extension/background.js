@@ -124,6 +124,94 @@ async function sendNative(msg) {
   });
 }
 
+// One library change or listing at a time, so a waiting change is never sent twice.
+let lastTurn = Promise.resolve();
+function inTurn(work) {
+  const turn = lastTurn.then(work);
+  lastTurn = turn.catch(() => {});
+  return turn;
+}
+
+// Sends the changes made while the library could not be reached, oldest first. Returns whether none are left.
+// A refused save is kept, so its text is not lost; a refused favourite or delete is dropped.
+async function sendWaitingChanges() {
+  const { waitingChanges = [] } = await chrome.storage.local.get(['waitingChanges']);
+  while (waitingChanges.length > 0) {
+    try {
+      const resp = await sendNative(waitingChanges[0]);
+      if (resp?.status !== 'ok' && waitingChanges[0].type === 'save_prompt') return false;
+    } catch {
+      return false;
+    }
+    waitingChanges.shift();
+    await chrome.storage.local.set({ waitingChanges });
+  }
+  return true;
+}
+
+// Keeps a change for later. Only what the library needs is kept: the last save of a prompt, not every one.
+async function keepChange(change) {
+  let { waitingChanges = [] } = await chrome.storage.local.get(['waitingChanges']);
+  const same = waitingChanges.findIndex(c => c.id === change.id && c.type === change.type);
+  if (change.type === 'delete_prompt') {
+    waitingChanges = [...waitingChanges.filter(c => c.id !== change.id), change];
+  } else if (same === -1) {
+    waitingChanges.push(change);
+  } else if (change.type === 'toggle_favorite') {
+    waitingChanges.splice(same, 1); // twice is no change
+  } else {
+    waitingChanges[same] = change;
+  }
+  await chrome.storage.local.set({ waitingChanges });
+}
+
+// Makes one change in the library, or keeps it until the library can be reached. Call it through inTurn.
+async function changeLibrary(change) {
+  if (await sendWaitingChanges()) {
+    try {
+      const resp = await sendNative(change);
+      if (resp?.status === 'ok') return { success: true, isNative: true, data: resp.data };
+      if (change.type !== 'save_prompt') return { success: false, error: 'The PromptPro library refused the change' };
+    } catch {
+      // Not reached: kept below.
+    }
+  }
+  await keepChange(change);
+  return { success: true, isNative: false };
+}
+
+// Saves a new prompt, or edits the one with this id, and sets its favourite when the caller gives one.
+async function savePrompt(change, { is_favorite, variables } = {}) {
+  const { id, text, category } = change;
+  const { isNative, data } = await changeLibrary(change);
+  let prompt = data;
+  const { prompts = [] } = isNative ? {} : await chrome.storage.local.get(['prompts']);
+  const existing = prompts.findIndex(p => p.id === id);
+  if (!isNative) {
+    const before = prompts[existing] || { id, category: 'General', is_favorite: false, variables: variables || [] };
+    prompt = { ...before, text, category: category || before.category, last_used: new Date().toISOString() };
+  }
+  if (is_favorite !== undefined && !!is_favorite !== !!prompt.is_favorite) {
+    const { success } = await changeLibrary({ type: 'toggle_favorite', id });
+    if (success) prompt = { ...prompt, is_favorite: !!is_favorite };
+  }
+  if (!isNative) {
+    if (existing === -1) prompts.unshift(prompt);
+    else prompts[existing] = prompt;
+    await chrome.storage.local.set({ prompts });
+  }
+  return { success: true, isNative, prompt };
+}
+
+// Favourites or deletes a prompt in the library and makes the same change in the browser's copy.
+async function changePrompt(change, update) {
+  const { success, isNative, error } = await changeLibrary(change);
+  if (!success) return { success, error }; // the library did not change, so this browser's copy stays too
+  const { prompts = [] } = await chrome.storage.local.get(['prompts']);
+  await chrome.storage.local.set({ prompts: update(prompts) });
+  return { success, isNative };
+}
+
 // Helper to ensure content script is injected on active tab
 async function ensureContentScript(tabId) {
   if (!tabId) return false;
@@ -513,29 +601,7 @@ async function onContextMenuClicked(info, tab) {
     }
 
     await recordRecentClip(text, domain);
-    const prompt = {
-      id: crypto.randomUUID(),
-      text,
-      category: 'Saved',
-      is_favorite: false,
-      last_used: new Date().toISOString(),
-      variables: []
-    };
-
-    // Try saving via native host
-    try {
-      await sendNative({
-        type: 'save_prompt',
-        text: prompt.text,
-        category: prompt.category
-      });
-    } catch (e) {
-      // Fallback to local storage
-      const data = await chrome.storage.local.get(['prompts']);
-      const prompts = data.prompts || [];
-      prompts.unshift(prompt);
-      await chrome.storage.local.set({ prompts });
-    }
+    const { isNative } = await inTurn(() => savePrompt({ type: 'save_prompt', id: crypto.randomUUID(), text, category: 'Saved' }));
 
     // An open side panel reloads its list: it did not make this save itself.
     chrome.runtime.sendMessage({ action: 'PROMPTS_CHANGED' }).catch(() => {});
@@ -545,7 +611,9 @@ async function onContextMenuClicked(info, tab) {
       await ensureContentScript(tab.id);
       chrome.tabs.sendMessage(tab.id, {
         action: 'SHOW_TOAST',
-        message: 'Saved selection to PromptPro!'
+        message: isNative
+          ? 'Saved selection to PromptPro!'
+          : 'Selection saved in this browser. It joins your library once the PromptPro app is reached.'
       }).catch(() => {});
     }
   } else if (info.menuItemId === 'promptpro_open_picker' && tab?.id) {
@@ -617,20 +685,27 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         }
 
         case 'LIST_PROMPTS': {
-          try {
-            const nativeResp = await sendNative({
-              type: 'list_prompts',
-              category: message.category,
-              query: message.query
-            });
-            if (nativeResp && nativeResp.status === 'ok') {
-              // Update local cache
-              await chrome.storage.local.set({ prompts: nativeResp.data, nativeConnected: true });
-              sendResponse({ success: true, prompts: nativeResp.data, isNative: true });
-              return;
+          const library = await inTurn(async () => {
+            // Until the library has every waiting change, its list would hide them.
+            if (!(await sendWaitingChanges())) return null;
+            try {
+              const nativeResp = await sendNative({
+                type: 'list_prompts',
+                category: message.category,
+                query: message.query
+              });
+              if (nativeResp?.status !== 'ok') return null;
+              // Only a full list replaces the browser's copy: a search result is not the library.
+              const full = !message.category && !message.query;
+              await chrome.storage.local.set({ ...(full && { prompts: nativeResp.data }), nativeConnected: true });
+              return nativeResp.data;
+            } catch {
+              return null; // Native host offline, use local storage fallback
             }
-          } catch (e) {
-            // Native host offline, use local storage fallback
+          });
+          if (library) {
+            sendResponse({ success: true, prompts: library, isNative: true });
+            return;
           }
 
           const stored = await chrome.storage.local.get(['prompts']);
@@ -1142,86 +1217,23 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         }
 
         case 'SAVE_PROMPT': {
-          try {
-            const nativeResp = await sendNative({
-              type: 'save_prompt',
-              id: message.prompt.id || undefined, // an existing id edits that prompt
-              text: message.prompt.text,
-              category: message.prompt.category
-            });
-            if (nativeResp && nativeResp.status === 'ok') {
-              sendResponse({ success: true, prompt: nativeResp.data });
-              return;
-            }
-          } catch {
-            // Fall back to extension storage when native host is unavailable
-          }
-
-          const data = await chrome.storage.local.get(['prompts']);
-          const prompts = data.prompts || [];
-          // An existing id edits that prompt and keeps its favourite and variables, as the helper does.
-          const existing = message.prompt.id ? prompts.findIndex(p => p.id === message.prompt.id) : -1;
-          if (existing !== -1) {
-            const edited = {
-              ...prompts[existing],
-              text: message.prompt.text,
-              category: message.prompt.category || prompts[existing].category,
-              last_used: new Date().toISOString()
-            };
-            prompts[existing] = edited;
-            await chrome.storage.local.set({ prompts });
-            sendResponse({ success: true, prompt: edited });
-            break;
-          }
-          const newPrompt = {
-            id: message.prompt.id || crypto.randomUUID(),
-            text: message.prompt.text,
-            category: message.prompt.category || 'General',
-            is_favorite: !!message.prompt.is_favorite,
-            last_used: new Date().toISOString(),
-            variables: message.prompt.variables || []
-          };
-          prompts.unshift(newPrompt);
-          await chrome.storage.local.set({ prompts });
-          sendResponse({ success: true, prompt: newPrompt });
+          const { id, text, category } = message.prompt;
+          // An id that is in the library edits that prompt.
+          const change = { type: 'save_prompt', id: id || crypto.randomUUID(), text, category };
+          sendResponse(await inTurn(() => savePrompt(change, message.prompt)));
           break;
         }
 
         case 'DELETE_PROMPT': {
-          let isNative = false;
-          try {
-            const nativeResp = await sendNative({ type: 'delete_prompt', id: message.id });
-            if (nativeResp?.status !== 'ok') {
-              // The library still holds the prompt, so this browser's copy stays too.
-              sendResponse({ success: false, error: 'The PromptPro library did not delete the prompt' });
-              return;
-            }
-            isNative = true;
-          } catch {
-            // No helper: the prompt can only be removed from this browser, and the answer says so.
-          }
-          const data = await chrome.storage.local.get(['prompts']);
-          const prompts = (data.prompts || []).filter(p => p.id !== message.id);
-          await chrome.storage.local.set({ prompts });
-          sendResponse({ success: true, isNative });
+          const change = { type: 'delete_prompt', id: message.id };
+          sendResponse(await inTurn(() => changePrompt(change, prompts => prompts.filter(p => p.id !== message.id))));
           break;
         }
 
         case 'TOGGLE_FAVORITE': {
-          try {
-            await sendNative({ type: 'toggle_favorite', id: message.id });
-          } catch {
-            // Native host error handled; proceed with local storage toggle
-          }
-          const data = await chrome.storage.local.get(['prompts']);
-          const prompts = (data.prompts || []).map(p => {
-            if (p.id === message.id) {
-              return { ...p, is_favorite: !p.is_favorite };
-            }
-            return p;
-          });
-          await chrome.storage.local.set({ prompts });
-          sendResponse({ success: true });
+          const change = { type: 'toggle_favorite', id: message.id };
+          sendResponse(await inTurn(() => changePrompt(change, prompts =>
+            prompts.map(p => (p.id === message.id ? { ...p, is_favorite: !p.is_favorite } : p)))));
           break;
         }
 

@@ -74,18 +74,37 @@ export const InboxPage: React.FC = () => {
     return () => { unlisten.then(f => f()) }
   }, [load, tab])
 
-  useEffect(() => {
-    invoke<CaptureSettings>('get_capture_settings')
-      .then(s => { setSettings(s); setAppsDraft(s.ignoredApps.join('\n')) })
-      .catch(e => toast.error(`Could not load capture settings: ${e}`))
+  // Capture can also be paused from the tray, the Dock menu and the command line. They send
+  // inbox://changed, so the settings are read again; an ignored-apps list being typed is kept.
+  const latestSettings = useRef(0)
+  const appsLoaded = useRef(false)
+  const loadSettings = useCallback(async () => {
+    const request = ++latestSettings.current
+    try {
+      const s = await invoke<CaptureSettings>('get_capture_settings')
+      if (request !== latestSettings.current) return
+      setSettings(s)
+      if (!appsLoaded.current) setAppsDraft(s.ignoredApps.join('\n'))
+      appsLoaded.current = true
+    } catch (e) {
+      if (request === latestSettings.current) toast.error(`Could not load capture settings: ${e}`)
+    }
   }, [])
 
-  const saveSettings = async (next: CaptureSettings) => {
+  useEffect(() => {
+    loadSettings()
+    const unlisten = listen('inbox://changed', loadSettings)
+    return () => { unlisten.then(f => f()) }
+  }, [loadSettings])
+
+  /** Saves only `change`, on top of the stored settings: this page's copy may be out of date. */
+  const saveSettings = async (change: Partial<CaptureSettings>) => {
     try {
-      await invoke('set_capture_settings', { settings: next })
-      setSettings(next)
-      setAppsDraft(next.ignoredApps.join('\n'))
-      toast.success(next.paused ? 'Capture paused' : 'Capture settings saved')
+      const stored = await invoke<CaptureSettings>('get_capture_settings')
+      await invoke('set_capture_settings', { settings: { ...stored, ...change } })
+      if (change.ignoredApps) setAppsDraft(change.ignoredApps.join('\n'))
+      await loadSettings()
+      toast.success(change.paused ? 'Capture paused' : 'Capture settings saved')
     } catch (e) {
       toast.error(`Could not save capture settings: ${e}`)
     }
@@ -122,7 +141,7 @@ export const InboxPage: React.FC = () => {
               {settings.paused ? <><Icon as={Pause} /> Capture paused</> : <><Icon as={Circle} className="fill-current" /> Capturing</>}
             </span>
             <button
-              onClick={() => saveSettings({ ...settings, paused: !settings.paused })}
+              onClick={() => saveSettings({ paused: !settings.paused })}
               className="px-3 py-1.5 rounded-lg text-xs font-medium border border-border text-secondary hover:text-primary"
             >
               {settings.paused ? 'Resume capture' : 'Pause capture'}
@@ -187,19 +206,19 @@ export const InboxPage: React.FC = () => {
           <div className="mt-3 space-y-1">
             <label className="flex items-center gap-2 text-xs text-secondary">
               <input type="checkbox" checked={settings.captureImages}
-                onChange={e => saveSettings({ ...settings, captureImages: e.target.checked })} />
+                onChange={e => saveSettings({ captureImages: e.target.checked })} />
               Capture copied pictures (screenshots, images)
             </label>
             <label className="flex items-center gap-2 text-xs text-secondary">
               <input type="checkbox" checked={settings.sound}
-                onChange={e => saveSettings({ ...settings, sound: e.target.checked })} />
+                onChange={e => saveSettings({ sound: e.target.checked })} />
               Play a quiet sound when something is captured
             </label>
           </div>
           <label htmlFor="ignored-apps" className="block mt-3 text-xs font-semibold text-secondary">Ignored apps (one per line)</label>
           <textarea id="ignored-apps" rows={6} value={appsDraft} onChange={e => setAppsDraft(e.target.value)}
             className="w-full mt-1 px-3 py-2 bg-canvas text-sm text-primary rounded-lg border border-border" />
-          <button onClick={() => saveSettings({ ...settings, ignoredApps: parseAppList(appsDraft) })}
+          <button onClick={() => saveSettings({ ignoredApps: parseAppList(appsDraft) })}
             className="mt-2 px-3 py-1.5 rounded-lg text-xs bg-primary-500 text-white">Save filters</button>
         </details>
       )}

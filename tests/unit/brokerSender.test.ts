@@ -29,7 +29,7 @@ function loadBroker(native: { reply?: unknown; error?: string } = {}) {
     },
     apply: () => Promise.resolve(undefined),
   });
-  const context = vm.createContext({ chrome: stub('chrome'), console, setTimeout, clearTimeout, URL, navigator: {} });
+  const context = vm.createContext({ chrome: stub('chrome'), console, setTimeout, clearTimeout, URL, crypto: globalThis.crypto, navigator: {} });
   (context as { self: unknown }).self = context;
   (context as { importScripts: (...f: string[]) => void }).importScripts = (...files: string[]) => {
     for (const f of files) vm.runInContext(readFileSync(`chrome-extension/${f}`, 'utf8'), context);
@@ -107,5 +107,67 @@ describe('deleting a prompt from the side panel', () => {
       const code = readFileSync(`chrome-extension/${file}`, 'utf8').replace(/^\s*\/\/.*$/gm, '');
       expect(code, file).not.toMatch(/(?<![\w.])(?:window\.)?(?:confirm|alert|prompt)\(/);
     }
+  });
+});
+
+describe('changes made while the library cannot be reached', () => {
+  const offline = 'Specified native messaging host not found.';
+  const save = (id: string, text: string, more = {}) => ({ action: 'SAVE_PROMPT', prompt: { id, text, category: 'Writing', ...more } });
+
+  it('are sent in order, once, before the library is listed', async () => {
+    const native: { reply?: unknown; error?: string } = { error: offline };
+    const { send, nativeCalls, stored } = loadBroker(native);
+    expect(await send(save('n1', 'first draft', { is_favorite: true }), sidePanel)).toMatchObject({ success: true, isNative: false });
+    await send(save('n1', 'final'), sidePanel);
+    await send({ action: 'TOGGLE_FAVORITE', id: 'p1' }, sidePanel);
+    await send({ action: 'DELETE_PROMPT', id: 'p2' }, sidePanel);
+    expect(stored.prompts).toMatchObject([{ id: 'n1', text: 'final', is_favorite: true }, { id: 'p1', is_favorite: true }]);
+
+    native.error = undefined;
+    nativeCalls.length = 0;
+    await Promise.all([send({ action: 'LIST_PROMPTS' }, sidePanel), send({ action: 'LIST_PROMPTS' }, picker)]);
+    expect(nativeCalls).toMatchObject([
+      { type: 'save_prompt', id: 'n1', text: 'final' },
+      { type: 'toggle_favorite', id: 'n1' },
+      { type: 'toggle_favorite', id: 'p1' },
+      { type: 'delete_prompt', id: 'p2' },
+      { type: 'list_prompts' },
+      { type: 'list_prompts' },
+    ]);
+  });
+
+  it('keep a save the library refuses, and list the browser copy that has it', async () => {
+    const native: { reply?: unknown; error?: string } = { reply: { status: 'error', error: 'database is locked' } };
+    const { send, nativeCalls, stored } = loadBroker(native);
+    expect(await send(save('n1', 'kept'), sidePanel)).toMatchObject({ success: true, isNative: false });
+    expect(await send({ action: 'LIST_PROMPTS' }, sidePanel)).toMatchObject({ isNative: false });
+    expect(stored.prompts).toContainEqual(expect.objectContaining({ id: 'n1', text: 'kept' }));
+
+    native.reply = undefined;
+    nativeCalls.length = 0;
+    expect(await send({ action: 'LIST_PROMPTS' }, sidePanel)).toMatchObject({ isNative: true });
+    expect(nativeCalls).toMatchObject([{ type: 'save_prompt', id: 'n1', text: 'kept' }, { type: 'list_prompts' }]);
+  });
+
+  it('report a favourite the library refuses, and leave it as it was', async () => {
+    const { send, stored } = loadBroker({ reply: { status: 'error', error: 'database is locked' } });
+    expect((await send({ action: 'TOGGLE_FAVORITE', id: 'p1' }, sidePanel)).success).toBe(false);
+    expect(stored.prompts).toEqual([{ id: 'p1' }, { id: 'p2' }]);
+  });
+
+  it('cancel out when a favourite is changed twice', async () => {
+    const native: { reply?: unknown; error?: string } = { error: offline };
+    const { send, nativeCalls } = loadBroker(native);
+    for (let i = 0; i < 2; i++) await send({ action: 'TOGGLE_FAVORITE', id: 'p1' }, sidePanel);
+    native.error = undefined;
+    nativeCalls.length = 0;
+    await send({ action: 'LIST_PROMPTS' }, sidePanel);
+    expect(nativeCalls).toMatchObject([{ type: 'list_prompts' }]);
+  });
+
+  it('never replace the browser copy with a search result', async () => {
+    const { send, stored } = loadBroker();
+    await send({ action: 'LIST_PROMPTS', query: 'nothing matches' }, sidePanel);
+    expect(stored.prompts).toEqual([{ id: 'p1' }, { id: 'p2' }]);
   });
 });

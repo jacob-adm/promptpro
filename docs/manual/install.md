@@ -27,7 +27,7 @@ To use the `.AppImage`, make it executable (`chmod +x <file>.AppImage`) and run 
 
 ## Browser extension
 
-1. Start the desktop app once. Starting it registers the helper the extension talks to.
+1. Start the desktop app once. Starting it registers the helper the extension talks to. If you run the app from the disk image, from your downloads or as an `.AppImage`, PromptPro keeps a copy of the helper (`promptpro-host`) in its data folder, so the extension still works after the app closes.
 2. Unzip the extension. In Chrome or another Chromium-based browser, open `chrome://extensions`, turn on **Developer mode**, choose **Load unpacked**, and select the unzipped folder.
 
 For Firefox, see [Browser extension](browser-extension.md). The extension is not on the Chrome Web Store or addons.mozilla.org yet.
