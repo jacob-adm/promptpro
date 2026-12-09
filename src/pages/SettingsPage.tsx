@@ -4,6 +4,7 @@ import { open as openDialog } from '@tauri-apps/api/dialog'
 import { Link } from 'react-router-dom'
 import { toast } from 'sonner'
 import { AppRules } from '../components/AppRules'
+import { useTooltipStore } from '../state/tooltipStore'
 import { sound } from '../utils/audioFeedback'
 
 export interface DataInfo {
@@ -110,6 +111,8 @@ export const SettingsPage: React.FC = () => {
   const [info, setInfo] = useState<DataInfo | null>(null)
   const [folder, setFolder] = useState<string | null>(null)
   const [soundsOn, setSoundsOn] = useState(!sound.getMuted())
+  const tooltipsOn = useTooltipStore(s => s.hoverOn)
+  const setTooltipsOn = useTooltipStore(s => s.setHoverOn)
   const toggleSounds = () => {
     const on = !sound.toggleMute()
     setSoundsOn(on)
@@ -239,6 +242,13 @@ export const SettingsPage: React.FC = () => {
         <label className="flex items-center gap-2 text-sm text-secondary">
           <input id="setting-sounds" type="checkbox" checked={soundsOn} onChange={toggleSounds} />
           Play a short sound when you copy, save or delete
+        </label>
+      </Section>
+
+      <Section title="Tooltips">
+        <label className="flex items-center gap-2 text-sm text-secondary">
+          <input id="setting-tooltips" type="checkbox" checked={tooltipsOn} onChange={e => setTooltipsOn(e.target.checked)} />
+          Show tooltips on hover. Tooltips on keyboard focus and the ? help buttons stay on.
         </label>
       </Section>
 

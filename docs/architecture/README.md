@@ -31,6 +31,7 @@ flowchart TB
     Panel["Side panel"] --> BG["Background worker"]
   end
   Host["promptpro-host<br/>(native messaging helper)"]
+  Cli["promptpro-cli<br/>(terminal, scripts, MCP)"]
 
   Pages -- "invoke()" --> Cmds
   Deck -- "invoke()" --> Cmds
@@ -39,9 +40,10 @@ flowchart TB
   Mods --> OS
   BG -- "length-prefixed JSON over stdio" --> Host
   Host --> DB
+  Cli -- "read-only" --> DB
 ```
 
-The app and the helper are separate processes that share one database file. The extension never reaches the app directly.
+The app, the helper and the command line program are separate processes that share one database file; the command line program opens it read-only. The extension never reaches the app directly.
 
 ## Rust modules
 

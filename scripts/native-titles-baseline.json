@@ -1,0 +1,8 @@
+{
+  "src/App.tsx": 2,
+  "src/components/PromptList.tsx": 8,
+  "src/components/TextInspectorModal.tsx": 13,
+  "src/deck/DeckWindow.tsx": 1,
+  "src/pages/ClipQueuePage.tsx": 41,
+  "src/pages/InspectorPage.tsx": 1
+}

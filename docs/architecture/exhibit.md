@@ -6,7 +6,7 @@ A tour of how PromptPro is built and what is proven about it. Every figure and i
 
 | Measure | Figure | Source |
 | --- | --- | --- |
-| Workflows a person can do | 84: 80 verified by an end-to-end test, 4 checked by hand | [workflows](../workflows.md) |
+| Workflows a person can do | 88: 84 verified by an end-to-end test, 4 checked by hand | [workflows](../workflows.md) |
 | Backend commands | 82 registered, 16 with no caller in the loaded interface | [commands](commands.md) |
 | Browser extension | 16 actions in the background worker, 11 requests the helper answers | [extension](extension.md) |
 | Screens under pixel comparison | 63 | [visual baselines](visual.md) |
@@ -65,6 +65,7 @@ The Privacy page has no workflow of its own: its secret check uses the same stor
 | W-85 | The macOS Dock menu |
 | W-100 | Dragging the Command Deck and clicking away from it (macOS) |
 | W-90, W-91, W-92, W-93, W-94, W-95, W-96, W-97, W-101, W-102, W-103, W-104, W-105, W-106, W-107 (manual), W-108, W-109, W-110, W-113, W-116, W-117, W-120, W-122, W-124 | The browser extension and its helper; the side panel is not captured |
+| W-125, W-126, W-127, W-128 | The command line program, in a terminal or an MCP client; see the [manual](../manual/command-line.md) |
 
 ### Findings not tied to one screen
 

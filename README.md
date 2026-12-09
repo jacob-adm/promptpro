@@ -6,7 +6,7 @@ Keep the prompts you reuse in one library on your own computer, and put any of t
 
 PromptPro is a desktop app for macOS and Linux, with a browser extension for Chrome, other Chromium browsers and Firefox that reads and writes the same library. Prompts, clipboard history and settings stay in a local database. There is no account, and the app opens no network connection.
 
-Status: 1.1.5. It runs on macOS (Apple Silicon) and Linux (x86_64); there is no Windows or Intel Mac build. The macOS build is not signed, and the Linux files have so far been run only in containers. The [release notes](RELEASE_NOTES.md) list what was checked, on what, and every known gap.
+Status: 1.1.6. It runs on macOS (Apple Silicon) and Linux (x86_64); there is no Windows or Intel Mac build. The macOS build is not signed, and the Linux files have so far been run only in containers. The [release notes](RELEASE_NOTES.md) list what was checked, on what, and every known gap.
 
 ![PromptPro: the prompt library, the browser extension side panel and the command palette](docs/images/hero.png)
 
@@ -32,6 +32,7 @@ These are captures of the real app, its native helper and the extension on macOS
 - **Clip queue.** Line up clips and copy them back out one at a time. Pin clips, clean them up (trim, strip HTML, change case), and keep notes in the Scratchpad.
 - **Text inspector.** Count characters, words and estimated tokens, sort and de-duplicate lines, format JSON, encode and decode URLs, and get a warning when text looks like a secret such as an API key.
 - **Command Deck and palette.** Find a prompt by typing and copy it; press Cmd+K (macOS) or Ctrl+K (Linux) to run any command, and give prompts their own hotkeys. A prompt with blanks such as `{{topic}}` asks for them first.
+- **Command line.** `promptpro-cli` lists, shows and fills your prompts in a terminal or a script, checks text for secrets, and offers the same to AI agents as MCP tools. It reads the library and never writes to it. See [Command line](docs/manual/command-line.md).
 - **Libraries and A/B testing.** Group prompts into libraries, and run experiments that compare prompt variants.
 - **Browser extension.** The side panel lists the prompts in your desktop library and saves new ones into it. It saves nothing from password managers, banks or sign-in sites, and you can add your own sites to that list. PromptPro registers the extension's helper when it starts, so there is no setup step.
 
@@ -75,7 +76,7 @@ PromptPro stores everything in a SQLite database, `promptpro.db`, in its app dat
 | macOS | `~/Library/Application Support/com.promptpro.dev/` |
 | Linux | `~/.local/share/com.promptpro.dev/` |
 
-The database is not encrypted. **Settings** shows the folder and makes backups. The extension reaches the app through a native messaging helper (`promptpro-host`) over standard input and output; it opens no network ports. Without the desktop app, the extension keeps working from the browser's own storage.
+The database is not encrypted. **Settings** shows the folder and makes backups. The extension reaches the app through a native messaging helper (`promptpro-host`) over standard input and output; it opens no network ports. The command line program, `promptpro-cli`, opens the database read-only. Without the desktop app, the extension keeps working from the browser's own storage.
 
 Every user workflow has an ID in the [workflow inventory](docs/workflows.md), and each one marked `verified` there has an end-to-end test that drives the real, built app. The manual gives the ID wherever a statement is about a verified workflow.
 

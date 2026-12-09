@@ -42,4 +42,4 @@ The extension lists the prompts in your desktop library, inserts them into web p
 
 ---
 
-[← Command Deck and command palette](command-deck.md) · [Manual home](README.md) · [Hidden characters →](hidden-characters.md)
+[← Command Deck and command palette](command-deck.md) · [Manual home](README.md) · [Command line →](command-line.md)

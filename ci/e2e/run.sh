@@ -20,7 +20,9 @@ trap 'rm -rf "$work"; gate_unlock "$lock"' EXIT
 git -C "$repo" archive "$ref" | tar -xm -C "$work"
 docker build -q -t promptpro-ci-linux "$here/../linux" >/dev/null
 docker build -q -t promptpro-ci-e2e "$here" >/dev/null
-docker run --rm -v "$work":/src -v "$artifacts":/artifacts -e E2E_ARTIFACTS=/artifacts -e E2E_FILES="${E2E_FILES:-}" -e E2E_UPDATE_VISUAL="${E2E_UPDATE_VISUAL:-}" -v promptpro-ci-cargo:/root/.cargo/registry -v promptpro-ci-target:/src/src-tauri/target \
+# The Docker VM is shared with other sessions: at most four cargo jobs, dev builds with line tables only (linking
+# full debug info took about 1 GB per linker), and a hard limit, so running out kills this gate, not another container.
+docker run --rm --memory=6g --memory-swap=6g -e CARGO_BUILD_JOBS=4 -e CARGO_PROFILE_DEV_DEBUG=line-tables-only -v "$work":/src -v "$artifacts":/artifacts -e E2E_ARTIFACTS=/artifacts -e E2E_FILES="${E2E_FILES:-}" -e E2E_UPDATE_VISUAL="${E2E_UPDATE_VISUAL:-}" -v promptpro-ci-cargo:/root/.cargo/registry -v promptpro-ci-target:/src/src-tauri/target \
   promptpro-ci-e2e bash -euo pipefail -c '
     step() { echo; echo "=== $*"; }
     step npm ci;          npm ci --no-audit --no-fund --loglevel=error >/dev/null

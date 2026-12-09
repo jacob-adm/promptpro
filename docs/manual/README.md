@@ -13,6 +13,7 @@ PromptPro stores your prompts, collects what you copy, and puts prompts back on 
 | [Text inspector](text-inspector.md) | Count, transform and check text for secrets. |
 | [Command Deck and command palette](command-deck.md) | Insert a prompt into any app, fill in blanks, and run commands. |
 | [Browser extension](browser-extension.md) | The side panel, the in-page picker, Save Selection and blocked sites, in Chrome and Firefox. |
+| [Command line](command-line.md) | List, fill and check prompts from a terminal, a script or an AI agent (MCP). |
 | [Hidden characters](hidden-characters.md) | What PromptPro does with invisible characters in a prompt. |
 | [Settings](settings.md) | Backups and how to restore one, prompts as files, rules by app, sounds and hotkeys. |
 | [Libraries and A/B testing](libraries-and-ab-testing.md) | Group prompts into libraries and compare variants. |

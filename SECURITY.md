@@ -2,7 +2,8 @@
 
 PromptPro keeps prompts, clipboard history and settings in a local SQLite database, and inserts
 prompts into other apps and web pages. Its browser extension reaches the desktop app through a
-native messaging helper, `promptpro-host`, over standard input and output.
+native messaging helper, `promptpro-host`, over standard input and output. A command line program,
+`promptpro-cli`, reads the same database from a terminal or, as an MCP server, for an AI agent.
 
 ## What PromptPro does to keep your data contained
 
@@ -16,6 +17,10 @@ native messaging helper, `promptpro-host`, over standard input and output.
 - **Web pages cannot read your library.** The extension's prompt picker runs in an extension
   frame, so a page receives only the text you insert. A page cannot message the extension, and the
   helper accepts only the PromptPro extension.
+- **The command line program only reads.** `promptpro-cli` opens the database read-only, reads
+  and writes no file named in a prompt, presses no keys, and reads the clipboard only when given
+  `--clipboard`; as an MCP server it never reads the clipboard. An agent connected to it can read
+  every prompt in the library.
 - **Prompts that touch files or send by themselves ask first.** A prompt that reads or writes a
   file, or presses Enter after inserting, runs only after you allow that prompt in the app, and
   asks again when it changes. An import allows nothing.

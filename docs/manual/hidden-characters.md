@@ -6,4 +6,4 @@
 
 ---
 
-[← Browser extension](browser-extension.md) · [Manual home](README.md) · [Settings →](settings.md)
+[← Command line](command-line.md) · [Manual home](README.md) · [Settings →](settings.md)

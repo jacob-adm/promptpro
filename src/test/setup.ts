@@ -19,6 +19,8 @@ declare global {
 // Mock window.performance.memory
 Object.defineProperty(window, 'performance', {
   value: {
+    // jsdom's requestAnimationFrame calls performance.now; without it, components that animate throw.
+    now: () => Date.now(),
     memory: {
       usedJSHeapSize: 100 * 1024 * 1024, // 100MB
       totalJSHeapSize: 200 * 1024 * 1024, // 200MB

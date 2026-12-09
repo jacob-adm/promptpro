@@ -669,7 +669,7 @@ pub fn apply_filter(text: &str, filter: &str) -> String {
 }
 
 struct SecretRules {
-    patterns: Vec<Regex>,
+    patterns: Vec<(String, Regex)>,
     password_min: usize,
     password_max: usize,
 }
@@ -686,8 +686,9 @@ fn secret_rules() -> &'static SecretRules {
             .iter()
             .map(|r| {
                 let pat = r["pattern"].as_str().expect("rule has a pattern");
+                let kind = r["type"].as_str().expect("rule has a type").to_string();
                 let full = if r["ignoreCase"].as_bool() == Some(true) { format!("(?i){pat}") } else { pat.to_string() };
-                Regex::new(&full).expect("secret rule compiles")
+                (kind, Regex::new(&full).expect("secret rule compiles"))
             })
             .collect();
         let sp = &raw["standalonePassword"];
@@ -716,9 +717,34 @@ fn looks_like_standalone_password(t: &str, rules: &SecretRules) -> bool {
 
 /// Checks if text contains a secret (API key, password, credential or card number) anywhere in it.
 pub fn is_sensitive_clipboard(text: &str) -> bool {
+    !secret_findings(text).is_empty()
+}
+
+/// One kind of secret found by `secret_findings`; `line` is where it starts (1-based), if it lies on one line.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SecretFinding {
+    pub kind: String,
+    pub line: Option<usize>,
+}
+
+/// The kinds of secret in the text, with the same rules as `is_sensitive_clipboard` and the
+/// TypeScript scanner. The secret itself is never part of a finding.
+pub fn secret_findings(text: &str) -> Vec<SecretFinding> {
     let rules = secret_rules();
     let t = text.trim();
-    rules.patterns.iter().any(|re| re.is_match(t)) || looks_like_standalone_password(t, rules)
+    let mut found: Vec<SecretFinding> = rules
+        .patterns
+        .iter()
+        .filter_map(|(kind, re)| {
+            let m = re.find(t)?;
+            let offset = text.len() - text.trim_start().len() + m.start();
+            Some(SecretFinding { kind: kind.clone(), line: Some(text[..offset].matches('\n').count() + 1) })
+        })
+        .collect();
+    if looks_like_standalone_password(t, rules) {
+        found.push(SecretFinding { kind: "Password".to_string(), line: None });
+    }
+    found
 }
 
 /// Checks if a domain is a sensitive/ignored domain (password managers, banking portals, identity providers)
@@ -751,6 +777,18 @@ pub fn is_ignored_domain(domain: &str) -> bool {
         }
     }
     false
+}
+
+/// Whether filling the template reads the system clipboard: only when a `{{...}}` or `[...]` token
+/// uses it, in any letter case. The word in plain text, as in "paste the clipboard here", does not.
+pub fn needs_clipboard(text: &str) -> bool {
+    static TOKEN: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    let token = TOKEN.get_or_init(|| Regex::new(r"\{\{[^{}]*\}\}|\[[^\[\]\n]*\]").expect("token pattern compiles"));
+    text.contains("{{#split")
+        || token.find_iter(text).any(|m| {
+            let t = m.as_str().to_lowercase();
+            t.contains("clipboard") || t.contains("clip:") || t.contains("popclip") || t == "[splitloop]"
+        })
 }
 
 pub static CLIPBOARD_MUTEX: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -1075,13 +1113,7 @@ fn resolve_with(
 
     // 3. Fetch clipboard content and clip queue
     let mut queue: Vec<String> = clip_queue.map(|q| q.to_vec()).unwrap_or_default();
-    let needs_clipboard = current_text.contains("clipboard")
-        || current_text.contains("CLIPBOARD")
-        || current_text.contains("clip:")
-        || current_text.contains("popclip")
-        || current_text.contains("POPCLIP")
-        || current_text.contains("[SPLITLOOP]")
-        || current_text.contains("{{#split");
+    let needs_clipboard = needs_clipboard(&current_text);
 
     let mut raw_clipboard = if !queue.is_empty() {
         queue[0].clone()
@@ -1710,5 +1742,33 @@ mod bare_pipe_filter_tests {
         let choice = r#"[PROMPTOPTIONS="Tone" OPTIONS="Short|Long"]"#;
         assert_eq!(fill(choice, &[("Tone", "Long")]), "Long");
         assert_eq!(fill(choice, &[]), "Short", "a choice list's first option is its default");
+    }
+}
+
+#[cfg(test)]
+mod needs_clipboard_tests {
+    use super::needs_clipboard;
+
+    #[test]
+    fn a_prompt_that_only_mentions_the_clipboard_does_not_read_it() {
+        for t in [
+            "Paste what is on the clipboard here: {{text}}",
+            "Explain how the CLIPBOARD works on macOS",
+            "Review this clip: {{topic}}",
+            "Write a post about popclip apps",
+        ] {
+            assert!(!needs_clipboard(t), "reads the clipboard for: {t}");
+        }
+    }
+
+    #[test]
+    fn every_clipboard_token_still_reads_it() {
+        for t in [
+            "{{clipboard}}", "{{ clipboard | trim }}", "{{Clipboard}}", "{{clip:1}}", "{{popclip}}", "{{clipboard(upper)}}",
+            "[CLIPBOARD]", "[POPCLIP]", "[PUSHCLIPBOARD]", "[TRIMCLIPBOARD]", "[CLIPBOARDUPPER]", "[CLIPBOARDFIND=\"a\" REPLACE=\"b\"]",
+            "[APPENDCLIPBOARD=\"x\"]", "[PREPENDCLIPBOARD=\"x\"]", "[CLIPBOARDSPLIT=\",\"]", "[SPLITLOOP]", "{{#split ,}}x{{/split}}",
+        ] {
+            assert!(needs_clipboard(&format!("Use this: {t}")), "does not read the clipboard for: {t}");
+        }
     }
 }

@@ -30,6 +30,7 @@ codesign --verify --deep --strict "$app" || { echo "PromptPro.app is not sealed:
 # The binary is relinked every run (the frontend is rebuilt), so also check the library holding the backend.
 [[ "$CARGO_TARGET_DIR/debug/promptpro" -nt "$work/.build-start" ]] && find "$CARGO_TARGET_DIR/debug" -name "libpromptpro_lib-*.rlib" -newer "$work/.build-start" | grep -q . || { echo "the app was not rebuilt from this revision" >&2; exit 1; }
 [[ -x "$app/Contents/MacOS/promptpro-host" ]] || { echo "no promptpro-host in $app" >&2; exit 1; }
+[[ -x "$app/Contents/MacOS/promptpro-cli" ]] || { echo "no promptpro-cli in $app" >&2; exit 1; }
 
 step chromium   # the same Playwright build the Linux e2e image uses; it can load an unpacked extension
 npx -y playwright@1.49.1 install chromium >/dev/null

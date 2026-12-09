@@ -2,6 +2,81 @@
 
 PromptPro is an offline-first macOS and Linux prompt manager. Its browser extension, for Chrome and other Chromium browsers and for Firefox, reads and writes the same prompt library.
 
+## v1.1.6 (2026-12-09)
+
+1.1.6 adds a command line program, `promptpro-cli`, that lists, fills and checks your prompts from a terminal, a script or an AI agent, stops PromptPro from reading the clipboard for prompts that only mention it, and adds tooltips to the prompt editor. Use it instead of 1.1.5 on macOS and Linux.
+
+### What's new since v1.1.5
+
+- **Command line program.** `promptpro-cli` comes with the app: inside `PromptPro.app` on macOS, and as `/usr/bin/promptpro-cli` from the Linux package. `list` shows your prompts, `show` prints one with its blanks, `use` fills the blanks and prints the result (text you pipe in is used as the clipboard), and `inspect` checks text for secrets with the app's rules and exits with status 1 when it finds one. Each takes `--json`. `promptpro-cli mcp` offers the same to AI agents as MCP tools. It opens the library read-only, reads and writes no file named in a prompt, presses no keys, and reads the clipboard only when you add `--clipboard`; as an MCP server it never reads it. The [Command line](docs/manual/command-line.md) page of the manual shows each command and how to set it up.
+- **The clipboard is read only when a prompt uses it.** PromptPro read the clipboard while filling any prompt whose text held the word "clipboard", such as "Paste what is on the clipboard here", though nothing in the prompt used it. It now reads it only for a `{{...}}` or `[...]` token that does.
+- **Tooltips in the prompt editor.** Its controls explain themselves when you hover over them or move to them with the keyboard, and screen readers announce the text. A tooltip appears after a short pause, never when you click, and closes on Esc, moving away, scrolling or typing. In the editor's **Insert a variable or code** list, a **?** button explains the token buttons and stays open until you close it. **Settings** › **Tooltips** › **Show tooltips on hover** turns hover tooltips off; those on keyboard focus and the **?** help stay. The other screens keep their plain browser tooltips for now.
+- **`{{Clipboard}}` in any letter case.** A clipboard token with a capital letter was filled with nothing. It now gets the clipboard, like `{{clipboard}}`.
+
+### Files
+
+| Platform | Files |
+| --- | --- |
+| macOS (Apple Silicon) | `PromptPro_1.1.6_aarch64.dmg`, `PromptPro_1.1.6_aarch64.app.zip`, `promptpro-host-1.1.6-macos-aarch64` |
+| Linux (x86_64) | `prompt-pro_1.1.6_amd64.deb`, `prompt-pro_1.1.6_amd64.AppImage` |
+| Browser extension | `promptpro-extension-1.1.6.zip` (Chrome: **Load unpacked**; Firefox: temporary add-on) |
+
+`promptpro-cli` is inside the app zip, the disk image and the Linux files; it is not a separate download. No Windows files are attached to this release (see Known gaps). The [install page](docs/manual/install.md) has the steps for each file.
+
+### How the files are built
+
+The v1.1.6 files were built by hand on 2026-12-09 on an Apple Silicon Mac running macOS 26.7.3, from commit `f0ce918` of the development history. That history is not published: this repository's 1.1.6 commit is the tree of that commit with these release notes, the test that checks them and two lines in the manual added (the setting below, and opening the app once before using `promptpro-cli` on macOS), and with two test-runner scripts (`ci/e2e/run.sh`, `ci/linux/run.sh`) that were changed after the build to cap the memory a run uses; none of these changes app code or what goes into a file. No hosted build exists for this release.
+
+- macOS: `npm ci` and `npm run build:macos` (Tauri CLI 1.6.3) in a clean copy of the commit. The build signs the app bundle with an ad-hoc signature (`codesign` identity `-`). The app zip is `ditto -c -k --keepParent` of the built `PromptPro.app`, and the helper is the `promptpro-host` inside it.
+- Linux: `ci/linux/release.sh`, which builds both files from the commit in a `linux/amd64` Ubuntu 22.04 container (Docker 29.8.1, emulated on the Mac) and starts each on a clean Ubuntu 22.04 before it prints their sums.
+- The extension zip is the `chrome-extension` folder of the commit.
+
+To check the files:
+
+```bash
+gh release download v1.1.6 --repo jacob-adm/promptpro && shasum -a 256 -c SHA256SUMS.txt
+```
+
+| File | SHA-256 |
+| --- | --- |
+| `PromptPro_1.1.6_aarch64.dmg` | `f75620d48b49ebb8b7fae0b5f08762697893ce15a1a92483a5088d5af4bb1a27` |
+| `PromptPro_1.1.6_aarch64.app.zip` | `c003d102cec5f2264841984f73eeb2da1779dacb3ecddbdc6766cefd02e605bd` |
+| `promptpro-host-1.1.6-macos-aarch64` | `4f08053293fb32e7686903e2f0425cf30f2c309536adb34f82679c16412688cc` |
+| `prompt-pro_1.1.6_amd64.deb` | `07ae808a156950783adae81de7cdf8ae5b3baed4849495fca9044ba95b2a93e4` |
+| `prompt-pro_1.1.6_amd64.AppImage` | `5637938446992ed8176892cd10745e630ea6e3a4af90ca79590356c7d176cec6` |
+| `promptpro-extension-1.1.6.zip` | `00b040ba3a916a40d0026fdbee909b826f1d11148f92827c12a24d786943806a` |
+
+### Verification
+
+On 2026-12-09, by the gates in [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md): `ci/linux/run.sh` passed (build, lint, types, dependency audit, 179 Rust and 416 frontend tests, and the `.deb` installed and started on a clean Ubuntu 22.04, where the installed `promptpro-cli` read the running app's library); `ci/e2e/run.sh` passed 85 of 85 workflow checks on the real Linux app, with no check retried; `ci/macos/run.sh` passed 29 of 29 checks on the real macOS app, with no check retried; `ci/windows/run.sh` passed (the Windows build compiles and its 173 Rust tests pass under Wine; the app is not started). All four ran on the files of commit `f0ce918`, before these release notes were added.
+
+The command line program: 31 Rust tests run it against a library made with the app's own code, and each checks that the library file is unchanged afterwards. The macOS gate runs the program inside the built app against the running app's library (W-125 to W-128), and the Linux gate runs the installed program on a clean Ubuntu. Before the release build, Claude Code filled a prompt through `promptpro-cli mcp`, built from the same program code, on the same Mac.
+
+The clipboard: two unit tests failed before the fix (a prompt that only mentions the clipboard read it; `{{Clipboard}}` did not) and pass after it.
+
+`codesign --verify --deep --strict` accepts the app unpacked from the release zip and the app inside the release disk image.
+
+### Checked on
+
+- macOS 26.7.3, Apple Silicon, 2026-12-09: the automated gates above, with the installed Google Chrome and the gates' own Chromium, Firefox and Ladybird; the signature checks above.
+- The same Mac, by hand, 2026-12-09: the release's app zip, downloaded with Google Chrome from a server on the same Mac and opened from the downloads folder without moving it, through **Open Anyway**. Before that, macOS held `promptpro-cli` inside the downloaded app when it was started from Terminal; after it, the program ran, listed the library and found a key with `inspect`. After PromptPro was quit and the download removed, the extension's helper still listed the library. `promptpro-cli` from an unpacked copy of the release zip listed, showed and filled prompts in a real library.
+- Ubuntu 22.04 (in a container with a virtual display), 2026-12-09: the automated gates above. The x86_64 release files, emulated: the `.deb` installed with `apt` and started; the AppImage's contents, unpacked from the release file, started next to a desktop's font and graphics libraries.
+- The other hand checks in sections 2 to 4 of the release checklist were not run for 1.1.6.
+
+### Known gaps
+
+- **The command line program** has not been run on Linux outside a container, and not on Windows. The size limit on a `--set` value cannot be reached on Windows, whose command line is shorter.
+- **The prompt editor's tooltips** are covered by unit tests in a simulated browser. Their placement, delay and the **?** popup have not been looked at in the app on the desktop.
+- **Hand checks not run for 1.1.6:** on macOS, inserting with Accessibility allowed in an installed copy (W-52), the Deck's shortcut over another app, a prompt hotkey with blanks, the rest of the menu bar menu (W-84) and opening a prompt in an external editor (W-12); on Linux, inserting into another app (W-52), the tray menu (W-84) and the external editor (W-12); the extension's keyboard commands (W-107); Brave and Edge.
+- **Pausing at the moment a filter is saved:** a pause from the menu in the instant the Inbox is saving a filter can still be undone by that save.
+- **Restoring a backup** was not tried on macOS, and undoing a restore has no test.
+- **Menu bar icon on a light menu bar** was not looked at; a template image follows the menu bar's colour.
+- **Linux:** the files have not been run on a real x86_64 computer or in a desktop session (X11 or Wayland), only emulated in containers. The `.AppImage` was not executed as a file: its contents were unpacked from it and started. An AppImage relies on the font and graphics libraries of a desktop system, and on FUSE to run directly.
+- **Windows:** no Windows files. The app compiles for Windows and its Rust tests pass under Wine, but it has never been started on Windows.
+- **Not notarized:** the macOS app carries an ad-hoc signature, not a Developer ID. macOS blocks the first launch of a downloaded copy until you choose **Open Anyway** in System Settings › Privacy & Security. Until then, `promptpro-cli` started from a terminal waits without printing anything.
+- **Firefox:** temporary add-on only until a signed listing exists. Chrome: not on the Chrome Web Store.
+- No auto-update, and no Intel macOS build.
+
 ## v1.1.5 (2026-12-08)
 
 1.1.5 fixes clipboard capture turning on again after you paused it, and keeps the browser extension connected to your library. Use it instead of 1.1.4 on macOS and Linux, and update the extension too.

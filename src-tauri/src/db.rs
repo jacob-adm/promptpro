@@ -173,6 +173,26 @@ impl Database {
         Ok(app_dir.join("promptpro.db"))
     }
 
+    /// Where the app keeps its library, without creating anything: the folder may not exist yet.
+    pub fn default_db_location() -> Result<std::path::PathBuf> {
+        dirs_next::data_dir()
+            .map(|p| p.join("com.promptpro.dev").join("promptpro.db"))
+            .ok_or_else(|| anyhow::anyhow!("Failed to determine app data directory"))
+    }
+
+    /// Opens an existing library for reading only. Nothing is created, no table is added and
+    /// SQLite refuses every write, so the file is left exactly as it was. While the app is
+    /// writing, a read waits up to five seconds for it.
+    pub fn open_read_only(db_path: &std::path::Path) -> Result<Self> {
+        use rusqlite::OpenFlags;
+        if !db_path.is_file() {
+            return Err(anyhow::anyhow!("no library at {}", db_path.display()));
+        }
+        let conn = Connection::open_with_flags(db_path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        Ok(Self { conn })
+    }
+
     pub fn init_tables(conn: &Connection) -> Result<()> {
         // Create tables if they don't exist
         conn.execute(

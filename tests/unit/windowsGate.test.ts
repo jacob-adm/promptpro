@@ -13,11 +13,11 @@ describe('ci/windows/run.sh', () => {
     expect(text).toMatch(/trap '[^']*gate_unlock "\$lock"' EXIT/)
   })
 
-  it('builds the app, the helper and the test binaries for the MSVC target, and fails on a binary that was not rebuilt', () => {
+  it('builds the app, the helper, the CLI and the test binaries for the MSVC target, and fails on a binary that was not rebuilt', () => {
     expect(text).toContain('target=x86_64-pc-windows-msvc')
     expect(text).toContain('cargo xwin build -q --target $target')
     expect(text).toContain('cargo xwin test --no-run --target $target')
-    expect(text).toMatch(/for exe in promptpro\.exe promptpro-host\.exe; do/)
+    expect(text).toMatch(/for exe in promptpro\.exe promptpro-host\.exe promptpro-cli\.exe; do/)
     expect(text).toMatch(/-nt \/tmp\/build-start \]\] \|\| \{ echo "\$exe was not rebuilt from this revision" >&2; exit 1; \}/)
   })
 

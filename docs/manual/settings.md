@@ -2,6 +2,7 @@
 
 - **Switch by app**: enter an app name, choose a context and an insert method, and click **Add rule**. The rule is kept after a restart, and its remove button deletes it (W-60).
 - **Sounds**: the **Play a short sound** switch turns sounds on and off (W-61).
+- **Tooltips**: **Show tooltips on hover** turns off the tooltips that appear when the pointer rests on a control. Tooltips on keyboard focus and the **?** help buttons stay on.
 - **Hotkeys** are set in the prompt editor, not in Settings: on the Prompts page, open a prompt, click its hotkey field, then press a combination such as Ctrl+Alt+J. It works at once, in any app. **Clear** removes the hotkey (W-62).
 - **Your data**: Settings shows where your data is stored. **Back up now** adds a backup to the **Backups** list (W-63). PromptPro also makes a backup once a day while it runs. It keeps the newest 14 backups, counting both kinds, and deletes older ones. Each backup is a copy of the whole database. To use one, see [Restore a backup](#restore-a-backup).
 - **Prompts as files**: click **Choose folder…** to keep prompts in a folder you pick, and **Turn off** to stop using it (W-64). Every prompt becomes a Markdown file there, and an edit on either side reaches the other within seconds.

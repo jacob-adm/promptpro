@@ -14,6 +14,8 @@ import { invoke } from '@tauri-apps/api/tauri';
 import { copyText } from '../utils/clipboard';
 import { Clipboard, ExternalLink } from 'lucide-react';
 import { Icon } from './Icon';
+import { Tooltip } from './Tooltip';
+import { HelpTip } from './HelpTip';
 import { findHidden, markHidden, stripHidden } from '../utils/hiddenChars';
 
 interface PromptEditorProps {
@@ -248,16 +250,17 @@ export const PromptEditor: React.FC<PromptEditorProps> = ({
           </div>
 
           {onClose && (
-            <button
-              type="button"
-              onClick={onClose}
-              className="p-1.5 rounded-lg text-secondary hover:text-primary hover:bg-canvas transition-colors"
-              title="Close editor"
-            >
-              <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-              </svg>
-            </button>
+            <Tooltip content="Close the editor without saving" isName>
+              <button
+                type="button"
+                onClick={onClose}
+                className="p-1.5 rounded-lg text-secondary hover:text-primary hover:bg-canvas transition-colors"
+              >
+                <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              </button>
+            </Tooltip>
           )}
         </div>
       </div>
@@ -285,6 +288,10 @@ export const PromptEditor: React.FC<PromptEditorProps> = ({
                 <span className="ml-2 font-normal text-muted">inserted at the cursor</span>
               </summary>
               <div className="flex flex-wrap gap-1.5 p-2 bg-canvas rounded-lg border border-border-subtle max-h-28 overflow-y-auto">
+                <HelpTip topic="Variables and code">
+                  Each button inserts a token at the cursor. When the prompt is copied or inserted, PromptPro replaces
+                  each token with its value or carries out its action. Hover or Tab to a button to see what it does.
+                </HelpTip>
                 <button type="button" onClick={() => handleInsertToken('{{selection}}')} className="token-badge token-badge-var hover:scale-105">
                   + {'{{selection}}'}
                 </button>
@@ -318,51 +325,81 @@ export const PromptEditor: React.FC<PromptEditorProps> = ({
                 <button type="button" onClick={() => handleInsertToken('[DISABLEMONITORING]')} className="token-badge token-badge-security hover:scale-105">
                   + [DISABLEMONITORING]
                 </button>
-                <button type="button" onClick={() => handleInsertToken('[JS]\n  return clipboard.toUpperCase();\n[/JS]')} className="token-badge token-badge-macro hover:scale-105" title="Transform the text with a short JavaScript snippet (sandboxed)">
-                  + [JS] Script
-                </button>
-                <button type="button" onClick={() => handleInsertToken('[TAB=2]')} className="token-badge token-badge-macro hover:scale-105" title="Repeat TAB key 2 times">
-                  + [TAB=2]
-                </button>
-                <button type="button" onClick={() => handleInsertToken('[ENTER=2]')} className="token-badge token-badge-macro hover:scale-105" title="Repeat ENTER key 2 times">
-                  + [ENTER=2]
-                </button>
-                <button type="button" onClick={() => handleInsertToken('[SELECTALL]')} className="token-badge token-badge-macro hover:scale-105" title="Select All in target editor">
-                  + [SELECTALL]
-                </button>
-                <button type="button" onClick={() => handleInsertToken('[PINNEDITEM=0]')} className="token-badge token-badge-macro hover:scale-105" title="Access pinned item 0">
-                  + [PINNEDITEM=0]
-                </button>
-                <button type="button" onClick={() => handleInsertToken('[MOVECLIP=0 TO=1]')} className="token-badge token-badge-macro hover:scale-105" title="Move item from index 0 to 1">
-                  + [MOVECLIP=0 TO=1]
-                </button>
-                <button type="button" onClick={() => handleInsertToken('[PUSHCLIPBOARD]')} className="token-badge token-badge-macro hover:scale-105" title="Push clipboard to queue">
-                  + [PUSHCLIPBOARD]
-                </button>
-                <button type="button" onClick={() => handleInsertToken('[POPFIRST]')} className="token-badge token-badge-macro hover:scale-105" title="Pop first item from queue">
-                  + [POPFIRST]
-                </button>
-                <button type="button" onClick={() => handleInsertToken('[PROMPT="Target Task" DEFAULT="code review"]')} className="token-badge token-badge-var hover:scale-105" title="User input prompt">
-                  + [PROMPT=&quot;...&quot;]
-                </button>
-                <button type="button" onClick={() => handleInsertToken('[DATE="YYYY-MM-DD"]')} className="token-badge token-badge-var hover:scale-105" title="Formatted date">
-                  + [DATE=&quot;...&quot;]
-                </button>
-                <button type="button" onClick={() => handleInsertToken('[TOCLIPBOARD=0]')} className="token-badge token-badge-macro hover:scale-105" title="Load clip queue index 0 into active clipboard">
-                  + [TOCLIPBOARD=0]
-                </button>
-                <button type="button" onClick={() => handleInsertToken('[CLIPBOARDSPLIT SEPARATOR=","][SPLITPIECE=0]')} className="token-badge token-badge-filter hover:scale-105" title="Split clipboard by delimiter and take piece">
-                  + [CLIPBOARDSPLIT]
-                </button>
-                <button type="button" onClick={() => handleInsertToken('[PREPENDCLIPBOARD="Header: "]')} className="token-badge token-badge-filter hover:scale-105" title="Prepend text to clipboard">
-                  + [PREPENDCLIPBOARD]
-                </button>
-                <button type="button" onClick={() => handleInsertToken('[APPENDCLIPBOARD=" - Footer"]')} className="token-badge token-badge-filter hover:scale-105" title="Append text to clipboard">
-                  + [APPENDCLIPBOARD]
-                </button>
-                <button type="button" onClick={() => handleInsertToken('[CLEARREMOVED]')} className="token-badge token-badge-macro hover:scale-105" title="Purge removed clips recycle bin">
-                  + [CLEARREMOVED]
-                </button>
+                <Tooltip content="Run a short JavaScript snippet on the text (sandboxed)">
+                  <button type="button" onClick={() => handleInsertToken('[JS]\n  return clipboard.toUpperCase();\n[/JS]')} className="token-badge token-badge-macro hover:scale-105">
+                    + [JS] Script
+                  </button>
+                </Tooltip>
+                <Tooltip content="Press Tab twice in the target app">
+                  <button type="button" onClick={() => handleInsertToken('[TAB=2]')} className="token-badge token-badge-macro hover:scale-105">
+                    + [TAB=2]
+                  </button>
+                </Tooltip>
+                <Tooltip content="Press Enter twice in the target app">
+                  <button type="button" onClick={() => handleInsertToken('[ENTER=2]')} className="token-badge token-badge-macro hover:scale-105">
+                    + [ENTER=2]
+                  </button>
+                </Tooltip>
+                <Tooltip content="Select everything in the target app first">
+                  <button type="button" onClick={() => handleInsertToken('[SELECTALL]')} className="token-badge token-badge-macro hover:scale-105">
+                    + [SELECTALL]
+                  </button>
+                </Tooltip>
+                <Tooltip content="Insert pinned clip 0">
+                  <button type="button" onClick={() => handleInsertToken('[PINNEDITEM=0]')} className="token-badge token-badge-macro hover:scale-105">
+                    + [PINNEDITEM=0]
+                  </button>
+                </Tooltip>
+                <Tooltip content="Move clip 0 to position 1 in the queue">
+                  <button type="button" onClick={() => handleInsertToken('[MOVECLIP=0 TO=1]')} className="token-badge token-badge-macro hover:scale-105">
+                    + [MOVECLIP=0 TO=1]
+                  </button>
+                </Tooltip>
+                <Tooltip content="Add the current clipboard to the queue">
+                  <button type="button" onClick={() => handleInsertToken('[PUSHCLIPBOARD]')} className="token-badge token-badge-macro hover:scale-105">
+                    + [PUSHCLIPBOARD]
+                  </button>
+                </Tooltip>
+                <Tooltip content="Take the first clip off the queue and insert it">
+                  <button type="button" onClick={() => handleInsertToken('[POPFIRST]')} className="token-badge token-badge-macro hover:scale-105">
+                    + [POPFIRST]
+                  </button>
+                </Tooltip>
+                <Tooltip content="Ask for a value when the prompt runs, with a default">
+                  <button type="button" onClick={() => handleInsertToken('[PROMPT="Target Task" DEFAULT="code review"]')} className="token-badge token-badge-var hover:scale-105">
+                    + [PROMPT=&quot;...&quot;]
+                  </button>
+                </Tooltip>
+                <Tooltip content="Insert today's date in the format you give">
+                  <button type="button" onClick={() => handleInsertToken('[DATE="YYYY-MM-DD"]')} className="token-badge token-badge-var hover:scale-105">
+                    + [DATE=&quot;...&quot;]
+                  </button>
+                </Tooltip>
+                <Tooltip content="Put queue clip 0 on the clipboard">
+                  <button type="button" onClick={() => handleInsertToken('[TOCLIPBOARD=0]')} className="token-badge token-badge-macro hover:scale-105">
+                    + [TOCLIPBOARD=0]
+                  </button>
+                </Tooltip>
+                <Tooltip content="Split the clipboard at a separator and use one piece">
+                  <button type="button" onClick={() => handleInsertToken('[CLIPBOARDSPLIT SEPARATOR=","][SPLITPIECE=0]')} className="token-badge token-badge-filter hover:scale-105">
+                    + [CLIPBOARDSPLIT]
+                  </button>
+                </Tooltip>
+                <Tooltip content="Add text before the clipboard contents">
+                  <button type="button" onClick={() => handleInsertToken('[PREPENDCLIPBOARD="Header: "]')} className="token-badge token-badge-filter hover:scale-105">
+                    + [PREPENDCLIPBOARD]
+                  </button>
+                </Tooltip>
+                <Tooltip content="Add text after the clipboard contents">
+                  <button type="button" onClick={() => handleInsertToken('[APPENDCLIPBOARD=" - Footer"]')} className="token-badge token-badge-filter hover:scale-105">
+                    + [APPENDCLIPBOARD]
+                  </button>
+                </Tooltip>
+                <Tooltip content="Empty the recycle bin of removed clips">
+                  <button type="button" onClick={() => handleInsertToken('[CLEARREMOVED]')} className="token-badge token-badge-macro hover:scale-105">
+                    + [CLEARREMOVED]
+                  </button>
+                </Tooltip>
                 <button type="button" onClick={() => handleInsertToken('{{variable=defaultValue}}')} className="token-badge token-badge-var hover:scale-105">
                   + {'{{var=default}}'}
                 </button>
@@ -408,14 +445,15 @@ export const PromptEditor: React.FC<PromptEditorProps> = ({
                   Prompt
                 </label>
                 <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setInspectorOpen(true)}
-                    className="px-2 py-0.5 rounded text-[11px] font-medium bg-primary-500/10 hover:bg-primary-500/20 text-primary-400 border border-primary-500/20 transition-all flex items-center gap-1"
-                    title="Open in Text Inspector Lab to clean, transform, and analyze"
-                  >
-                    <span>Check text</span>
-                  </button>
+                  <Tooltip content="Clean up or transform this text in the Text Inspector">
+                    <button
+                      type="button"
+                      onClick={() => setInspectorOpen(true)}
+                      className="px-2 py-0.5 rounded text-[11px] font-medium bg-primary-500/10 hover:bg-primary-500/20 text-primary-400 border border-primary-500/20 transition-all flex items-center gap-1"
+                    >
+                      <span>Check text</span>
+                    </button>
+                  </Tooltip>
                   <span className="text-[11px] text-muted font-mono">{text.length} chars</span>
                 </div>
               </div>
@@ -482,14 +520,15 @@ export const PromptEditor: React.FC<PromptEditorProps> = ({
             {promptId && <HotkeyField promptId={promptId} />}
 
             {promptId && (
-              <button
-                type="button"
-                onClick={() => invoke('open_prompt_in_editor', { promptId }).catch(e => toast.error(String(e)))}
-                className="text-xs text-primary-400 hover:underline"
-                title="Opens this prompt's Markdown file in your default editor; saved edits come back within seconds"
-              >
-                Open in external editor <Icon as={ExternalLink} />
-              </button>
+              <Tooltip content="Edit this prompt's Markdown file in your own editor; saves sync back in seconds">
+                <button
+                  type="button"
+                  onClick={() => invoke('open_prompt_in_editor', { promptId }).catch(e => toast.error(String(e)))}
+                  className="text-xs text-primary-400 hover:underline"
+                >
+                  Open in external editor <Icon as={ExternalLink} />
+                </button>
+              </Tooltip>
             )}
 
             {/* Version Notes if existing */}
@@ -543,14 +582,15 @@ export const PromptEditor: React.FC<PromptEditorProps> = ({
                     )}
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={copyResolved}
-                    className="px-2.5 py-1 rounded-lg text-xs font-medium bg-surface hover:bg-surface-elevated text-primary border border-border-subtle transition-all flex items-center gap-1"
-                    title="Copy compiled output directly"
-                  >
-                    <span><Icon as={Clipboard} /> Copy Resolved</span>
-                  </button>
+                  <Tooltip content="Copy the prompt with every token filled in">
+                    <button
+                      type="button"
+                      onClick={copyResolved}
+                      className="px-2.5 py-1 rounded-lg text-xs font-medium bg-surface hover:bg-surface-elevated text-primary border border-border-subtle transition-all flex items-center gap-1"
+                    >
+                      <span><Icon as={Clipboard} /> Copy Resolved</span>
+                    </button>
+                  </Tooltip>
                 </div>
 
                 <div className="p-3 bg-surface rounded-lg border border-border-subtle font-mono text-xs text-primary max-h-36 overflow-y-auto whitespace-pre-wrap select-all">
@@ -700,7 +740,6 @@ export const PromptEditor: React.FC<PromptEditorProps> = ({
                           ? 'token-badge-filter'
                           : 'token-badge-var'
                       }`}
-                      title={t.description}
                     >
                       {t.tag} <span className="opacity-70 text-[9px] font-sans">({t.description})</span>
                     </span>

@@ -32,7 +32,7 @@ docker run --rm -v "$work":/src -v promptpro-ci-cargo:/root/.cargo/registry \
     step test binaries;     cargo xwin test --no-run --target $target 2>&1 | tee /tmp/tests.log | grep -E "^(warning|error)|Executable" || true
     grep -o "target/[^)]*\.exe" /tmp/tests.log >target/windows-tests.txt
     test "$(wc -l <target/windows-tests.txt)" -ge 3   # the library, the app and the helper
-    for exe in promptpro.exe promptpro-host.exe; do
+    for exe in promptpro.exe promptpro-host.exe promptpro-cli.exe; do
       file -b target/$target/debug/$exe | tee /dev/stderr | grep -q "PE32+ executable.*x86-64"
       [[ target/$target/debug/$exe -nt /tmp/build-start ]] || { echo "$exe was not rebuilt from this revision" >&2; exit 1; }
     done
