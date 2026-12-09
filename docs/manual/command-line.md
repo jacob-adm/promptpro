@@ -70,11 +70,15 @@ If the finished text looks like it holds a secret, a warning on the error output
 claude mcp add -s user promptpro -- /Applications/PromptPro.app/Contents/MacOS/promptpro-cli mcp
 ```
 
-`-s user` adds the tools in every project. Without it, Claude Code adds them only in the folder you run the command from. If PromptPro is not in Applications, use the path of `promptpro-cli` inside your copy. Restart Claude Code to load the tools; `claude mcp list` shows whether it connects.
+`-s user` adds the tools in every project. Without it, Claude Code adds them only in the folder you run the command from. If PromptPro is not in Applications, use the path of `promptpro-cli` inside your copy. Restart Claude Code to load the tools; `claude mcp list` shows whether it connects. After you add or change prompts, type `/mcp`, choose **promptpro** and **Reconnect** to load them without a restart.
 
 Any MCP client that starts a server as a command can use the same command and the argument `mcp`.
 
-The server also offers every prompt in your library as an MCP prompt, so you can pick one yourself instead of asking the agent to call a tool. This works with any model, including one that is poor at calling tools. In Claude Code, type `/` to see them: each prompt is named after its first line, such as `/mcp__promptpro__review-this-pull-request`, and its blanks follow the name, separated by spaces, in the order they appear in the prompt. Only values at the end can be left out, and a blank left out keeps its default. A prompt that uses the clipboard takes the text as its last value, named `clipboard`. For values that contain spaces, ask the agent to use the `use_prompt` tool instead. Two prompts whose first lines give the same name get the start of their id added. Other clients show MCP prompts in their own way, and some do not show them at all.
+The server also offers every prompt in your library as an MCP prompt, so you can pick one yourself instead of asking the agent to call a tool. This works with any model, including one that is poor at calling tools. In Claude Code, type `/promptpro` to see them. The list shows each prompt as `/promptpro:` followed by a name made from its first line, with its category and its blanks:
+
+![Claude Code listing the prompts of the made-up library as commands](images/cli-mcp-prompts.png)
+
+Pick one with the arrow keys and press Tab: Claude Code puts the command that runs into the box, such as `/mcp__promptpro__review-this-pull-request`, with a hint for each blank. Type that form if you type the command yourself; the `/promptpro:` form in the list is not accepted when typed and gives `Unknown command`. The blanks follow the name, separated by spaces, in the order they appear in the prompt, for example `/mcp__promptpro__review-this-pull-request security 150`. Only values at the end can be left out, and a blank left out keeps its default. A prompt that uses the clipboard takes the text as its last value, named `clipboard`. For values that contain spaces, ask the agent to use the `use_prompt` tool instead. Two prompts whose first lines give the same name get the start of their id added. Other clients show MCP prompts in their own way, and some do not show them at all.
 
 Here Claude Code, connected to the made-up library, finds a prompt and fills its blanks:
 
@@ -99,7 +103,7 @@ Apps that start an MCP server as a command take the same server: the program's p
 
 | App | Where it goes | Your prompts as commands |
 | --- | --- | --- |
-| Claude Code | `claude mcp add` (above) | Yes, `/mcp__promptpro__…` |
+| Claude Code | `claude mcp add` (above) | Yes, listed as `/promptpro:…`, run as `/mcp__promptpro__…` |
 | Gemini CLI | `~/.gemini/settings.json`, or `gemini mcp add` | Yes, as slash commands |
 | Claude Desktop | **Settings › Developer › Edit Config**, which opens `~/Library/Application Support/Claude/claude_desktop_config.json` | Not stated in its guide |
 | VS Code (Copilot) | `~/.copilot/mcp-config.json`, with `"type": "stdio"` added next to `"command"` | No: Copilot sessions offer the tools only |

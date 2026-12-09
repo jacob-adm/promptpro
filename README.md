@@ -32,7 +32,7 @@ These are captures of the real app, its native helper and the extension on macOS
 - **Clip queue.** Line up clips and copy them back out one at a time. Pin clips, clean them up (trim, strip HTML, change case), and keep notes in the Scratchpad.
 - **Text inspector.** Count characters, words and estimated tokens, sort and de-duplicate lines, format JSON, encode and decode URLs, and get a warning when text looks like a secret such as an API key.
 - **Command Deck and palette.** Find a prompt by typing and copy it; press Cmd+K (macOS) or Ctrl+K (Linux) to run any command, and give prompts their own hotkeys. A prompt with blanks such as `{{topic}}` asks for them first.
-- **Command line.** `promptpro-cli` lists, shows and fills your prompts in a terminal or a script, checks text for secrets, and offers the same to AI agents as MCP tools. It reads the library and never writes to it. See [Command line](docs/manual/command-line.md).
+- **Command line.** `promptpro-cli` lists, shows and fills your prompts in a terminal or a script, checks text for secrets, and offers the same to AI agents over MCP. In Claude Code and other MCP apps that show prompts as commands, each of your prompts is a slash command, with its blanks as arguments. It reads the library and never writes to it. See [Command line](docs/manual/command-line.md#use-it-from-an-agent).
 - **Libraries and A/B testing.** Group prompts into libraries, and run experiments that compare prompt variants.
 - **Browser extension.** The side panel lists the prompts in your desktop library and saves new ones into it. It saves nothing from password managers, banks or sign-in sites, and you can add your own sites to that list. PromptPro registers the extension's helper when it starts, so there is no setup step.
 
