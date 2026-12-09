@@ -18,6 +18,8 @@
 
 Open **Contexts**, type a name under **New workspace context...** and click **Add**. Prompts you create while that context is active are saved in it (W-07).
 
+To rename a context, click its pencil button or double-click its name, type the new name and press Enter (Escape keeps the old one). To delete it, click its trash button and confirm; its prompts and any **Switch by app** rules that used it move to **Default Context**, so nothing is lost. **Default Context** cannot be renamed or deleted, and two contexts cannot share a name, whatever the case.
+
 ## Clipboard placeholders
 
 - Write `{{clipboard}}` in a prompt and click **Live Preview** to see it filled with what is on your clipboard (W-08).

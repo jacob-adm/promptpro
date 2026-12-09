@@ -64,7 +64,7 @@ To use the extension against a development build, load `chrome-extension/` as an
 | `ci/linux/release.sh <out-dir>` | builds the Linux release files (`.deb` and AppImage, x86_64) from a committed revision in Docker, starts each on a clean Ubuntu, and prints their SHA-256 sums |
 | `ci/e2e/run.sh` | the end-to-end workflows in `tests/e2e-app`, in Docker, including the visual baselines ([how to approve a visual change](architecture/visual.md#approving-a-change)); waits while another Linux or end-to-end run is going |
 | `ci/macos/run.sh` | builds `PromptPro.app` and runs `tests/macos` (needs a Mac with Accessibility permission for the terminal; a second run waits for the first) |
-| `ci/windows/run.sh` | compiles the app, the helper and the Rust tests for Windows (`x86_64-pc-windows-msvc`, with cargo-xwin) in Docker, then runs those tests under Wine in a `linux/amd64` container; the first run downloads the Microsoft C runtime and Windows SDK. Nothing runs on Windows and the app is not started |
+| `ci/windows/run.sh` | compiles the app, the helper and the Rust tests for Windows (`x86_64-pc-windows-msvc`, with cargo-xwin) in Docker, then runs those tests under Wine in a `linux/amd64` container; the first run downloads the Microsoft C runtime and Windows SDK. The build runs with at most four cargo jobs under a 6 GB memory limit and the Wine tests under 2 GB, so a run that runs out stops only itself. Nothing runs on Windows and the app is not started |
 
 The three `ci/` scripts test a committed revision (`git archive`), and keep cargo's build output between runs (Docker volumes, or a cache folder on the Mac). They extract the files with the current time, so cargo always rebuilds the app from the revision being tested, and each fails with "the app was not rebuilt from this revision" if the app binary, or the library that holds the backend, is not newer than the start of its build. (The binary alone is not enough: it is relinked on every run because the frontend is rebuilt, while an unchanged-looking library would be reused.) Two runs that share a build folder must still not run at the same time. The Linux and end-to-end scripts share one Docker volume for that build output, so they take one lock (`ci/lock.sh`) and run one at a time; otherwise a run could test the app another run had just built. The macOS script has its own lock.
 
@@ -81,7 +81,7 @@ Tests in `tests/unit/` keep these honest:
 - `honestClaims.test.ts`, `plainLanguage.test.ts`, `noEmoji.test.ts`: the interface source makes no false security claims and uses plain words.
 - `debStartsClean.test.ts`: the Linux package asks for the library the app loads at start, and the Linux gate starts the installed package on a clean system.
 - `linuxRelease.test.ts`: the Linux release build uses the committed revision, starts both files before it prints their sums, and every file that names the version agrees.
-- `windowsGate.test.ts`: the Windows gate tests the revision it was given and runs every test binary it built, and the release checklist says it runs under Wine.
+- `windowsGate.test.ts`: the Windows gate tests the revision it was given and runs every test binary it built under its memory limits, and the release checklist says it runs under Wine.
 - `releaseChecklist.test.ts`: every `manual` workflow is on the [release checklist](RELEASE_CHECKLIST.md), which also lists the gates and the checks in real browsers to run before a release.
 
 When you add or change a feature, add or update its workflow row and its end-to-end test in the same change.

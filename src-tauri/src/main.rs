@@ -112,15 +112,45 @@ async fn create_context(
     input: CreateContextInput,
 ) -> Result<Context, String> {
     let db = Database::new(&app_handle).map_err(|e| e.to_string())?;
-    
+    let name = context_name(&db, &input.name, None)?;
+
     let context = Context {
         id: Uuid::new_v4().to_string(),
-        name: input.name,
+        name,
         user_id: "default".to_string(), // TODO: Replace with actual user ID
     };
 
     db.create_context(&context).map_err(|e| e.to_string())?;
     Ok(context)
+}
+
+/// A context name trimmed, not empty, and not already used by another context (case ignored).
+fn context_name(db: &Database, name: &str, except_id: Option<&str>) -> Result<String, String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("A context needs a name".into());
+    }
+    if db.context_name_taken(name, except_id).map_err(|e| e.to_string())? {
+        return Err(format!("A context named \"{}\" already exists", name));
+    }
+    Ok(name.to_string())
+}
+
+#[tauri::command]
+async fn rename_context(app_handle: tauri::AppHandle, id: String, name: String) -> Result<String, String> {
+    let db = Database::new(&app_handle).map_err(|e| e.to_string())?;
+    let name = context_name(&db, &name, Some(&id))?;
+    if !db.rename_context(&id, &name).map_err(|e| e.to_string())? {
+        return Err("That context no longer exists".into());
+    }
+    Ok(name)
+}
+
+/// Deletes a context; its prompts move to Default Context. Returns how many moved.
+#[tauri::command]
+async fn delete_context(app_handle: tauri::AppHandle, id: String) -> Result<usize, String> {
+    let mut db = Database::new(&app_handle).map_err(|e| e.to_string())?;
+    db.delete_context(&id).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -651,6 +681,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             get_contexts,
             create_context,
+            rename_context,
+            delete_context,
             get_prompts_by_context,
             get_prompts,
             create_prompt,

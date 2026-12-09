@@ -7,7 +7,7 @@
   },
   "package": {
     "productName": "PromptPro",
-    "version": "1.1.8"
+    "version": "1.1.9"
   },
   "tauri": {
     "allowlist": {
@@ -43,8 +43,9 @@
         "fullscreen": false,
         "resizable": true,
         "title": "PromptPro",
-        "width": 800,
-        "height": 600,
+        "width": 1280,
+        "height": 820,
+        "center": true,
         "visible": false
       }
     ],

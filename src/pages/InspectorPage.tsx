@@ -4,6 +4,7 @@ import { useSecurityStore } from '../state/securityStore';
 import { copyText, readText } from '../utils/clipboard';
 import { ArrowLeftRight, CaseSensitive, Clipboard, Eraser, Files, Inbox, Link, LockOpen, Package, RefreshCw, Save, Search, Signal, Sparkles, Tag, TrendingDown, TriangleAlert, Zap } from 'lucide-react';
 import { Icon } from '../components/Icon';
+import { Tooltip } from '../components/Tooltip';
 
 export const InspectorPage: React.FC = () => {
   const [text, setText] = useState('');
@@ -208,16 +209,17 @@ export const InspectorPage: React.FC = () => {
 
         <div className="flex items-center gap-2">
           {history.length > 0 && (
-            <button
-              onClick={undo}
-              className="px-3 py-1.5 rounded-xl bg-canvas hover:bg-surface-elevated text-secondary hover:text-primary text-xs font-medium border border-border-subtle transition-all flex items-center gap-1.5"
-              title="Undo last transformation"
-            >
-              <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 10h10a8 8 0 018 8v2M3 10l6 6m-6-6l6-6" />
-              </svg>
-              <span>Undo ({history.length})</span>
-            </button>
+            <Tooltip content="Undo the last change">
+              <button
+                onClick={undo}
+                className="px-3 py-1.5 rounded-xl bg-canvas hover:bg-surface-elevated text-secondary hover:text-primary text-xs font-medium border border-border-subtle transition-all flex items-center gap-1.5"
+              >
+                <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 10h10a8 8 0 018 8v2M3 10l6 6m-6-6l6-6" />
+                </svg>
+                <span>Undo ({history.length})</span>
+              </button>
+            </Tooltip>
           )}
 
           <button

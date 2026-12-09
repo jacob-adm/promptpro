@@ -8,6 +8,7 @@ import { copyText } from '../utils/clipboard';
 import { Clipboard, Folder, Star, Timer, X, Zap } from 'lucide-react';
 import { Icon } from './Icon';
 import { ask } from '../utils/ask';
+import { Tooltip } from './Tooltip';
 
 interface Prompt {
   id: string;
@@ -251,15 +252,16 @@ export const PromptList: React.FC<PromptListProps> = ({
         </div>
 
         {/* Manage Categories Button */}
-        <button
-          onClick={() => setIsManageModalOpen(true)}
-          className="p-2 bg-surface hover:bg-surface-elevated text-secondary hover:text-primary text-xs font-medium rounded-xl border border-border-subtle transition-all shrink-0"
-          title="Manage categories"
-        >
-          <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z" />
-          </svg>
-        </button>
+        <Tooltip content="Add, rename or remove categories" isName>
+          <button
+            onClick={() => setIsManageModalOpen(true)}
+            className="p-2 bg-surface hover:bg-surface-elevated text-secondary hover:text-primary text-xs font-medium rounded-xl border border-border-subtle transition-all shrink-0"
+          >
+            <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z" />
+            </svg>
+          </button>
+        </Tooltip>
 
         {onCreateNew && (
           <button
@@ -428,15 +430,19 @@ export const PromptList: React.FC<PromptListProps> = ({
                       )}
 
                       {hasAutoSubmit && (
-                        <span className="token-badge token-badge-macro" title="Auto-submit enabled">
-                          <Icon as={Zap} /> Auto-Submit
-                        </span>
+                        <Tooltip content="Presses Enter after pasting">
+                          <span className="token-badge token-badge-macro">
+                            <Icon as={Zap} /> Auto-Submit
+                          </span>
+                        </Tooltip>
                       )}
 
                       {hasMimic && (
-                        <span className="token-badge token-badge-macro" title="Typing cadence emulation">
-                          <Icon as={Timer} /> Mimic
-                        </span>
+                        <Tooltip content="Types the text like a person instead of pasting">
+                          <span className="token-badge token-badge-macro">
+                            <Icon as={Timer} /> Mimic
+                          </span>
+                        </Tooltip>
                       )}
 
                       {prompt.updated_at && (
@@ -450,63 +456,68 @@ export const PromptList: React.FC<PromptListProps> = ({
                   {/* Actions column */}
                   <div className="flex items-center gap-1 shrink-0 -mr-1">
                     {/* Quick Move Category Button */}
-                    <button
-                      type="button"
-                      onClick={(e) => handleOpenMoveModal(e, prompt)}
-                      className="p-1.5 rounded-lg text-muted hover:text-primary transition-colors"
-                      title="Move to another category"
-                    >
-                      <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4" />
-                      </svg>
-                    </button>
+                    <Tooltip content="Move this prompt to another category" isName>
+                      <button
+                        type="button"
+                        onClick={(e) => handleOpenMoveModal(e, prompt)}
+                        className="p-1.5 rounded-lg text-muted hover:text-primary transition-colors"
+                      >
+                        <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4" />
+                        </svg>
+                      </button>
+                    </Tooltip>
 
-                    <button
-                      type="button"
-                      onClick={(e) => handleToggleFav(e, prompt.id)}
-                      className={`p-1.5 rounded-lg transition-colors ${
-                        prompt.is_favorite ? 'text-amber-400 hover:text-amber-300' : 'text-muted hover:text-secondary'
-                      }`}
-                      title={prompt.is_favorite ? (prompt.category === 'Pinned' ? 'Remove favorite and unpin' : 'Remove favorite') : 'Mark as favorite'}
-                    >
-                      <svg className="w-4 h-4" fill={prompt.is_favorite ? 'currentColor' : 'none'} viewBox="0 0 24 24" stroke="currentColor">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M11.049 2.927c.3-.921 1.603-.921 1.902 0l1.519 4.674a1 1 0 00.95.69h4.915c.969 0 1.371 1.24.588 1.81l-3.976 2.888a1 1 0 00-.363 1.118l1.518 4.674c.3.922-.755 1.688-1.538 1.118l-3.976-2.888a1 1 0 00-1.176 0l-3.976 2.888c-.783.57-1.838-.197-1.538-1.118l1.518-4.674a1 1 0 00-.363-1.118l-3.976-2.888c-.784-.57-.38-1.81.588-1.81h4.914a1 1 0 00.951-.69l1.519-4.674z" />
-                      </svg>
-                    </button>
+                    <Tooltip content={prompt.is_favorite ? (prompt.category === 'Pinned' ? 'Remove favorite and unpin' : 'Remove favorite') : 'Favorite'} isName>
+                      <button
+                        type="button"
+                        onClick={(e) => handleToggleFav(e, prompt.id)}
+                        className={`p-1.5 rounded-lg transition-colors ${
+                          prompt.is_favorite ? 'text-amber-400 hover:text-amber-300' : 'text-muted hover:text-secondary'
+                        }`}
+                      >
+                        <svg className="w-4 h-4" fill={prompt.is_favorite ? 'currentColor' : 'none'} viewBox="0 0 24 24" stroke="currentColor">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M11.049 2.927c.3-.921 1.603-.921 1.902 0l1.519 4.674a1 1 0 00.95.69h4.915c.969 0 1.371 1.24.588 1.81l-3.976 2.888a1 1 0 00-.363 1.118l1.518 4.674c.3.922-.755 1.688-1.538 1.118l-3.976-2.888a1 1 0 00-1.176 0l-3.976 2.888c-.783.57-1.838-.197-1.538-1.118l1.518-4.674a1 1 0 00-.363-1.118l-3.976-2.888c-.784-.57-.38-1.81.588-1.81h4.914a1 1 0 00.951-.69l1.519-4.674z" />
+                        </svg>
+                      </button>
+                    </Tooltip>
 
-                    <button
-                      type="button"
-                      onClick={(e) => handleCopyRaw(e, prompt.text)}
-                      className="p-1.5 rounded-lg text-muted hover:text-primary transition-colors font-mono text-[11px] leading-4"
-                      title="Copy raw template"
-                      aria-label="Copy raw template"
-                    >
-                      {'{ }'}
-                    </button>
+                    <Tooltip content="Copy the template with tokens left in">
+                      <button
+                        type="button"
+                        onClick={(e) => handleCopyRaw(e, prompt.text)}
+                        className="p-1.5 rounded-lg text-muted hover:text-primary transition-colors font-mono text-[11px] leading-4"
+                        aria-label="Copy raw template"
+                      >
+                        {'{ }'}
+                      </button>
+                    </Tooltip>
 
-                    <button
-                      type="button"
-                      onClick={(e) => handleCopy(e, prompt.id)}
-                      className="p-1.5 rounded-lg text-muted hover:text-primary transition-colors"
-                      title="Copy, filled in"
-                      aria-label="Copy, filled in"
-                    >
-                      <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
-                      </svg>
-                    </button>
+                    <Tooltip content="Copy with every token filled in">
+                      <button
+                        type="button"
+                        onClick={(e) => handleCopy(e, prompt.id)}
+                        className="p-1.5 rounded-lg text-muted hover:text-primary transition-colors"
+                        aria-label="Copy, filled in"
+                      >
+                        <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                          <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+                        </svg>
+                      </button>
+                    </Tooltip>
 
-                    <button
-                      type="button"
-                      onClick={(e) => handleDelete(e, prompt.id)}
-                      className="p-1.5 rounded-lg text-muted hover:text-rose-400 transition-colors"
-                      title="Delete prompt"
-                    >
-                      <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-                      </svg>
-                    </button>
+                    <Tooltip content="Delete this prompt" isName>
+                      <button
+                        type="button"
+                        onClick={(e) => handleDelete(e, prompt.id)}
+                        className="p-1.5 rounded-lg text-muted hover:text-rose-400 transition-colors"
+                      >
+                        <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                        </svg>
+                      </button>
+                    </Tooltip>
                   </div>
                 </div>
               </div>

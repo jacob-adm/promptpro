@@ -6,6 +6,7 @@ import { filterInbox, type InboxItem } from '../pages/InboxPage'
 import { InboxImage } from '../components/InboxImage'
 import { Star } from 'lucide-react';
 import { Icon } from '../components/Icon';
+import { Tooltip } from '../components/Tooltip';
 
 /** The start of `inject_prompt`'s error when the text holds hidden characters (see `HIDDEN_PREFIX` in deck.rs). */
 const HIDDEN_PREFIX = 'hidden-characters:'
@@ -283,10 +284,12 @@ export const DeckWindow: React.FC = () => {
   return (
     <div className="h-screen flex flex-col bg-surface text-primary border border-border rounded-xl overflow-hidden" onKeyDown={onKeyDown}>
       {/* The Deck has no title bar: drag this strip to move it. It opens where it was left. */}
-      <div data-tauri-drag-region title="Drag to move" data-testid="deck-drag-handle"
-        className="h-4 shrink-0 flex items-center justify-center cursor-grab active:cursor-grabbing">
-        <span data-tauri-drag-region aria-hidden="true" className="w-10 h-1 rounded-full bg-border" />
-      </div>
+      <Tooltip content="Drag to move the Deck">
+        <div data-tauri-drag-region data-testid="deck-drag-handle"
+          className="h-4 shrink-0 flex items-center justify-center cursor-grab active:cursor-grabbing">
+          <span data-tauri-drag-region aria-hidden="true" className="w-10 h-1 rounded-full bg-border" />
+        </div>
+      </Tooltip>
       <input
         ref={input}
         autoFocus

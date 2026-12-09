@@ -4,7 +4,7 @@ The desktop interface talks to the Rust backend through Tauri commands. This pag
 
 `tests/unit/architectureMap.test.ts` recomputes these tables from the source and fails if a command is missing, extra, or listed with the wrong callers.
 
-**82 commands are registered. 16 of them are not called by the interface**, marked **none** below. A caller counts only if the app actually loads it: a file reached through imports from `src/main.tsx`. The uncalled commands are still compiled in and can be invoked from the webview, but no screen uses them.
+**84 commands are registered. 16 of them are not called by the interface**, marked **none** below. A caller counts only if the app actually loads it: a file reached through imports from `src/main.tsx`. The uncalled commands are still compiled in and can be invoked from the webview, but no screen uses them.
 
 Five of them are library encryption commands that no screen calls. The database itself is plain SQLite, and the interface makes no encryption claim.
 
@@ -59,8 +59,10 @@ Five of them are library encryption commands that no screen calls. The database 
 | Command | Defined in | Called from the interface |
 | --- | --- | --- |
 | `create_context` | `src-tauri/src/main.rs` | `src/state/contextStore.ts` |
+| `delete_context` | `src-tauri/src/main.rs` | `src/state/contextStore.ts` |
 | `get_contexts` | `src-tauri/src/main.rs` | `src/deck/DeckWindow.tsx`, `src/state/contextStore.ts` |
 | `get_prompts_by_context` | `src-tauri/src/main.rs` | **none** |
+| `rename_context` | `src-tauri/src/main.rs` | `src/state/contextStore.ts` |
 
 ## Capture and Inbox
 

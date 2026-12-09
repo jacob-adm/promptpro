@@ -35,4 +35,67 @@ describe('ContextMenu', () => {
     render(<ContextMenu onContextSelect={() => {}} />);
     await waitFor(() => expect(screen.getByText('Default Context')).toBeTruthy());
   });
+
+  describe('managing contexts', () => {
+    const test1 = { id: 't1', name: 'Test', userId: 'u' };
+    let confirmAnswer = true;
+    beforeEach(() => {
+      confirmAnswer = true;
+      vi.spyOn(window, 'confirm').mockImplementation(() => confirmAnswer);
+      mockInvoke.mockImplementation(async (cmd: string, args?: unknown) => {
+        const a = args as { name?: string; id?: string } | undefined;
+        if (cmd === 'get_contexts') return [general, test1];
+        if (cmd === 'rename_context') {
+          if (a?.name?.toLowerCase() === 'default context') throw 'A context named "Default Context" already exists';
+          return a?.name;
+        }
+        if (cmd === 'delete_context') return 2;
+        throw new Error(`unexpected ${cmd}`);
+      });
+    });
+
+    it('renames a context with the pencil, Enter saves', async () => {
+      render(<ContextMenu onContextSelect={() => {}} />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Rename Test' }));
+      const input = screen.getByRole('textbox', { name: 'New name for Test' });
+      fireEvent.change(input, { target: { value: 'Research' } });
+      fireEvent.keyDown(input, { key: 'Enter' });
+      await screen.findByText('Research');
+      expect(mockInvoke).toHaveBeenCalledWith('rename_context', { id: 't1', name: 'Research' });
+    });
+
+    it('keeps the old name and says why when the new one is taken', async () => {
+      const { toast } = await import('sonner');
+      render(<ContextMenu onContextSelect={() => {}} />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Rename Test' }));
+      const input = screen.getByRole('textbox', { name: 'New name for Test' });
+      fireEvent.change(input, { target: { value: 'default context' } });
+      fireEvent.keyDown(input, { key: 'Enter' });
+      await waitFor(() => expect(toast.error).toHaveBeenCalledWith('A context named "Default Context" already exists'));
+      expect(useContextStore.getState().contexts.map(c => c.name)).toEqual(['Default Context', 'Test']);
+    });
+
+    it('deletes a context only after asking, and selects Default Context if it was active', async () => {
+      const onSelect = vi.fn();
+      useContextStore.setState({ selectedContextId: 't1' });
+      render(<ContextMenu selectedContextId="t1" onContextSelect={onSelect} />);
+      confirmAnswer = false;
+      fireEvent.click(await screen.findByRole('button', { name: 'Delete Test' }));
+      await waitFor(() => expect(window.confirm).toHaveBeenCalled());
+      expect(mockInvoke).not.toHaveBeenCalledWith('delete_context', expect.anything());
+
+      confirmAnswer = true;
+      fireEvent.click(screen.getByRole('button', { name: 'Delete Test' }));
+      await waitFor(() => expect(screen.queryByText('Test')).toBeNull());
+      expect(mockInvoke).toHaveBeenCalledWith('delete_context', { id: 't1' });
+      expect(onSelect).toHaveBeenCalledWith('default');
+    });
+
+    it('offers no rename or delete for Default Context', async () => {
+      render(<ContextMenu onContextSelect={() => {}} />);
+      await screen.findByText('Test');
+      expect(screen.queryByRole('button', { name: 'Rename Default Context' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Delete Default Context' })).toBeNull();
+    });
+  });
 });

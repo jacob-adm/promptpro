@@ -585,6 +585,37 @@ impl Database {
         Ok(())
     }
 
+    /// Whether another context already has this name, ignoring case and surrounding spaces.
+    pub fn context_name_taken(&self, name: &str, except_id: Option<&str>) -> Result<bool> {
+        let n: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM contexts WHERE lower(trim(name)) = lower(trim(?1)) AND id != ?2",
+            params![name, except_id.unwrap_or("")],
+            |r| r.get(0),
+        )?;
+        Ok(n > 0)
+    }
+
+    /// Renames a context; false when no context has this id.
+    pub fn rename_context(&self, id: &str, name: &str) -> Result<bool> {
+        Ok(self.conn.execute("UPDATE contexts SET name = ?1 WHERE id = ?2", params![name, id])? > 0)
+    }
+
+    /// Deletes a context. Its prompts and app rules move to the default context first, so nothing is
+    /// lost. Returns how many prompts moved; the default context itself is never deleted.
+    pub fn delete_context(&mut self, id: &str) -> Result<usize> {
+        if id == "default" {
+            return Err(anyhow::anyhow!("Default Context cannot be deleted"));
+        }
+        let tx = self.conn.transaction()?;
+        let moved = tx.execute("UPDATE prompts SET context_id = 'default' WHERE context_id = ?1", params![id])?;
+        tx.execute("UPDATE app_contexts SET context_id = 'default' WHERE context_id = ?1", params![id])?;
+        if tx.execute("DELETE FROM contexts WHERE id = ?1", params![id])? == 0 {
+            return Err(anyhow::anyhow!("no context with id {}", id));
+        }
+        tx.commit()?;
+        Ok(moved)
+    }
+
     pub fn get_prompts_by_context(&self, context_id: &str) -> Result<Vec<Prompt>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, user_id, text, category, context_id, created_at, updated_at, is_favorite, last_used 
@@ -1584,5 +1615,71 @@ mod upgrade_tests {
         assert_eq!(db.list_inbox(false, 10).unwrap().len(), 2);
         assert_eq!(db.get_setting("theme").unwrap().as_deref(), Some("light"));
         assert!(db.get_prompts().unwrap().iter().find(|p| p.id == "p-plain").unwrap().last_used.is_some());
+    }
+}
+
+#[cfg(test)]
+mod context_tests {
+    use super::*;
+
+    fn ctx(id: &str, name: &str) -> Context {
+        Context { id: id.into(), name: name.into(), user_id: "local".into() }
+    }
+
+    fn prompt_in(id: &str, context_id: &str) -> Prompt {
+        let now = Utc::now();
+        Prompt {
+            id: id.into(), user_id: "local".into(), text: "t".into(), category: "c".into(),
+            context_id: context_id.into(), created_at: now, updated_at: now, is_favorite: false, last_used: None,
+        }
+    }
+
+    fn names(db: &Database) -> Vec<String> {
+        db.get_contexts().unwrap().into_iter().map(|c| c.name).collect()
+    }
+
+    #[test]
+    fn a_renamed_context_keeps_its_prompts() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::from_path(dir.path().join("t.db")).unwrap();
+        db.create_context(&ctx("c1", "Test")).unwrap();
+        db.create_prompt(&prompt_in("p1", "c1")).unwrap();
+        assert!(db.rename_context("c1", "Research").unwrap());
+        assert_eq!(names(&db), vec!["Default Context", "Research"]);
+        assert_eq!(db.get_prompts_by_context("c1").unwrap().len(), 1);
+        assert!(!db.rename_context("gone", "X").unwrap(), "an unknown id renames nothing");
+    }
+
+    #[test]
+    fn deleting_a_context_moves_its_prompts_and_app_rules_to_default() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = Database::from_path(dir.path().join("t.db")).unwrap();
+        db.create_context(&ctx("c1", "Test")).unwrap();
+        db.create_prompt(&prompt_in("p1", "c1")).unwrap();
+        db.create_prompt(&prompt_in("p2", "c1")).unwrap();
+        db.set_app_context(&AppContext { app: "Notes".into(), context_id: "c1".into(), method: "paste".into() }).unwrap();
+        assert_eq!(db.delete_context("c1").unwrap(), 2);
+        assert_eq!(names(&db), vec!["Default Context"]);
+        assert_eq!(db.get_prompts_by_context("default").unwrap().len(), 2);
+        assert_eq!(db.get_app_contexts().unwrap()[0].context_id, "default");
+        assert!(db.delete_context("c1").is_err(), "a second delete finds nothing");
+    }
+
+    #[test]
+    fn default_context_cannot_be_deleted() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = Database::from_path(dir.path().join("t.db")).unwrap();
+        assert!(db.delete_context("default").is_err());
+        assert_eq!(names(&db), vec!["Default Context"]);
+    }
+
+    #[test]
+    fn a_name_is_taken_whatever_its_case_except_by_the_context_itself() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::from_path(dir.path().join("t.db")).unwrap();
+        db.create_context(&ctx("c1", "Test")).unwrap();
+        assert!(db.context_name_taken(" test ", None).unwrap());
+        assert!(!db.context_name_taken("Test", Some("c1")).unwrap(), "renaming to its own name is fine");
+        assert!(!db.context_name_taken("Other", None).unwrap());
     }
 }

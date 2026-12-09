@@ -221,13 +221,15 @@ class App {
     }
   }
 
-  /** Clicks the button titled `title` inside the smallest card that shows `text`. */
+  /** Clicks the button titled, named or labelled `title` inside the smallest card that shows `text`. */
   async clickInCard(text, title) {
     await this.step(`click "${title}" on "${text}"`, () => this.markAndClick(`"${title}" on "${text}"`, `
         const [text, title, mark] = arguments
-        const card = [...document.querySelectorAll('div')].filter(d => d.innerText.includes(text) && d.querySelector('button[title="' + title + '"]'))
+        const named = b => b.title === title || b.getAttribute('aria-label') === title || b.innerText.replace(/\\s+/g, ' ').trim() === title
+        const inCard = d => [...d.querySelectorAll('button')].find(named)
+        const card = [...document.querySelectorAll('div')].filter(d => d.innerText.includes(text) && inCard(d))
           .sort((a, b) => a.innerText.length - b.innerText.length)[0]
-        const b = card && card.querySelector('button[title="' + title + '"]')
+        const b = card && inCard(card)
         if (b) { b.setAttribute('data-e2e', mark); b.scrollIntoView({ block: 'center' }) }
         return !!b`, text, title))
   }

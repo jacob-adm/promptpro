@@ -7,7 +7,7 @@ A tour of how PromptPro is built and what is proven about it. Every figure and i
 | Measure | Figure | Source |
 | --- | --- | --- |
 | Workflows a person can do | 90: 86 verified by an end-to-end test, 4 checked by hand | [workflows](../workflows.md) |
-| Backend commands | 82 registered, 16 with no caller in the loaded interface | [commands](commands.md) |
+| Backend commands | 84 registered, 16 with no caller in the loaded interface | [commands](commands.md) |
 | Browser extension | 16 actions in the background worker, 11 requests the helper answers | [extension](extension.md) |
 | Screens under pixel comparison | 63 | [visual baselines](visual.md) |
 | Visual audit findings | 17: 1 High, 4 Medium, 9 Low, 3 notes | [audit](audit.md) |

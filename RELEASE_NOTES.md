@@ -2,6 +2,78 @@
 
 PromptPro is an offline-first macOS and Linux prompt manager. Its browser extension, for Chrome and other Chromium browsers and for Firefox, reads and writes the same prompt library.
 
+## v1.1.9 (2026-12-09)
+
+1.1.9 shows the prompt editor when you open a prompt at the size the app starts with, lets you rename and delete contexts, and gives every screen the tooltips the prompt editor has had since 1.1.6. Use it instead of 1.1.8 on macOS and Linux.
+
+### What's new since v1.1.8
+
+- **The editor is in view.** PromptPro opened at 800 × 600, narrower than the layout that puts the editor beside the prompt list, so clicking a prompt seemed to do nothing: the editor was below the list, out of sight. The window now opens at 1280 × 820, centred. A size you have set yourself is kept. On a narrower window, opening a prompt or clicking **New** scrolls to the editor.
+- **Rename and delete contexts.** In the **Contexts** panel, every context except **Default Context** has a pencil and a trash button; double-clicking a name also renames it. Deleting asks first and moves the context's prompts and **Switch by app** rules to **Default Context**, so nothing is lost. Two contexts can no longer share a name, whatever the capitals. Contexts that already share a name keep it until you rename one.
+- **Tooltips on every screen.** The Clip Queue, the prompt list, the Text Inspector, the header, the Inspector page and the Deck use the same tooltips as the prompt editor: they appear after a short pause on hover and at once on keyboard focus, Esc closes them, screen readers read them, and **Settings › Tooltips** turns the hover ones off. Buttons that show only an icon now have a name a screen reader can say. A **?** next to **Oldest first** and **Newest first** on the Clip Queue explains which clip is copied next.
+- **Keyboard tooltips stay open.** A tooltip shown when Tab moved to a control could close at once if that move scrolled the control into view. It now moves with the control.
+- The Clip Queue's merge-with-commas button no longer shows a stray character before **Merge (,)**.
+
+### Files
+
+| Platform | Files |
+| --- | --- |
+| macOS (Apple Silicon) | `PromptPro_1.1.9_aarch64.dmg`, `PromptPro_1.1.9_aarch64.app.zip`, `promptpro-host-1.1.9-macos-aarch64` |
+| Linux (x86_64) | `prompt-pro_1.1.9_amd64.deb`, `prompt-pro_1.1.9_amd64.AppImage` |
+| Browser extension | `promptpro-extension-1.1.9.zip` (Chrome: **Load unpacked**; Firefox: temporary add-on) |
+
+`promptpro-cli` is inside the app zip, the disk image and the Linux files; it is not a separate download. No Windows files are attached to this release (see Known gaps). The [install page](docs/manual/install.md) has the steps for each file.
+
+### How the files are built
+
+The v1.1.9 files were built by hand on 2026-12-09 on an Apple Silicon Mac running macOS 26.7.3, from commit `934a4b3` of the development history. That history is not published: this repository's 1.1.9 commit is the tree of that commit with these release notes and the test that checks them added; neither changes app code or what goes into a file. No hosted build exists for this release.
+
+- macOS: `npm ci` and `npm run build:macos` (Tauri CLI 1.6.3) in a clean copy of the commit. The build signs the app bundle with an ad-hoc signature (`codesign` identity `-`). The app zip is `ditto -c -k --keepParent` of the built `PromptPro.app`, and the helper is the `promptpro-host` inside it.
+- Linux: `ci/linux/release.sh`, which builds both files from the commit in a `linux/amd64` Ubuntu 22.04 container (Docker 29.10.1, emulated on the Mac) and starts each on a clean Ubuntu 22.04 before it prints their sums.
+- The extension zip is the `chrome-extension` folder of the commit.
+
+To check the files:
+
+```bash
+gh release download v1.1.9 --repo jacob-adm/promptpro && shasum -a 256 -c SHA256SUMS.txt
+```
+
+| File | SHA-256 |
+| --- | --- |
+| `PromptPro_1.1.9_aarch64.dmg` | `4ef018b4bf18d9c6dd63217fc4a82db4defee7f94d84378fe30d1f29ded6fbb9` |
+| `PromptPro_1.1.9_aarch64.app.zip` | `1dfc4046de1db5e6f55a5c618f4bbe9cdfaa5ba815f780e6f45ab7b7ec85341f` |
+| `promptpro-host-1.1.9-macos-aarch64` | `bb5c14e73f614aabf5681697b9c1801fc0a44bbb23b90276f5834f013c5958ae` |
+| `prompt-pro_1.1.9_amd64.deb` | `85f1d2a6d1ec3916131fc9f55024f3e9cbe00e385582759c085d5dea33f8f8b8` |
+| `prompt-pro_1.1.9_amd64.AppImage` | `476ea16d0f1f5d6b9f00031a4fab3faa299cea4b0f59fc70f43aea0223e18e7c` |
+| `promptpro-extension-1.1.9.zip` | `614ccef5c603756d70c8febcec93e9039b55ae4c932689ffdd37902f17957f75` |
+
+### Verification
+
+On 2026-12-09, by the gates in [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md), all on commit `934a4b3` and none with a check retried: `ci/macos/run.sh` passed 29 of 29 checks on the real macOS app; `ci/e2e/run.sh` passed 87 of 87 workflow checks on the real Linux app (including W-129 and W-130, which check every prompt editor tooltip on hover and on keyboard focus); `ci/linux/run.sh` passed (202 Rust and 449 frontend tests, and the `.deb` installed and started on a clean Ubuntu 22.04, where the installed `promptpro-cli` reported 1.1.9); and `ci/windows/run.sh` passed (the Windows build compiles and its Rust tests pass under Wine; the app is not started).
+
+`codesign --verify --deep --strict` accepts the app as built, the app unpacked from the release zip and the app inside the release disk image. `promptpro-cli` inside the zipped app reports 1.1.9 and refuses an unknown MCP tool with JSON-RPC error -32602.
+
+### Checked on
+
+- macOS 26.7.3, Apple Silicon, 2026-12-09: the automated gates above and the signature checks above.
+- Ubuntu 22.04 (in a container with a virtual display), 2026-12-09: the automated gates above. The x86_64 release files, emulated: the `.deb` installed with `apt` and started; the AppImage's contents, unpacked from the release file, started next to a desktop's font and graphics libraries.
+- The hand checks in sections 2 to 4 of the release checklist were not run for 1.1.9, and the release's download had not been opened by hand when these notes were written.
+
+### Known gaps
+
+- **Tooltips:** the end-to-end gate checks every prompt editor tooltip in the real Linux app. On the other screens, unit tests check that no native tooltip is left and that every button has a name, and the end-to-end workflows click buttons by those names; the tooltips themselves were not looked at there by hand, on macOS or on Linux.
+- **The new window size and context rename and delete** were checked by the automated gates and unit tests, not by hand.
+- **The command line program** has not been run on Linux outside a container, and not on Windows. Over MCP, the prompts were checked with test clients and, with 1.1.8, whose command line program is unchanged in 1.1.9, in Claude Code; not in each app the manual names.
+- **Hand checks not run for 1.1.9:** on macOS, inserting with Accessibility allowed in an installed copy (W-52), the Deck's shortcut over another app, a prompt hotkey with blanks, the rest of the menu bar menu (W-84) and opening a prompt in an external editor (W-12); on Linux, inserting into another app (W-52), the tray menu (W-84) and the external editor (W-12); the extension's keyboard commands (W-107); Brave and Edge.
+- **Pausing at the moment a filter is saved:** a pause from the menu in the instant the Inbox is saving a filter can still be undone by that save.
+- **Restoring a backup** was not tried on macOS, and undoing a restore has no test.
+- **Menu bar icon on a light menu bar** was not looked at; a template image follows the menu bar's colour.
+- **Linux:** the files have not been run on a real x86_64 computer or in a desktop session (X11 or Wayland), only emulated in containers. The `.AppImage` was not executed as a file: its contents were unpacked from it and started. An AppImage relies on the font and graphics libraries of a desktop system, and on FUSE to run directly.
+- **Windows:** no Windows files. The app compiles for Windows and its Rust tests pass under Wine (1.1.9 included), but it has never been started on Windows.
+- **Not notarized:** the macOS app carries an ad-hoc signature, not a Developer ID. macOS blocks the first launch of a downloaded copy until you choose **Open Anyway** in System Settings › Privacy & Security. Until then, `promptpro-cli` started from a terminal waits without printing anything.
+- **Firefox:** temporary add-on only until a signed listing exists. Chrome: not on the Chrome Web Store.
+- No auto-update, and no Intel macOS build.
+
 ## v1.1.8 (2026-12-09)
 
 1.1.8 makes `promptpro-cli` easier to use from a terminal and from AI apps: your prompts are offered to MCP apps as prompts as well as tools, error messages say what to do next, and piped text and `--set` values behave as you would expect. Use it instead of 1.1.7 on macOS and Linux.

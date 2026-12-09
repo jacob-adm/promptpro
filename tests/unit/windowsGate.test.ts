@@ -21,6 +21,19 @@ describe('ci/windows/run.sh', () => {
     expect(text).toMatch(/-nt \/tmp\/build-start \]\] \|\| \{ echo "\$exe was not rebuilt from this revision" >&2; exit 1; \}/)
   })
 
+  it('runs both containers under a hard memory limit, swap included, and the build with at most four cargo jobs', () => {
+    const runs = text.split('\n').filter(l => l.startsWith('docker run'))
+    expect(runs).toHaveLength(2)
+    for (const run of runs) {
+      const limit = run.match(/--memory=(\d+g)/)?.[1]
+      expect(limit).toBeDefined()
+      expect(run).toContain(`--memory-swap=${limit}`)
+    }
+    expect(runs[0]).toContain('--memory=6g')
+    expect(runs[0]).toContain('-e CARGO_BUILD_JOBS=4')
+    expect(runs[1]).toContain('--memory=2g')
+  })
+
   it('runs each test binary cargo named under Wine and fails when one fails or prints no result', () => {
     expect(text).toContain('grep -o "target/[^)]*\\.exe" /tmp/tests.log >target/windows-tests.txt')
     expect(text).toContain('done <target/windows-tests.txt')

@@ -8,6 +8,8 @@ import { copyText } from '../utils/clipboard';
 import { CaseUpper, Clipboard, Eraser, FlaskConical, Inbox, Merge, NotebookPen, Package, Plus, RefreshCw, Save, Scissors, Shield, Star, Tag, Trash2, Undo2, X } from 'lucide-react';
 import { Icon } from '../components/Icon';
 import { ask } from '../utils/ask';
+import { Tooltip } from '../components/Tooltip';
+import { HelpTip } from '../components/HelpTip';
 import { saveTextFile } from '../utils/saveTextFile';
 
 export const ClipQueuePage: React.FC = () => {
@@ -313,8 +315,6 @@ export const ClipQueuePage: React.FC = () => {
     toast.success('Pushed scratchpad text to active queue');
   };
 
-  const nextPopIndex = queueMode === 'LIFO' ? 0 : Math.max(0, clipQueue.length - 1);
-
   return (
     <div
       className="max-w-6xl mx-auto px-4 sm:px-6 py-8"
@@ -348,57 +348,66 @@ export const ClipQueuePage: React.FC = () => {
         {/* Action Toolbar */}
         <div className="flex flex-wrap items-center gap-2">
           {/* Capture System Clipboard */}
-          <button
-            onClick={handleCaptureSystemClipboard}
-            className="px-3 py-1.5 bg-emerald-600/15 hover:bg-emerald-600/25 text-emerald-400 text-xs font-semibold rounded-xl border border-emerald-500/30 transition-all flex items-center gap-1.5 shadow-sm"
-            title="Read system clipboard and push to queue head"
-          >
-            <span>Add clipboard</span>
-          </button>
+          <Tooltip content="Add what is on the clipboard now to the queue">
+            <button
+              onClick={handleCaptureSystemClipboard}
+              className="px-3 py-1.5 bg-emerald-600/15 hover:bg-emerald-600/25 text-emerald-400 text-xs font-semibold rounded-xl border border-emerald-500/30 transition-all flex items-center gap-1.5 shadow-sm"
+            >
+              <span>Add clipboard</span>
+            </button>
+          </Tooltip>
 
           {/* Mode Switcher */}
           <div className="flex items-center bg-canvas p-1 rounded-xl border border-border-subtle text-xs">
-            <button
-              onClick={() => setQueueMode('FIFO')}
-              className={`px-2.5 py-1 rounded-lg font-medium transition-all ${queueMode === 'FIFO' ? 'bg-primary-600 text-white shadow-sm' : 'text-secondary hover:text-primary'}`}
-              title="Copy next clip gives the clip added first"
-            >
-              Oldest first
-            </button>
-            <button
-              onClick={() => setQueueMode('LIFO')}
-              className={`px-2.5 py-1 rounded-lg font-medium transition-all ${queueMode === 'LIFO' ? 'bg-primary-600 text-white shadow-sm' : 'text-secondary hover:text-primary'}`}
-              title="Copy next clip gives the clip added last"
-            >
-              Newest first
-            </button>
+            <Tooltip content="Copy next clip gives the clip you added first">
+              <button
+                onClick={() => setQueueMode('FIFO')}
+                className={`px-2.5 py-1 rounded-lg font-medium transition-all ${queueMode === 'FIFO' ? 'bg-primary-600 text-white shadow-sm' : 'text-secondary hover:text-primary'}`}
+              >
+                Oldest first
+              </button>
+            </Tooltip>
+            <Tooltip content="Copy next clip gives the clip you added last">
+              <button
+                onClick={() => setQueueMode('LIFO')}
+                className={`px-2.5 py-1 rounded-lg font-medium transition-all ${queueMode === 'LIFO' ? 'bg-primary-600 text-white shadow-sm' : 'text-secondary hover:text-primary'}`}
+              >
+                Newest first
+              </button>
+            </Tooltip>
+            <HelpTip topic="Clip order">
+              Copy next clip takes one clip off the queue and copies it to the clipboard. Oldest first gives the
+              clip you added first, like a line at a shop. Newest first gives the clip you added last, like a stack.
+            </HelpTip>
           </div>
 
           {/* Pop Clip Button */}
-          <button
-            onClick={handlePop}
-            disabled={clipQueue.length === 0}
-            className="px-3.5 py-1.5 bg-primary-600 hover:bg-primary-500 disabled:opacity-40 disabled:pointer-events-none text-white text-xs font-semibold rounded-xl shadow-sm transition-all flex items-center gap-1.5"
-            title={`Pops item at index [${nextPopIndex}]`}
-          >
-            <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 10l7-7m0 0l7 7m-7-7v18" />
-            </svg>
-            <span>Copy next clip</span>
-          </button>
+          <Tooltip content="Copy the next clip and remove it from the queue">
+            <button
+              onClick={handlePop}
+              disabled={clipQueue.length === 0}
+              className="px-3.5 py-1.5 bg-primary-600 hover:bg-primary-500 disabled:opacity-40 disabled:pointer-events-none text-white text-xs font-semibold rounded-xl shadow-sm transition-all flex items-center gap-1.5"
+            >
+              <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 10l7-7m0 0l7 7m-7-7v18" />
+              </svg>
+              <span>Copy next clip</span>
+            </button>
+          </Tooltip>
 
           {/* Purge Queue */}
-          <button
-            onClick={handleClearQueue}
-            disabled={clipQueue.length === 0}
-            className="px-3 py-1.5 bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 text-xs font-semibold rounded-xl border border-rose-500/20 transition-all flex items-center gap-1.5 disabled:opacity-40"
-            title="Clear every clip from the queue"
-          >
-            <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-            </svg>
-            <span>Clear</span>
-          </button>
+          <Tooltip content="Clear every clip from the queue (they go to the Recycle Bin)">
+            <button
+              onClick={handleClearQueue}
+              disabled={clipQueue.length === 0}
+              className="px-3 py-1.5 bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 text-xs font-semibold rounded-xl border border-rose-500/20 transition-all flex items-center gap-1.5 disabled:opacity-40"
+            >
+              <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+              </svg>
+              <span>Clear</span>
+            </button>
+          </Tooltip>
         </div>
       </div>
 
@@ -430,20 +439,21 @@ export const ClipQueuePage: React.FC = () => {
                 >
                   Add to queue
                 </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (newClipText.trim()) {
-                      handleInspectClip(newClipText.trim());
-                    } else {
-                      toast.error('Enter text before opening Inspector');
-                    }
-                  }}
-                  className="px-3 py-2 bg-canvas hover:bg-surface-elevated text-secondary hover:text-primary text-xs font-medium rounded-xl border border-border-subtle transition-all"
-                  title="Analyze in Text Inspector Lab"
-                >
-                  <Icon as={FlaskConical} /> Lab
-                </button>
+                <Tooltip content="Clean up or transform this clip in the Text Inspector">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (newClipText.trim()) {
+                        handleInspectClip(newClipText.trim());
+                      } else {
+                        toast.error('Enter text before opening Inspector');
+                      }
+                    }}
+                    className="px-3 py-2 bg-canvas hover:bg-surface-elevated text-secondary hover:text-primary text-xs font-medium rounded-xl border border-border-subtle transition-all"
+                  >
+                    <Icon as={FlaskConical} /> Lab
+                  </button>
+                </Tooltip>
               </div>
             </form>
           </div>
@@ -551,42 +561,45 @@ export const ClipQueuePage: React.FC = () => {
               >
                 <Icon as={Star} /> Pinned ({pinnedClips.length})
               </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab('recycle')}
-                className={`flex-1 sm:flex-none px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
-                  activeTab === 'recycle'
-                    ? 'bg-rose-600 text-white shadow-sm'
-                    : 'text-secondary hover:text-primary'
-                }`}
-                title="Clips you removed or cleared"
-              >
-                <Icon as={Trash2} /> Recycle Bin ({removedQueue.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab('scratchpad')}
-                className={`flex-1 sm:flex-none px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
-                  activeTab === 'scratchpad'
-                    ? 'bg-indigo-600 text-white shadow-sm'
-                    : 'text-secondary hover:text-primary'
-                }`}
-                title="Scratchpad for assembling text"
-              >
-                <Icon as={NotebookPen} /> Scratchpad {scratchpadText ? `(${scratchpadText.length}c)` : ''}
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab('ignored')}
-                className={`flex-1 sm:flex-none px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
-                  activeTab === 'ignored'
-                    ? 'bg-slate-700 text-white shadow-sm'
-                    : 'text-secondary hover:text-primary'
-                }`}
-                title="Apps whose copies are never captured"
-              >
-                <Icon as={Shield} /> Privacy filters
-              </button>
+              <Tooltip content="Clips you removed or cleared; restore them from here">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('recycle')}
+                  className={`flex-1 sm:flex-none px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                    activeTab === 'recycle'
+                      ? 'bg-rose-600 text-white shadow-sm'
+                      : 'text-secondary hover:text-primary'
+                  }`}
+                >
+                  <Icon as={Trash2} /> Recycle Bin ({removedQueue.length})
+                </button>
+              </Tooltip>
+              <Tooltip content="Build text from several clips">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('scratchpad')}
+                  className={`flex-1 sm:flex-none px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                    activeTab === 'scratchpad'
+                      ? 'bg-indigo-600 text-white shadow-sm'
+                      : 'text-secondary hover:text-primary'
+                  }`}
+                >
+                  <Icon as={NotebookPen} /> Scratchpad {scratchpadText ? `(${scratchpadText.length}c)` : ''}
+                </button>
+              </Tooltip>
+              <Tooltip content="Apps whose copies are never captured">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('ignored')}
+                  className={`flex-1 sm:flex-none px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                    activeTab === 'ignored'
+                      ? 'bg-slate-700 text-white shadow-sm'
+                      : 'text-secondary hover:text-primary'
+                  }`}
+                >
+                  <Icon as={Shield} /> Privacy filters
+                </button>
+              </Tooltip>
             </div>
 
             {/* Search filter input */}
@@ -651,104 +664,111 @@ export const ClipQueuePage: React.FC = () => {
 
                   <div className="flex flex-wrap items-center gap-1.5">
                     {/* Merge Newlines */}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const merged = mergeSelectedClips({ mode: 'newline', pushToQueue: true });
-                        copyText(merged);
-                        sound.play('pop');
-                        toast.success(`Merged ${selectedClipIndices.length} clips with newlines`);
-                      }}
-                      className="px-2.5 py-1 text-xs font-medium rounded-lg bg-primary-600 hover:bg-primary-500 text-white shadow-sm transition-all flex items-center gap-1"
-                      title="Merge selected clips separated by newlines"
-                    >
-                      <span><Icon as={Merge} /> Merge (\n)</span>
-                    </button>
+                    <Tooltip content="Join the selected clips, one per line">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const merged = mergeSelectedClips({ mode: 'newline', pushToQueue: true });
+                          copyText(merged);
+                          sound.play('pop');
+                          toast.success(`Merged ${selectedClipIndices.length} clips with newlines`);
+                        }}
+                        className="px-2.5 py-1 text-xs font-medium rounded-lg bg-primary-600 hover:bg-primary-500 text-white shadow-sm transition-all flex items-center gap-1"
+                      >
+                        <span><Icon as={Merge} /> Merge (\n)</span>
+                      </button>
+                    </Tooltip>
 
                     {/* Merge Comma */}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const merged = mergeSelectedClips({ mode: 'comma', pushToQueue: true });
-                        copyText(merged);
-                        sound.play('pop');
-                        toast.success(`Merged ${selectedClipIndices.length} clips with commas`);
-                      }}
-                      className="px-2.5 py-1 text-xs font-medium rounded-lg bg-surface hover:bg-surface-elevated text-primary border border-border-subtle transition-all flex items-center gap-1"
-                      title="Merge selected clips separated by commas"
-                    >
-                      <span>콤 Merge (,)</span>
-                    </button>
+                    <Tooltip content="Join the selected clips with commas">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const merged = mergeSelectedClips({ mode: 'comma', pushToQueue: true });
+                          copyText(merged);
+                          sound.play('pop');
+                          toast.success(`Merged ${selectedClipIndices.length} clips with commas`);
+                        }}
+                        className="px-2.5 py-1 text-xs font-medium rounded-lg bg-surface hover:bg-surface-elevated text-primary border border-border-subtle transition-all flex items-center gap-1"
+                      >
+                        <span>Merge (,)</span>
+                      </button>
+                    </Tooltip>
 
                     {/* Merge JSON Array */}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const merged = mergeSelectedClips({ mode: 'json', pushToQueue: true });
-                        copyText(merged);
-                        sound.play('pop');
-                        toast.success(`Merged ${selectedClipIndices.length} clips as JSON array`);
-                      }}
-                      className="px-2.5 py-1 text-xs font-medium rounded-lg bg-surface hover:bg-surface-elevated text-primary border border-border-subtle transition-all flex items-center gap-1"
-                      title="Merge selected clips as a formatted JSON array string"
-                    >
-                      <span><Icon as={Package} /> JSON Array</span>
-                    </button>
+                    <Tooltip content="Join the selected clips as a JSON array">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const merged = mergeSelectedClips({ mode: 'json', pushToQueue: true });
+                          copyText(merged);
+                          sound.play('pop');
+                          toast.success(`Merged ${selectedClipIndices.length} clips as JSON array`);
+                        }}
+                        className="px-2.5 py-1 text-xs font-medium rounded-lg bg-surface hover:bg-surface-elevated text-primary border border-border-subtle transition-all flex items-center gap-1"
+                      >
+                        <span><Icon as={Package} /> JSON Array</span>
+                      </button>
+                    </Tooltip>
 
                     {/* Cleanse */}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        cleanseSelectedClips();
-                        sound.play('copy');
-                        toast.success('Cleaned up whitespace and line breaks on selected clips');
-                      }}
-                      className="px-2.5 py-1 text-xs font-medium rounded-lg bg-surface hover:bg-surface-elevated text-secondary hover:text-primary border border-border-subtle transition-all flex items-center gap-1"
-                      title="Trim whitespace and collapse blank lines"
-                    >
-                      <span><Icon as={Eraser} /> Cleanse</span>
-                    </button>
+                    <Tooltip content="Trim spaces and blank lines in the selected clips">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          cleanseSelectedClips();
+                          sound.play('copy');
+                          toast.success('Cleaned up whitespace and line breaks on selected clips');
+                        }}
+                        className="px-2.5 py-1 text-xs font-medium rounded-lg bg-surface hover:bg-surface-elevated text-secondary hover:text-primary border border-border-subtle transition-all flex items-center gap-1"
+                      >
+                        <span><Icon as={Eraser} /> Cleanse</span>
+                      </button>
+                    </Tooltip>
 
                     {/* Batch Pin */}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const count = batchPinSelectedClips();
-                        sound.play('macro');
-                        toast.success(`Pinned ${count} clips`);
-                      }}
-                      className="px-2.5 py-1 text-xs font-medium rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 transition-all flex items-center gap-1"
-                      title="Pin all selected clips"
-                    >
-                      <span><Icon as={Star} /> Pin All</span>
-                    </button>
+                    <Tooltip content="Pin all selected clips">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const count = batchPinSelectedClips();
+                          sound.play('macro');
+                          toast.success(`Pinned ${count} clips`);
+                        }}
+                        className="px-2.5 py-1 text-xs font-medium rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 transition-all flex items-center gap-1"
+                      >
+                        <span><Icon as={Star} /> Pin All</span>
+                      </button>
+                    </Tooltip>
 
                     {/* Batch Delete */}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const count = batchDeleteSelectedClips();
-                        sound.play('purge');
-                        toast.success(`Moved ${count} clips to Recycle Bin`);
-                      }}
-                      className="px-2.5 py-1 text-xs font-medium rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30 transition-all flex items-center gap-1"
-                      title="Delete all selected clips"
-                    >
-                      <span><Icon as={Trash2} /> Delete All</span>
-                    </button>
+                    <Tooltip content="Move all selected clips to the Recycle Bin">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const count = batchDeleteSelectedClips();
+                          sound.play('purge');
+                          toast.success(`Moved ${count} clips to Recycle Bin`);
+                        }}
+                        className="px-2.5 py-1 text-xs font-medium rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30 transition-all flex items-center gap-1"
+                      >
+                        <span><Icon as={Trash2} /> Delete All</span>
+                      </button>
+                    </Tooltip>
 
                     {/* Clear selection */}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        clearSelectedClips();
-                        sound.play('click');
-                      }}
-                      className="p-1 rounded-lg text-muted hover:text-primary transition-colors ml-1"
-                      title="Cancel selection"
-                    >
-                      <Icon as={X} />
-                    </button>
+                    <Tooltip content="Stop selecting" isName>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          clearSelectedClips();
+                          sound.play('click');
+                        }}
+                        className="p-1 rounded-lg text-muted hover:text-primary transition-colors ml-1"
+                      >
+                        <Icon as={X} />
+                      </button>
+                    </Tooltip>
                   </div>
                 </div>
               )}
@@ -776,25 +796,26 @@ export const ClipQueuePage: React.FC = () => {
                         <div className="flex items-center justify-between mb-2 flex-wrap gap-2">
                           <div className="flex items-center gap-2">
                             {/* Card Selection Checkbox */}
-                            <button
-                              type="button"
-                              onClick={() => {
-                                toggleSelectClipIndex(at);
-                                sound.play('click');
-                              }}
-                              className={`w-4 h-4 rounded border transition-all flex items-center justify-center ${
-                                selected
-                                  ? 'bg-primary-600 border-primary-500 text-white'
-                                  : 'border-border-subtle hover:border-primary-400 bg-surface'
-                              }`}
-                              title={selected ? 'Deselect clip' : 'Select clip'}
-                            >
-                              {selected && (
-                                <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M5 13l4 4L19 7" />
-                                </svg>
-                              )}
-                            </button>
+                            <Tooltip content={selected ? 'Deselect clip' : 'Select clip'} isName>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  toggleSelectClipIndex(at);
+                                  sound.play('click');
+                                }}
+                                className={`w-4 h-4 rounded border transition-all flex items-center justify-center ${
+                                  selected
+                                    ? 'bg-primary-600 border-primary-500 text-white'
+                                    : 'border-border-subtle hover:border-primary-400 bg-surface'
+                                }`}
+                              >
+                                {selected && (
+                                  <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M5 13l4 4L19 7" />
+                                  </svg>
+                                )}
+                              </button>
+                            </Tooltip>
 
                             <span className="w-5 h-5 rounded-full bg-primary-600/15 text-primary-400 text-[11px] font-mono font-bold flex items-center justify-center border border-primary-500/30">
                               {at + 1}
@@ -812,114 +833,122 @@ export const ClipQueuePage: React.FC = () => {
                           {/* Action Toolbar on each card */}
                           <div className="flex items-center gap-1">
                             {/* Move Up */}
-                            <button
-                              type="button"
-                              disabled={idx === 0}
-                              onClick={() => moveClip(at, visibleQueue[idx - 1].index)}
-                              className="p-1 rounded text-muted hover:text-primary disabled:opacity-20 transition-colors"
-                              title="Move Clip Up"
-                            >
-                              <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 15l7-7 7 7" />
-                              </svg>
-                            </button>
+                            <Tooltip content="Move up" isName>
+                              <button
+                                type="button"
+                                disabled={idx === 0}
+                                onClick={() => moveClip(at, visibleQueue[idx - 1].index)}
+                                className="p-1 rounded text-muted hover:text-primary disabled:opacity-20 transition-colors"
+                              >
+                                <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 15l7-7 7 7" />
+                                </svg>
+                              </button>
+                            </Tooltip>
 
                             {/* Move Down */}
-                            <button
-                              type="button"
-                              disabled={idx === filteredQueue.length - 1}
-                              onClick={() => moveClip(at, visibleQueue[idx + 1].index)}
-                              className="p-1 rounded text-muted hover:text-primary disabled:opacity-20 transition-colors"
-                              title="Move Clip Down"
-                            >
-                              <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-                              </svg>
-                            </button>
+                            <Tooltip content="Move down" isName>
+                              <button
+                                type="button"
+                                disabled={idx === filteredQueue.length - 1}
+                                onClick={() => moveClip(at, visibleQueue[idx + 1].index)}
+                                className="p-1 rounded text-muted hover:text-primary disabled:opacity-20 transition-colors"
+                              >
+                                <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+                                </svg>
+                              </button>
+                            </Tooltip>
 
                             {/* Pin / Unpin */}
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (pinned) {
-                                  unpinClip(clip);
-                                  toast.success('Clip unpinned');
-                                } else {
-                                  pinClip(clip);
-                                  toast.success('Clip pinned to permanent storage');
-                                }
-                              }}
-                              className={`p-1 rounded transition-colors ${
-                                pinned ? 'text-amber-400 hover:text-amber-300' : 'text-muted hover:text-amber-400'
-                              }`}
-                              title={pinned ? 'Unpin clip' : 'Pin clip'}
-                            >
-                              <Icon as={Star} className={pinned ? 'fill-current' : ''} />
-                            </button>
+                            <Tooltip content={pinned ? 'Unpin clip' : 'Pin clip'} isName>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (pinned) {
+                                    unpinClip(clip);
+                                    toast.success('Clip unpinned');
+                                  } else {
+                                    pinClip(clip);
+                                    toast.success('Clip pinned to permanent storage');
+                                  }
+                                }}
+                                className={`p-1 rounded transition-colors ${
+                                  pinned ? 'text-amber-400 hover:text-amber-300' : 'text-muted hover:text-amber-400'
+                                }`}
+                              >
+                                <Icon as={Star} className={pinned ? 'fill-current' : ''} />
+                              </button>
+                            </Tooltip>
 
                             {/* Inspect in Lab */}
-                            <button
-                              type="button"
-                              onClick={() => handleInspectClip(clip, at)}
-                              className="p-1 rounded text-muted hover:text-primary-400 transition-colors"
-                              title="Open in Text Inspector Lab"
-                            >
-                              <Icon as={FlaskConical} />
-                            </button>
+                            <Tooltip content="Open in the Text Inspector" isName>
+                              <button
+                                type="button"
+                                onClick={() => handleInspectClip(clip, at)}
+                                className="p-1 rounded text-muted hover:text-primary-400 transition-colors"
+                              >
+                                <Icon as={FlaskConical} />
+                              </button>
+                            </Tooltip>
 
                             {/* Append to Scratchpad */}
-                            <button
-                              type="button"
-                              onClick={() => {
-                                appendToScratchpad(clip, scratchpadSeparator);
-                                toast.success(`Appended clip #${at} to Scratchpad`);
-                              }}
-                              className="p-1 rounded text-muted hover:text-indigo-400 transition-colors"
-                              title="Add to the scratchpad"
-                            >
-                              <span className="text-xs"><Icon as={NotebookPen} /></span>
-                            </button>
+                            <Tooltip content="Add to the scratchpad" isName>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  appendToScratchpad(clip, scratchpadSeparator);
+                                  toast.success(`Appended clip #${at} to Scratchpad`);
+                                }}
+                                className="p-1 rounded text-muted hover:text-indigo-400 transition-colors"
+                              >
+                                <span className="text-xs"><Icon as={NotebookPen} /></span>
+                              </button>
+                            </Tooltip>
 
                             {/* Copy */}
-                            <button
-                              type="button"
-                              onClick={() => {
-                                copyText(clip);
-                                toast.success(`Clip #${at} copied to clipboard`);
-                              }}
-                              className="p-1 rounded text-muted hover:text-primary transition-colors"
-                              title="Copy to clipboard"
-                            >
-                              <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
-                                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
-                              </svg>
-                            </button>
+                            <Tooltip content="Copy to clipboard" isName>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  copyText(clip);
+                                  toast.success(`Clip #${at} copied to clipboard`);
+                                }}
+                                className="p-1 rounded text-muted hover:text-primary transition-colors"
+                              >
+                                <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                  <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+                                  <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+                                </svg>
+                              </button>
+                            </Tooltip>
 
                             {/* Save As File */}
-                            <button
-                              type="button"
-                              onClick={() => handleSaveClipAsFile(clip, at)}
-                              className="p-1 rounded text-muted hover:text-sky-400 transition-colors"
-                              title="Save / Export clip as file on disk"
-                            >
-                              <span className="text-xs"><Icon as={Save} /></span>
-                            </button>
+                            <Tooltip content="Save as a file" isName>
+                              <button
+                                type="button"
+                                onClick={() => handleSaveClipAsFile(clip, at)}
+                                className="p-1 rounded text-muted hover:text-sky-400 transition-colors"
+                              >
+                                <span className="text-xs"><Icon as={Save} /></span>
+                              </button>
+                            </Tooltip>
 
                             {/* Remove */}
-                            <button
-                              type="button"
-                              onClick={() => {
-                                removeClipAt(at);
-                                toast.info('Moved clip to Recycle Bin');
-                              }}
-                              className="p-1 rounded text-muted hover:text-rose-400 transition-colors"
-                              title="Move clip to Recycle Bin"
-                            >
-                              <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                              </svg>
-                            </button>
+                            <Tooltip content="Move to the Recycle Bin" isName>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  removeClipAt(at);
+                                  toast.info('Moved clip to Recycle Bin');
+                                }}
+                                className="p-1 rounded text-muted hover:text-rose-400 transition-colors"
+                              >
+                                <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                                </svg>
+                              </button>
+                            </Tooltip>
                           </div>
                         </div>
 
@@ -931,46 +960,51 @@ export const ClipQueuePage: React.FC = () => {
                         {/* Inline Quick Transforms Bar */}
                         <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-border-subtle/50 text-[11px]">
                           <span className="text-muted text-[10px] mr-1">Quick:</span>
-                          <button
-                            type="button"
-                            onClick={() => handleQuickTransform(at, clip, 'clean_spaces')}
-                            className="px-2 py-0.5 bg-surface hover:bg-surface-elevated text-secondary hover:text-primary rounded border border-border-subtle transition-all"
-                            title="Collapse redundant whitespace and newlines"
-                          >
-                            <Icon as={Eraser} /> Clean Spaces
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleQuickTransform(at, clip, 'strip_html')}
-                            className="px-2 py-0.5 bg-surface hover:bg-surface-elevated text-secondary hover:text-primary rounded border border-border-subtle transition-all"
-                            title="Remove HTML and XML tags"
-                          >
-                            <Icon as={Tag} /> Strip HTML
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleQuickTransform(at, clip, 'title_case')}
-                            className="px-2 py-0.5 bg-surface hover:bg-surface-elevated text-secondary hover:text-primary rounded border border-border-subtle transition-all"
-                            title="Capitalize each word"
-                          >
-                            <Icon as={CaseUpper} /> Title Case
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleQuickTransform(at, clip, 'invert_case')}
-                            className="px-2 py-0.5 bg-surface hover:bg-surface-elevated text-secondary hover:text-primary rounded border border-border-subtle transition-all"
-                            title="Invert lowercase / uppercase letters"
-                          >
-                            <Icon as={RefreshCw} /> Invert Case
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleQuickTransform(at, clip, 'trim')}
-                            className="px-2 py-0.5 bg-surface hover:bg-surface-elevated text-secondary hover:text-primary rounded border border-border-subtle transition-all"
-                            title="Trim leading and trailing whitespace"
-                          >
-                            <Icon as={Scissors} /> Trim
-                          </button>
+                          <Tooltip content="Collapse extra spaces and blank lines">
+                            <button
+                              type="button"
+                              onClick={() => handleQuickTransform(at, clip, 'clean_spaces')}
+                              className="px-2 py-0.5 bg-surface hover:bg-surface-elevated text-secondary hover:text-primary rounded border border-border-subtle transition-all"
+                            >
+                              <Icon as={Eraser} /> Clean Spaces
+                            </button>
+                          </Tooltip>
+                          <Tooltip content="Remove HTML and XML tags">
+                            <button
+                              type="button"
+                              onClick={() => handleQuickTransform(at, clip, 'strip_html')}
+                              className="px-2 py-0.5 bg-surface hover:bg-surface-elevated text-secondary hover:text-primary rounded border border-border-subtle transition-all"
+                            >
+                              <Icon as={Tag} /> Strip HTML
+                            </button>
+                          </Tooltip>
+                          <Tooltip content="Capitalize each word">
+                            <button
+                              type="button"
+                              onClick={() => handleQuickTransform(at, clip, 'title_case')}
+                              className="px-2 py-0.5 bg-surface hover:bg-surface-elevated text-secondary hover:text-primary rounded border border-border-subtle transition-all"
+                            >
+                              <Icon as={CaseUpper} /> Title Case
+                            </button>
+                          </Tooltip>
+                          <Tooltip content="Swap lowercase and uppercase">
+                            <button
+                              type="button"
+                              onClick={() => handleQuickTransform(at, clip, 'invert_case')}
+                              className="px-2 py-0.5 bg-surface hover:bg-surface-elevated text-secondary hover:text-primary rounded border border-border-subtle transition-all"
+                            >
+                              <Icon as={RefreshCw} /> Invert Case
+                            </button>
+                          </Tooltip>
+                          <Tooltip content="Trim spaces at the start and end">
+                            <button
+                              type="button"
+                              onClick={() => handleQuickTransform(at, clip, 'trim')}
+                              className="px-2 py-0.5 bg-surface hover:bg-surface-elevated text-secondary hover:text-primary rounded border border-border-subtle transition-all"
+                            >
+                              <Icon as={Scissors} /> Trim
+                            </button>
+                          </Tooltip>
                         </div>
                       </div>
                     );
@@ -1021,60 +1055,65 @@ export const ClipQueuePage: React.FC = () => {
                         </div>
 
                         <div className="flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              addClipToQueue(clip);
-                              toast.success('Pushed pinned clip to active queue top');
-                            }}
-                            className="px-2 py-1 bg-surface hover:bg-surface-elevated text-secondary hover:text-primary rounded text-xs transition-colors"
-                            title="Send to Active Queue"
-                          >
-                            <Icon as={Plus} /> Push to Queue
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleInspectClip(clip)}
-                            className="p-1 rounded text-muted hover:text-primary-400 transition-colors"
-                            title="Inspect in Lab"
-                          >
-                            <Icon as={FlaskConical} />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              copyText(clip);
-                              toast.success('Copied pinned clip to clipboard');
-                            }}
-                            className="p-1 rounded text-muted hover:text-primary transition-colors"
-                            title="Copy to clipboard"
-                          >
-                            <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                              <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
-                              <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
-                            </svg>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleSaveClipAsFile(clip, pinnedClips.indexOf(clip))}
-                            className="p-1 rounded text-muted hover:text-sky-400 transition-colors"
-                            title="Save / Export clip as file on disk"
-                          >
-                            <span className="text-xs"><Icon as={Save} /></span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              unpinClip(clip);
-                              toast.success('Unpinned clip');
-                            }}
-                            className="p-1 rounded text-muted hover:text-rose-400 transition-colors"
-                            title="Unpin clip"
-                          >
-                            <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                            </svg>
-                          </button>
+                          <Tooltip content="Put this pinned clip back in the queue">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                addClipToQueue(clip);
+                                toast.success('Pushed pinned clip to active queue top');
+                              }}
+                              className="px-2 py-1 bg-surface hover:bg-surface-elevated text-secondary hover:text-primary rounded text-xs transition-colors"
+                            >
+                              <Icon as={Plus} /> Push to Queue
+                            </button>
+                          </Tooltip>
+                          <Tooltip content="Open in the Text Inspector" isName>
+                            <button
+                              type="button"
+                              onClick={() => handleInspectClip(clip)}
+                              className="p-1 rounded text-muted hover:text-primary-400 transition-colors"
+                            >
+                              <Icon as={FlaskConical} />
+                            </button>
+                          </Tooltip>
+                          <Tooltip content="Copy to clipboard" isName>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                copyText(clip);
+                                toast.success('Copied pinned clip to clipboard');
+                              }}
+                              className="p-1 rounded text-muted hover:text-primary transition-colors"
+                            >
+                              <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+                                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+                              </svg>
+                            </button>
+                          </Tooltip>
+                          <Tooltip content="Save as a file" isName>
+                            <button
+                              type="button"
+                              onClick={() => handleSaveClipAsFile(clip, pinnedClips.indexOf(clip))}
+                              className="p-1 rounded text-muted hover:text-sky-400 transition-colors"
+                            >
+                              <span className="text-xs"><Icon as={Save} /></span>
+                            </button>
+                          </Tooltip>
+                          <Tooltip content="Unpin" isName>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                unpinClip(clip);
+                                toast.success('Unpinned clip');
+                              }}
+                              className="p-1 rounded text-muted hover:text-rose-400 transition-colors"
+                            >
+                              <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                              </svg>
+                            </button>
+                          </Tooltip>
                         </div>
                       </div>
 
@@ -1141,61 +1180,65 @@ export const ClipQueuePage: React.FC = () => {
                         {/* Action buttons */}
                         <div className="flex items-center gap-1">
                           {/* Restore */}
-                          <button
-                            type="button"
-                            onClick={() => {
-                              restoreClip(item.id);
-                              toast.success('Restored clip to active queue');
-                            }}
-                            className="px-2 py-1 text-xs font-medium rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/20 transition-all flex items-center gap-1"
-                            title="Restore clip back into active queue"
-                          >
-                            <span><Icon as={Undo2} /></span>
-                            <span>Restore</span>
-                          </button>
+                          <Tooltip content="Put this clip back in the queue">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                restoreClip(item.id);
+                                toast.success('Restored clip to active queue');
+                              }}
+                              className="px-2 py-1 text-xs font-medium rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/20 transition-all flex items-center gap-1"
+                            >
+                              <span><Icon as={Undo2} /></span>
+                              <span>Restore</span>
+                            </button>
+                          </Tooltip>
 
                           {/* Copy */}
-                          <button
-                            type="button"
-                            onClick={() => {
-                              copyText(item.text);
-                              toast.success('Copied removed clip to clipboard');
-                            }}
-                            className="p-1 rounded text-muted hover:text-primary transition-colors"
-                            title="Copy to clipboard"
-                          >
-                            <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                              <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
-                              <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
-                            </svg>
-                          </button>
+                          <Tooltip content="Copy to clipboard" isName>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                copyText(item.text);
+                                toast.success('Copied removed clip to clipboard');
+                              }}
+                              className="p-1 rounded text-muted hover:text-primary transition-colors"
+                            >
+                              <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+                                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+                              </svg>
+                            </button>
+                          </Tooltip>
 
                           {/* Inspect */}
-                          <button
-                            type="button"
-                            onClick={() => handleInspectClip(item.text, null)}
-                            className="p-1 rounded text-muted hover:text-primary-400 transition-colors"
-                            title="Inspect in Lab"
-                          >
-                            <Icon as={FlaskConical} />
-                          </button>
+                          <Tooltip content="Open in the Text Inspector" isName>
+                            <button
+                              type="button"
+                              onClick={() => handleInspectClip(item.text, null)}
+                              className="p-1 rounded text-muted hover:text-primary-400 transition-colors"
+                            >
+                              <Icon as={FlaskConical} />
+                            </button>
+                          </Tooltip>
 
                           {/* Permanently Delete */}
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              if (!(await ask('Delete this clip for good? It cannot be restored.'))) return;
-                              permanentlyDeleteRemovedClip(item.id);
-                              toast.success('Permanently deleted clip');
-                            }}
-                            className="p-1 rounded text-muted hover:text-rose-400 transition-colors"
-                            aria-label="Delete forever"
-                            title="Permanently delete from recycle bin"
-                          >
-                            <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                            </svg>
-                          </button>
+                          <Tooltip content="Delete forever. It cannot be restored">
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                if (!(await ask('Delete this clip for good? It cannot be restored.'))) return;
+                                permanentlyDeleteRemovedClip(item.id);
+                                toast.success('Permanently deleted clip');
+                              }}
+                              className="p-1 rounded text-muted hover:text-rose-400 transition-colors"
+                              aria-label="Delete forever"
+                            >
+                              <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                              </svg>
+                            </button>
+                          </Tooltip>
                         </div>
                       </div>
 
@@ -1254,15 +1297,16 @@ export const ClipQueuePage: React.FC = () => {
                     <option value={', '}>Comma (, )</option>
                   </select>
 
-                  <button
-                    type="button"
-                    onClick={handleAppendAllToScratchpad}
-                    className="px-2.5 py-1 text-xs font-medium rounded-lg bg-surface-elevated hover:bg-primary-500/10 hover:text-primary-400 border border-border-subtle transition-all flex items-center gap-1.5"
-                    title="Append all clips currently in active queue"
-                  >
-                    <span><Icon as={Inbox} /></span>
-                    <span>Append All Queue Clips</span>
-                  </button>
+                  <Tooltip content="Add every clip in the queue to the scratchpad">
+                    <button
+                      type="button"
+                      onClick={handleAppendAllToScratchpad}
+                      className="px-2.5 py-1 text-xs font-medium rounded-lg bg-surface-elevated hover:bg-primary-500/10 hover:text-primary-400 border border-border-subtle transition-all flex items-center gap-1.5"
+                    >
+                      <span><Icon as={Inbox} /></span>
+                      <span>Append All Queue Clips</span>
+                    </button>
+                  </Tooltip>
                 </div>
 
                 <div className="flex items-center gap-1.5 flex-wrap">
@@ -1289,16 +1333,17 @@ export const ClipQueuePage: React.FC = () => {
                     <span>Push to Queue</span>
                   </button>
 
-                  <button
-                    type="button"
-                    onClick={handleSaveScratchpadAsFile}
-                    disabled={!scratchpadText}
-                    className="px-3 py-1 text-xs font-medium rounded-lg bg-surface-elevated hover:bg-surface text-secondary hover:text-sky-400 border border-border-subtle disabled:opacity-50 transition-all flex items-center gap-1"
-                    title="Save / Export Scratchpad as file on disk"
-                  >
-                    <span><Icon as={Save} /></span>
-                    <span>Save As File</span>
-                  </button>
+                  <Tooltip content="Save the scratchpad as a file">
+                    <button
+                      type="button"
+                      onClick={handleSaveScratchpadAsFile}
+                      disabled={!scratchpadText}
+                      className="px-3 py-1 text-xs font-medium rounded-lg bg-surface-elevated hover:bg-surface text-secondary hover:text-sky-400 border border-border-subtle disabled:opacity-50 transition-all flex items-center gap-1"
+                    >
+                      <span><Icon as={Save} /></span>
+                      <span>Save As File</span>
+                    </button>
+                  </Tooltip>
                 </div>
               </div>
 

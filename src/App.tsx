@@ -3,6 +3,7 @@ import { BrowserRouter as Router, Routes, Route, NavLink, useNavigate } from 're
 import { Toaster, toast } from 'sonner';
 import { listen } from '@tauri-apps/api/event';
 import { HomePage } from './pages/HomePage';
+import { Tooltip } from './components/Tooltip';
 import { ClipQueuePage } from './pages/ClipQueuePage';
 import { SettingsPage, describeHidden } from './pages/SettingsPage';
 import { usePromptStore } from './state/promptStore';
@@ -101,36 +102,38 @@ function AppContent() {
               <div className="flex items-center gap-3">
 
                 {/* Quick command shortcut hint / Omnibar trigger */}
-                <button
-                  type="button"
-                  onClick={() => setOmnibarOpen(true)}
-                  className="hidden lg:flex items-center gap-1 text-[11px] text-muted hover:text-primary font-mono bg-canvas hover:bg-surface-elevated px-2.5 py-1 rounded-lg border border-border-subtle transition-all cursor-pointer"
-                  title="Open Command Deck Omnibar (Cmd+K)"
-                >
-                  <span>Palette:</span>
-                  <kbd className="px-1.5 py-0.5 rounded bg-surface border border-border-subtle text-primary font-semibold">⌘K</kbd>
-                </button>
+                <Tooltip content="Open the Command Deck to find any prompt (Cmd+K)">
+                  <button
+                    type="button"
+                    onClick={() => setOmnibarOpen(true)}
+                    className="hidden lg:flex items-center gap-1 text-[11px] text-muted hover:text-primary font-mono bg-canvas hover:bg-surface-elevated px-2.5 py-1 rounded-lg border border-border-subtle transition-all cursor-pointer"
+                  >
+                    <span>Palette:</span>
+                    <kbd className="px-1.5 py-0.5 rounded bg-surface border border-border-subtle text-primary font-semibold">⌘K</kbd>
+                  </button>
+                </Tooltip>
 
                 <MobileNav />
 
                 {/* Theme Toggle Button */}
-                <button
-                  type="button"
-                  onClick={toggleTheme}
-                  className="p-2 rounded-xl bg-canvas hover:bg-surface-elevated text-secondary hover:text-primary border border-border-subtle transition-all"
-                  title={`Current theme: ${mode}. Click to toggle.`}
-                  aria-label="Toggle color scheme"
-                >
-                  {isDark ? (
-                    <svg className="w-4 h-4 text-amber-300" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z" />
-                    </svg>
-                  ) : (
-                    <svg className="w-4 h-4 text-indigo-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z" />
-                    </svg>
-                  )}
-                </button>
+                <Tooltip content={`Switch between light and dark (now: ${mode})`}>
+                  <button
+                    type="button"
+                    onClick={toggleTheme}
+                    className="p-2 rounded-xl bg-canvas hover:bg-surface-elevated text-secondary hover:text-primary border border-border-subtle transition-all"
+                    aria-label="Toggle color scheme"
+                  >
+                    {isDark ? (
+                      <svg className="w-4 h-4 text-amber-300" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z" />
+                      </svg>
+                    ) : (
+                      <svg className="w-4 h-4 text-indigo-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z" />
+                      </svg>
+                    )}
+                  </button>
+                </Tooltip>
               </div>
             </div>
           </div>

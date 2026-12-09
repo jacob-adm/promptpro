@@ -27,6 +27,37 @@ afterEach(() => {
   localStorage.clear()
 })
 
+describe('a scroll while a tooltip is open', () => {
+  const at = (top: number) => ({ top, bottom: top + 24, left: 100, right: 200, width: 100, height: 24, x: 100, y: top, toJSON() {} }) as DOMRect
+
+  it('keeps a keyboard-focus tooltip, following its control, while the control is in view', () => {
+    renderToken()
+    const rect = vi.spyOn(button(), 'getBoundingClientRect').mockReturnValue(at(300))
+    fireEvent.keyDown(document.body, { key: 'Tab' })
+    act(() => button().focus())
+    rect.mockReturnValue(at(120)) // focus scrolled the control up into view
+    act(() => { fireEvent.scroll(window) })
+    const tip = screen.getByRole('tooltip')
+    expect(tip).toHaveTextContent('Press Tab twice in the target app')
+    expect(tip.style.top).not.toBe('-9999px')
+
+    rect.mockReturnValue(at(-200)) // scrolled out of the window
+    act(() => { fireEvent.scroll(window) })
+    expect(screen.queryByRole('tooltip')).toBeNull()
+  })
+
+  it('closes a hover tooltip', () => {
+    act(() => { vi.advanceTimersByTime(1000) })
+    renderToken()
+    vi.spyOn(button(), 'getBoundingClientRect').mockReturnValue(at(300))
+    fireEvent.mouseEnter(button())
+    act(() => { vi.advanceTimersByTime(HOVER_DELAY_MS + 50) })
+    expect(screen.getByRole('tooltip')).toBeInTheDocument()
+    act(() => { fireEvent.scroll(window) })
+    expect(screen.queryByRole('tooltip')).toBeNull()
+  })
+})
+
 describe('AC-1 tooltip on keyboard focus', () => {
   it('shows at once on keyboard focus, is linked by aria-describedby, and Esc hides it', () => {
     renderToken()

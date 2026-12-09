@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { ContextMenu } from '../components/ContextMenu';
 import { PromptList } from '../components/PromptList';
@@ -20,15 +20,23 @@ export const HomePage: React.FC = () => {
   // Contexts start open beside the list on wide windows and folded away on narrow ones.
   const [contextsOpen] = useState(() => typeof window.matchMedia === 'function' && window.matchMedia(WIDE).matches);
   const { selectedContextId, selectContext } = useContextStore();
+  // On a narrow window the editor sits below the list: bring it into view when a prompt opens.
+  const editorRef = useRef<HTMLDivElement>(null);
+  const showEditor = () => {
+    if (typeof window.matchMedia === 'function' && window.matchMedia(WIDE).matches) return;
+    requestAnimationFrame(() => editorRef.current?.scrollIntoView({ block: 'start' }));
+  };
 
   const handleSelectPrompt = (id: string) => {
     sound.play('click');
     setSelectedPromptId(id);
+    showEditor();
   };
 
   const handleCreateNew = () => {
     sound.play('click');
     freshEditor();
+    showEditor();
   };
 
   // Dock menu "New Prompt" navigates here with a fresh token in the history state,
@@ -55,7 +63,7 @@ export const HomePage: React.FC = () => {
           </div>
         </div>
 
-        <div className="lg:col-span-5 lg:order-3 lg:h-[calc(100vh-110px)]">
+        <div ref={editorRef} data-testid="editor-column" className="lg:col-span-5 lg:order-3 lg:h-[calc(100vh-110px)]">
           <PromptEditor
             key={editorKey}
             promptId={selectedPromptId}

@@ -8,7 +8,7 @@ import { answerDialog, launch, openAgain, readClipboard, resetData, running, sta
 before(startDriver)
 after(stopDriver)
 
-const CARD = `[...document.querySelectorAll('div')].some(d => d.querySelector('button[title="Delete prompt"]') && d.innerText.includes(arguments[0]))`
+const CARD = `[...document.querySelectorAll('div')].some(d => d.querySelector('button[aria-label="Delete this prompt"]') && d.innerText.includes(arguments[0]))`
 
 /** Waits until a prompt card in the list shows `text`. */
 const seeCard = (app, text) => app.step(`card "${text}"`, () => app.waitFor(`a card showing "${text}"`, `return ${CARD}`, text))
@@ -75,10 +75,10 @@ test('W-03 Delete a prompt (Cancel keeps it)', async () => {
   try {
     await createPrompt(app, keep)
     await createPrompt(app, gone)
-    await answerDialog('Cancel', () => app.clickInCard(gone, 'Delete prompt'))
-    await answerDialog('Cancel', () => app.clickInCard(gone, 'Delete prompt')) // a second dialog opens, so the first was answered
+    await answerDialog('Cancel', () => app.clickInCard(gone, 'Delete this prompt'))
+    await answerDialog('Cancel', () => app.clickInCard(gone, 'Delete this prompt')) // a second dialog opens, so the first was answered
     await seeCard(app, gone) // Cancel keeps it
-    await answerDialog('OK', () => app.clickInCard(gone, 'Delete prompt'))
+    await answerDialog('OK', () => app.clickInCard(gone, 'Delete this prompt'))
     await noCard(app, gone)
     await seeCard(app, keep)
   } finally {
@@ -101,7 +101,7 @@ test('W-04 Mark a prompt as a favourite and filter by Favorites', async () => {
   try {
     await createPrompt(app, fav)
     await createPrompt(app, other)
-    await app.clickInCard(fav, 'Mark as favorite')
+    await app.clickInCard(fav, 'Favorite')
     await app.clickButton('Favorites')
     await seeCard(app, fav)
     await noCard(app, other)
@@ -187,7 +187,9 @@ test('W-07 Create a context and save a prompt in it', async () => {
   const outside = `General prompt ${Date.now()}`
   const app = await launch()
   try {
-    await app.clickText('Contexts') // the panel starts folded on narrow windows
+    // The panel starts open on wide windows and folded on narrow ones: unfold it only if folded.
+    const folded = await app.run(`return [...document.querySelectorAll('details')].some(d => !d.open && d.querySelector('summary')?.innerText.trim().toUpperCase() === 'CONTEXTS')`)
+    if (folded) await app.clickText('Contexts')
     await app.fill('input[placeholder="New workspace context..."]', name)
     await app.clickButton('Add')
     await app.seeText(name)
@@ -308,6 +310,8 @@ test('W-10 See a prompt\'s version history and restore a checkpoint', async () =
     await app.clickText(first)
     await app.seeValue('#prompt-main-textarea', first)
     await app.fill('#prompt-notes', 'first draft')
+    // On a wide window the "Prompt created" toast sits over the editor's buttons until it fades.
+    await app.waitFor('the toast has faded', `return !document.querySelector('[data-sonner-toast]')`)
     await app.clickButton('Checkpoint Version')
     await app.seeText('Saved checkpoint v1')
     await app.replace('#prompt-main-textarea', second)

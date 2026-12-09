@@ -19,7 +19,9 @@ git -C "$repo" archive "$ref" | tar -xm -C "$work"
 docker build -q -t promptpro-ci-windows "$here" >/dev/null
 docker build -q --platform linux/amd64 -t promptpro-ci-wine -f "$here/Dockerfile.wine" "$here" >/dev/null
 gate_trim_volume promptpro-ci-windows-target promptpro-ci-windows
-docker run --rm -v "$work":/src -v promptpro-ci-cargo:/root/.cargo/registry \
+# The Docker VM is shared with other sessions and the Linux gate can run at the same time: at most four cargo jobs
+# and a hard limit (a build from an empty cache peaked at 4.6 GB), so running out kills this gate, not another container.
+docker run --rm --memory=6g --memory-swap=6g -e CARGO_BUILD_JOBS=4 -v "$work":/src -v promptpro-ci-cargo:/root/.cargo/registry \
   -v promptpro-ci-windows-target:/src/src-tauri/target -v promptpro-ci-xwin:/root/.cache/cargo-xwin \
   promptpro-ci-windows bash -euo pipefail -c '
     step() { echo; echo "=== $*"; }
@@ -39,7 +41,7 @@ docker run --rm -v "$work":/src -v promptpro-ci-cargo:/root/.cargo/registry \
     done
   '
 # The source is mounted where it was compiled (/src, Wine's Z:\src), so tests find the fixtures they name.
-docker run --rm --platform linux/amd64 -v "$work":/src -v promptpro-ci-windows-target:/src/src-tauri/target \
+docker run --rm --memory=2g --memory-swap=2g --platform linux/amd64 -v "$work":/src -v promptpro-ci-windows-target:/src/src-tauri/target \
   promptpro-ci-wine bash -euo pipefail -c '
     echo; echo "=== Rust tests under Wine ($(wine --version))"
     wineboot -i >/dev/null 2>&1 || true

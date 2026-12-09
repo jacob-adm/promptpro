@@ -15,6 +15,7 @@ import {
 import { copyText } from '../utils/clipboard';
 import { BarChart3, CaseSensitive, Clipboard, Eraser, Files, Inbox, Link, LockOpen, Mail, Package, RefreshCw, Search, Signal, Sparkles, Tag, TriangleAlert } from 'lucide-react';
 import { Icon } from './Icon';
+import { Tooltip } from './Tooltip';
 
 interface TextInspectorModalProps {
   isOpen: boolean;
@@ -235,15 +236,16 @@ export const TextInspectorModal: React.FC<TextInspectorModalProps> = ({
             </div>
           </div>
 
-          <button
-            onClick={onClose}
-            className="p-1.5 rounded-lg text-secondary hover:text-primary hover:bg-surface-elevated transition-colors"
-            aria-label="Close Inspector"
-          >
-            <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-            </svg>
-          </button>
+          <Tooltip content="Close the Inspector" isName>
+            <button
+              onClick={onClose}
+              className="p-1.5 rounded-lg text-secondary hover:text-primary hover:bg-surface-elevated transition-colors"
+            >
+              <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+              </svg>
+            </button>
+          </Tooltip>
         </div>
 
         {/* Live Metrics Grid */}
@@ -308,135 +310,148 @@ export const TextInspectorModal: React.FC<TextInspectorModalProps> = ({
             </span>
 
             <div className="grid grid-cols-2 md:grid-cols-1 gap-1.5">
-              <button
-                type="button"
-                onClick={applyCleanSpaces}
-                className="px-3 py-2 text-xs font-medium text-left rounded-lg bg-surface-elevated hover:bg-primary-500/10 hover:text-primary-400 border border-border-subtle transition-all flex items-center gap-2"
-                title="Collapse redundant spaces and multiple empty lines"
-              >
-                <span><Icon as={Eraser} /></span>
-                <span>Clean Spaces</span>
-              </button>
+              <Tooltip content="Collapse extra spaces and blank lines">
+                <button
+                  type="button"
+                  onClick={applyCleanSpaces}
+                  className="px-3 py-2 text-xs font-medium text-left rounded-lg bg-surface-elevated hover:bg-primary-500/10 hover:text-primary-400 border border-border-subtle transition-all flex items-center gap-2"
+                >
+                  <span><Icon as={Eraser} /></span>
+                  <span>Clean Spaces</span>
+                </button>
+              </Tooltip>
 
-              <button
-                type="button"
-                onClick={applyStripHtml}
-                className="px-3 py-2 text-xs font-medium text-left rounded-lg bg-surface-elevated hover:bg-primary-500/10 hover:text-primary-400 border border-border-subtle transition-all flex items-center gap-2"
-                title="Strip HTML tags and convert <p>/<br> to clean newlines"
-              >
-                <span><Icon as={Tag} /></span>
-                <span>Strip HTML</span>
-              </button>
+              <Tooltip content="Remove HTML tags and keep the line breaks">
+                <button
+                  type="button"
+                  onClick={applyStripHtml}
+                  className="px-3 py-2 text-xs font-medium text-left rounded-lg bg-surface-elevated hover:bg-primary-500/10 hover:text-primary-400 border border-border-subtle transition-all flex items-center gap-2"
+                >
+                  <span><Icon as={Tag} /></span>
+                  <span>Strip HTML</span>
+                </button>
+              </Tooltip>
 
-              <button
-                type="button"
-                onClick={applyTableToMarkdown}
-                className="px-3 py-2 text-xs font-medium text-left rounded-lg bg-surface-elevated hover:bg-primary-500/10 hover:text-primary-400 border border-border-subtle transition-all flex items-center gap-2"
-                title="Convert HTML <table> elements into standardized Markdown tables"
-              >
-                <span><Icon as={BarChart3} /></span>
-                <span>Table to Markdown</span>
-              </button>
+              <Tooltip content="Turn HTML tables into Markdown tables">
+                <button
+                  type="button"
+                  onClick={applyTableToMarkdown}
+                  className="px-3 py-2 text-xs font-medium text-left rounded-lg bg-surface-elevated hover:bg-primary-500/10 hover:text-primary-400 border border-border-subtle transition-all flex items-center gap-2"
+                >
+                  <span><Icon as={BarChart3} /></span>
+                  <span>Table to Markdown</span>
+                </button>
+              </Tooltip>
 
-              <button
-                type="button"
-                onClick={applyExtractUrls}
-                className="px-3 py-2 text-xs font-medium text-left rounded-lg bg-surface-elevated hover:bg-primary-500/10 hover:text-primary-400 border border-border-subtle transition-all flex items-center gap-2"
-                title="Harvest and isolate all unique URLs (http/https)"
-              >
-                <span><Icon as={Link} /></span>
-                <span>Extract URLs</span>
-              </button>
+              <Tooltip content="Keep only the links, one per line, no repeats">
+                <button
+                  type="button"
+                  onClick={applyExtractUrls}
+                  className="px-3 py-2 text-xs font-medium text-left rounded-lg bg-surface-elevated hover:bg-primary-500/10 hover:text-primary-400 border border-border-subtle transition-all flex items-center gap-2"
+                >
+                  <span><Icon as={Link} /></span>
+                  <span>Extract URLs</span>
+                </button>
+              </Tooltip>
 
-              <button
-                type="button"
-                onClick={applyExtractEmails}
-                className="px-3 py-2 text-xs font-medium text-left rounded-lg bg-surface-elevated hover:bg-primary-500/10 hover:text-primary-400 border border-border-subtle transition-all flex items-center gap-2"
-                title="Harvest and isolate all unique email addresses"
-              >
-                <span><Icon as={Mail} /></span>
-                <span>Extract Emails</span>
-              </button>
+              <Tooltip content="Keep only the email addresses, one per line, no repeats">
+                <button
+                  type="button"
+                  onClick={applyExtractEmails}
+                  className="px-3 py-2 text-xs font-medium text-left rounded-lg bg-surface-elevated hover:bg-primary-500/10 hover:text-primary-400 border border-border-subtle transition-all flex items-center gap-2"
+                >
+                  <span><Icon as={Mail} /></span>
+                  <span>Extract Emails</span>
+                </button>
+              </Tooltip>
 
-              <button
-                type="button"
-                onClick={applyCapWords}
-                className="px-3 py-2 text-xs font-medium text-left rounded-lg bg-surface-elevated hover:bg-primary-500/10 hover:text-primary-400 border border-border-subtle transition-all flex items-center gap-2"
-                title="Capitalize the first letter of each word"
-              >
-                <span><Icon as={CaseSensitive} /></span>
-                <span>Capitalize Words</span>
-              </button>
+              <Tooltip content="Capitalize the first letter of each word">
+                <button
+                  type="button"
+                  onClick={applyCapWords}
+                  className="px-3 py-2 text-xs font-medium text-left rounded-lg bg-surface-elevated hover:bg-primary-500/10 hover:text-primary-400 border border-border-subtle transition-all flex items-center gap-2"
+                >
+                  <span><Icon as={CaseSensitive} /></span>
+                  <span>Capitalize Words</span>
+                </button>
+              </Tooltip>
 
-              <button
-                type="button"
-                onClick={applyInverseCase}
-                className="px-3 py-2 text-xs font-medium text-left rounded-lg bg-surface-elevated hover:bg-primary-500/10 hover:text-primary-400 border border-border-subtle transition-all flex items-center gap-2"
-                title="Invert lowercase to uppercase and vice versa"
-              >
-                <span><Icon as={RefreshCw} /></span>
-                <span>Swap / Inverse Case</span>
-              </button>
+              <Tooltip content="Swap lowercase and uppercase">
+                <button
+                  type="button"
+                  onClick={applyInverseCase}
+                  className="px-3 py-2 text-xs font-medium text-left rounded-lg bg-surface-elevated hover:bg-primary-500/10 hover:text-primary-400 border border-border-subtle transition-all flex items-center gap-2"
+                >
+                  <span><Icon as={RefreshCw} /></span>
+                  <span>Swap / Inverse Case</span>
+                </button>
+              </Tooltip>
 
-              <button
-                type="button"
-                onClick={applyDedupLines}
-                className="px-3 py-2 text-xs font-medium text-left rounded-lg bg-surface-elevated hover:bg-primary-500/10 hover:text-primary-400 border border-border-subtle transition-all flex items-center gap-2"
-                title="Remove duplicate lines while preserving order"
-              >
-                <span><Icon as={Files} /></span>
-                <span>Dedup Lines</span>
-              </button>
+              <Tooltip content="Remove repeated lines, keep the order">
+                <button
+                  type="button"
+                  onClick={applyDedupLines}
+                  className="px-3 py-2 text-xs font-medium text-left rounded-lg bg-surface-elevated hover:bg-primary-500/10 hover:text-primary-400 border border-border-subtle transition-all flex items-center gap-2"
+                >
+                  <span><Icon as={Files} /></span>
+                  <span>Dedup Lines</span>
+                </button>
+              </Tooltip>
 
-              <button
-                type="button"
-                onClick={() => applySortLines(false)}
-                className="px-3 py-2 text-xs font-medium text-left rounded-lg bg-surface-elevated hover:bg-primary-500/10 hover:text-primary-400 border border-border-subtle transition-all flex items-center gap-2"
-                title="Sort lines in alphabetical order"
-              >
-                <span><Icon as={Signal} /></span>
-                <span>Sort Lines (A-Z)</span>
-              </button>
+              <Tooltip content="Sort lines A to Z">
+                <button
+                  type="button"
+                  onClick={() => applySortLines(false)}
+                  className="px-3 py-2 text-xs font-medium text-left rounded-lg bg-surface-elevated hover:bg-primary-500/10 hover:text-primary-400 border border-border-subtle transition-all flex items-center gap-2"
+                >
+                  <span><Icon as={Signal} /></span>
+                  <span>Sort Lines (A-Z)</span>
+                </button>
+              </Tooltip>
 
-              <button
-                type="button"
-                onClick={applyJsonPrettify}
-                className="px-3 py-2 text-xs font-medium text-left rounded-lg bg-surface-elevated hover:bg-primary-500/10 hover:text-primary-400 border border-border-subtle transition-all flex items-center gap-2"
-                title="Format and indent valid JSON"
-              >
-                <span><Icon as={Sparkles} /></span>
-                <span>Prettify JSON</span>
-              </button>
+              <Tooltip content="Indent JSON so it is readable">
+                <button
+                  type="button"
+                  onClick={applyJsonPrettify}
+                  className="px-3 py-2 text-xs font-medium text-left rounded-lg bg-surface-elevated hover:bg-primary-500/10 hover:text-primary-400 border border-border-subtle transition-all flex items-center gap-2"
+                >
+                  <span><Icon as={Sparkles} /></span>
+                  <span>Prettify JSON</span>
+                </button>
+              </Tooltip>
 
-              <button
-                type="button"
-                onClick={applyJsonMinify}
-                className="px-3 py-2 text-xs font-medium text-left rounded-lg bg-surface-elevated hover:bg-primary-500/10 hover:text-primary-400 border border-border-subtle transition-all flex items-center gap-2"
-                title="Put the JSON on one line"
-              >
-                <span><Icon as={Package} /></span>
-                <span>Minify JSON</span>
-              </button>
+              <Tooltip content="Put JSON on one line">
+                <button
+                  type="button"
+                  onClick={applyJsonMinify}
+                  className="px-3 py-2 text-xs font-medium text-left rounded-lg bg-surface-elevated hover:bg-primary-500/10 hover:text-primary-400 border border-border-subtle transition-all flex items-center gap-2"
+                >
+                  <span><Icon as={Package} /></span>
+                  <span>Minify JSON</span>
+                </button>
+              </Tooltip>
 
-              <button
-                type="button"
-                onClick={applyUrlEncode}
-                className="px-3 py-2 text-xs font-medium text-left rounded-lg bg-surface-elevated hover:bg-primary-500/10 hover:text-primary-400 border border-border-subtle transition-all flex items-center gap-2"
-                title="Encode URI component"
-              >
-                <span><Icon as={Link} /></span>
-                <span>URL Encode</span>
-              </button>
+              <Tooltip content="Encode the text for use in a URL">
+                <button
+                  type="button"
+                  onClick={applyUrlEncode}
+                  className="px-3 py-2 text-xs font-medium text-left rounded-lg bg-surface-elevated hover:bg-primary-500/10 hover:text-primary-400 border border-border-subtle transition-all flex items-center gap-2"
+                >
+                  <span><Icon as={Link} /></span>
+                  <span>URL Encode</span>
+                </button>
+              </Tooltip>
 
-              <button
-                type="button"
-                onClick={applyUrlDecode}
-                className="px-3 py-2 text-xs font-medium text-left rounded-lg bg-surface-elevated hover:bg-primary-500/10 hover:text-primary-400 border border-border-subtle transition-all flex items-center gap-2"
-                title="Decode URI component"
-              >
-                <span><Icon as={LockOpen} /></span>
-                <span>URL Decode</span>
-              </button>
+              <Tooltip content="Decode URL-encoded text">
+                <button
+                  type="button"
+                  onClick={applyUrlDecode}
+                  className="px-3 py-2 text-xs font-medium text-left rounded-lg bg-surface-elevated hover:bg-primary-500/10 hover:text-primary-400 border border-border-subtle transition-all flex items-center gap-2"
+                >
+                  <span><Icon as={LockOpen} /></span>
+                  <span>URL Decode</span>
+                </button>
+              </Tooltip>
             </div>
           </div>
         </div>

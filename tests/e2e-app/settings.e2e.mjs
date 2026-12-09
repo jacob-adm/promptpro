@@ -150,7 +150,7 @@ test('W-123 Restore a backup by following the manual, with prompts kept as files
     backup = join(dir, name)
     data = dirname(dir)
     await app.go('Prompts')
-    await answerDialog('OK', () => app.clickInCard(lost, 'Delete prompt'))
+    await answerDialog('OK', () => app.clickInCard(lost, 'Delete this prompt'))
     await waitFor('the deletion reaches the folder', () => !files().some(t => t.includes(lost)))
     await createPrompt(app, later)
   } finally {

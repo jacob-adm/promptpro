@@ -154,7 +154,7 @@ test('W-24 Turn an Inbox item into a prompt', async () => {
     await clickOnItem(app, text, 'Save as prompt')
     await app.go('Prompts')
     await app.waitFor(`a prompt card showing "${text}"`,
-      `return [...document.querySelectorAll('div')].some(d => d.querySelector('button[title="Delete prompt"]') && d.innerText.includes(arguments[0]))`, text)
+      `return [...document.querySelectorAll('div')].some(d => d.querySelector('button[aria-label="Delete this prompt"]') && d.innerText.includes(arguments[0]))`, text)
   } finally {
     await app.quit()
   }

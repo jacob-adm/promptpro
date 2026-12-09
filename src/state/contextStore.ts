@@ -16,6 +16,9 @@ interface ContextStore {
   fetchContexts: () => Promise<void>;
   selectContext: (contextId: string) => void;
   createContext: (name: string) => Promise<Context>;
+  renameContext: (id: string, name: string) => Promise<void>;
+  /** Deletes a context; its prompts move to Default Context. Resolves to how many moved. */
+  deleteContext: (id: string) => Promise<number>;
 }
 
 export const useContextStore = create<ContextStore>((set) => ({
@@ -44,5 +47,19 @@ export const useContextStore = create<ContextStore>((set) => ({
     const newContext = await invoke<Context>('create_context', { input: { name } });
     set((state) => ({ contexts: [...state.contexts, newContext] }));
     return newContext;
+  },
+
+  renameContext: async (id: string, name: string) => {
+    const saved = await invoke<string>('rename_context', { id, name });
+    set((state) => ({ contexts: state.contexts.map(c => (c.id === id ? { ...c, name: saved } : c)) }));
+  },
+
+  deleteContext: async (id: string) => {
+    const moved = await invoke<number>('delete_context', { id });
+    set((state) => ({
+      contexts: state.contexts.filter(c => c.id !== id),
+      selectedContextId: state.selectedContextId === id ? 'default' : state.selectedContextId,
+    }));
+    return moved;
   },
 })); 

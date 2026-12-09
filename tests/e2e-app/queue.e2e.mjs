@@ -19,7 +19,7 @@ async function openEmptyQueue(app) {
   await app.go('Clip queue')
   const count = await app.run(`return Number((document.body.innerText.match(/Active Queue \\((\\d+)\\)/) || [])[1] || 0)`)
   if (count > 0) {
-    await answerDialog('OK', () => app.clickCss('button[title="Clear every clip from the queue"]'))
+    await answerDialog('OK', () => app.clickButton('Clear'))
     await app.seeText('Active Queue (0)')
   }
 }
@@ -116,10 +116,10 @@ test('W-33 Remove a clip and restore it from the Recycle Bin', async () => {
   try {
     await openEmptyQueue(app)
     await addClip(app, text)
-    await app.clickInCard(text, 'Move clip to Recycle Bin')
+    await app.clickInCard(text, 'Move to the Recycle Bin')
     await app.seeText('Active Queue (0)')
     await app.clickButton('Recycle Bin')
-    await app.clickInCard(text, 'Restore clip back into active queue')
+    await app.clickInCard(text, 'Restore')
     await app.clickButton('Active Queue')
     await app.seeText('Active Queue (1)')
     await app.seeText(text)
@@ -151,7 +151,7 @@ test('W-37 Remove and batch-delete clips while a search filters the queue', asyn
 
     // Remove the only clip the search shows: that clip goes, the hidden ones stay.
     await searchClips(app, 'bravo')
-    await app.clickInCard(bravo, 'Move clip to Recycle Bin')
+    await app.clickInCard(bravo, 'Move to the Recycle Bin')
     await searchClips(app, '')
     await app.seeText('Active Queue (2)')
     let page = await queueTexts(app)
@@ -163,14 +163,14 @@ test('W-37 Remove and batch-delete clips while a search filters the queue', asyn
     await app.seeText('1 clip selected')
     await searchClips(app, 'clip')
     await app.step('the selection is cleared', async () => {
-      assert.equal(await app.run(`return !!document.querySelector('button[title="Delete all selected clips"]')`), false)
+      assert.equal(await app.run(`return [...document.querySelectorAll('button')].some(b => b.innerText.trim() === 'Delete All')`), false)
     })
 
     // Select All under a search selects only the clips shown, so Delete All leaves the hidden one.
     await searchClips(app, 'alpha')
     await app.clickButton('Select All')
     await app.seeText('1 clip selected')
-    await app.clickCss('button[title="Delete all selected clips"]')
+    await app.clickButton('Delete All')
     await searchClips(app, '')
     await app.seeText('Active Queue (1)')
     page = await queueTexts(app)
@@ -209,12 +209,12 @@ test('W-35 Clean up a clip (trim, strip HTML, change case)', async () => {
   try {
     await openEmptyQueue(app)
     await addClip(app, `<p><b>quarterly</b> report ${n}</p>`)
-    await app.clickInCard(`report ${n}`, 'Remove HTML and XML tags')
+    await app.clickInCard(`report ${n}`, 'Strip HTML')
     await app.seeText(`quarterly report ${n}`)
     await app.noText('<b>')
-    await app.clickInCard(`report ${n}`, 'Capitalize each word')
+    await app.clickInCard(`report ${n}`, 'Title Case')
     await app.seeText(`Quarterly Report ${n}`)
-    await app.clickInCard(`Report ${n}`, 'Invert lowercase / uppercase letters')
+    await app.clickInCard(`Report ${n}`, 'Invert Case')
     await app.seeText(`qUARTERLY rEPORT ${n}`)
   } finally {
     await app.quit()
