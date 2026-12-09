@@ -3264,7 +3264,7 @@ dependencies = [
 
 [[package]]
 name = "promptpro"
-version = "1.1.6"
+version = "1.1.7"
 dependencies = [
  "active-win-pos-rs",
  "aes-gcm",
@@ -3275,6 +3275,7 @@ dependencies = [
  "cocoa",
  "dirs-next",
  "enigo",
+ "libc",
  "objc",
  "png 0.17.16",
  "rand 0.8.8",

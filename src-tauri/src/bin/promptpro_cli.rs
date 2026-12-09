@@ -248,15 +248,21 @@ fn op_use(
     let clip = clipboard.unwrap_or_default();
     let queue = [clip.clone()];
     let res = preview_template_context(&p.text, values, Some(&clip), Some(&queue), Some(db), None, None, None);
-    let secrets = secret_findings(&res.text);
+    // Each kind once, in the order first found: two passwords are still one kind of secret.
+    let mut kinds: Vec<String> = Vec::new();
+    for f in secret_findings(&res.text) {
+        if !kinds.contains(&f.kind) {
+            kinds.push(f.kind);
+        }
+    }
     Ok(json!({
         "id": p.id,
         "title": title(p),
         "text": res.text,
         "files_not_read": res.file_reads,
         "files_not_written": res.file_writes,
-        "contains_secret": !secrets.is_empty(),
-        "secret_kinds": secrets.iter().map(|f| f.kind.clone()).collect::<Vec<_>>(),
+        "contains_secret": !kinds.is_empty(),
+        "secret_kinds": kinds,
     }))
 }
 
@@ -388,6 +394,58 @@ fn cmd_show(args: &[String]) -> Result<i32, CliError> {
     Ok(0)
 }
 
+/// Whether text that is not blank is already waiting on stdin. It waits at most 200 ms and reads
+/// only what has arrived, so stdin held open with nothing in it (an agent's or a script's) never
+/// blocks --clipboard.
+#[cfg(unix)]
+fn text_waiting_on_stdin() -> bool {
+    let mut fd = libc::pollfd { fd: 0, events: libc::POLLIN, revents: 0 };
+    // SAFETY: one valid pollfd for this call's duration.
+    if unsafe { libc::poll(&mut fd, 1, 200) } != 1 || fd.revents & libc::POLLIN == 0 {
+        return false;
+    }
+    let mut buf = [0u8; 4096];
+    // SAFETY: reads at most buf.len() bytes into buf; poll said this read will not block.
+    let n = unsafe { libc::read(0, buf.as_mut_ptr().cast(), buf.len()) };
+    n > 0 && !buf[..n as usize].iter().all(u8::is_ascii_whitespace)
+}
+
+#[cfg(not(unix))]
+fn text_waiting_on_stdin() -> bool {
+    false
+}
+
+/// The clipboard text for a prompt that needs it: piped text, or the system clipboard with
+/// --clipboard, never both and never empty. Nothing is read when the prompt does not need it, so a
+/// script whose stdin stays open does not hang.
+fn pick_clipboard(
+    needs: bool,
+    from_clipboard: bool,
+    piped: bool,
+    read_piped: impl FnOnce() -> Result<String, CliError>,
+    piped_waiting: impl FnOnce() -> bool,
+    read_system: impl FnOnce() -> Result<String, CliError>,
+) -> Result<Option<String>, CliError> {
+    if !needs {
+        return Ok(None);
+    }
+    if !from_clipboard {
+        return Ok(if piped { Some(read_piped()?).filter(|t| !t.is_empty()) } else { None });
+    }
+    if piped && piped_waiting() {
+        return err("text was piped in and --clipboard was given: use one of them");
+    }
+    let t = read_system()?;
+    if t.trim().is_empty() {
+        return err("the clipboard is empty: copy the text first, or pipe it in");
+    }
+    if t.len() > MAX_INPUT {
+        return err(format!("the clipboard holds more than {} bytes", MAX_INPUT));
+    }
+    // As in the app, a clipboard that looks like a secret is never put into a prompt.
+    Ok(Some(if is_sensitive_clipboard(&t) { "[PROTECTED_SECRET]".to_string() } else { t }))
+}
+
 fn cmd_use(args: &[String]) -> Result<i32, CliError> {
     let a = split_json_flag(args);
     let reference = one_reference(&a.rest, "use")?;
@@ -410,20 +468,11 @@ fn cmd_use(args: &[String]) -> Result<i32, CliError> {
     // stdin is read only when the prompt needs it, so a script whose stdin stays open does not hang.
     let needs = op_show(&db, &reference)?["uses_clipboard"].as_bool() == Some(true);
     let piped = !io::stdin().is_terminal();
-    let clipboard = match (needs, from_clipboard, piped) {
-        // As in the app, a clipboard that looks like a secret is never put into a prompt.
-        (_, true, _) => Some(
-            arboard::Clipboard::new()
-                .and_then(|mut c| c.get_text())
-                .map(|t| if is_sensitive_clipboard(&t) { "[PROTECTED_SECRET]".to_string() } else { t })
-                .map_err(|e| CliError(format!("cannot read the clipboard: {}", e)))?,
-        ),
-        (true, false, true) => Some(read_stdin()?).filter(|t| !t.is_empty()),
-        _ => None,
+    let system_clipboard = || match arboard::Clipboard::new().and_then(|mut c| c.get_text()) {
+        Err(arboard::Error::ContentNotAvailable) => Ok(String::new()),
+        r => r.map_err(|e| CliError(format!("cannot read the clipboard: {}", e))),
     };
-    if from_clipboard && clipboard.as_ref().is_some_and(|c| c.len() > MAX_INPUT) {
-        return err(format!("the clipboard holds more than {} bytes", MAX_INPUT));
-    }
+    let clipboard = pick_clipboard(needs, from_clipboard, piped, read_stdin, text_waiting_on_stdin, system_clipboard)?;
     let v = op_use(&db, &reference, &values, clipboard)?;
     if a.json {
         emit(&v)?;
@@ -545,7 +594,12 @@ fn mcp_call(name: &str, args: &Value) -> Result<Value, CliError> {
             if clipboard.as_ref().is_some_and(|c| c.len() > MAX_INPUT) {
                 return err(format!("clipboard is larger than {} bytes", MAX_INPUT));
             }
-            op_use(&open_library()?, &reference, &values, clipboard)
+            let db = open_library()?;
+            // op_use's own message is for the terminal (pipe text or --clipboard); a tool caller passes an argument.
+            if clipboard.is_none() && op_show(&db, &reference)?["uses_clipboard"].as_bool() == Some(true) {
+                return err("this prompt uses the clipboard or selection: pass its text in the clipboard argument");
+            }
+            op_use(&db, &reference, &values, clipboard)
         }
         "inspect_text" => {
             let text = str_arg(args, "text").ok_or_else(|| CliError("text is required".into()))?;
@@ -629,6 +683,29 @@ fn cmd_mcp(args: &[String]) -> Result<i32, CliError> {
 
 // ---------- main ----------
 
+const HELP_COMMANDS: [&str; 5] = ["list", "show", "use", "inspect", "mcp"];
+
+/// Whether -h or --help is one of the arguments, and not the value of an option such as --set.
+fn asks_for_help(rest: &[String]) -> bool {
+    rest.iter().enumerate().any(|(i, a)| {
+        (a == "-h" || a == "--help") && !(i > 0 && ["--set", "--category", "--search"].contains(&rest[i - 1].as_str()))
+    })
+}
+
+/// One command's part of USAGE: its synopsis, what it does, and the --json note where it applies.
+fn command_usage(cmd: &str) -> String {
+    let mut lines = USAGE.lines().skip_while(|l| !l.trim_start().starts_with(&format!("{} ", cmd)));
+    let first = lines.next().unwrap_or("").trim();
+    let (synopsis, said) = first.split_once("  ").map(|(a, b)| (a, b.trim())).unwrap_or((first, ""));
+    let mut text: Vec<&str> = Vec::new();
+    if !said.is_empty() {
+        text.push(said);
+    }
+    text.extend(lines.take_while(|l| l.starts_with("                         ")).map(str::trim));
+    let json = if cmd == "mcp" { "" } else { "\nAdd --json for one JSON object on stdout.\n" };
+    format!("Usage: promptpro {}\n\n{}\n{}", synopsis, text.join("\n"), json)
+}
+
 fn run(args: &[String]) -> Result<i32, CliError> {
     let (cmd, rest) = match args.split_first() {
         Some((c, r)) => (c.as_str(), r),
@@ -637,6 +714,10 @@ fn run(args: &[String]) -> Result<i32, CliError> {
             return Ok(EXIT_ERROR);
         }
     };
+    if HELP_COMMANDS.contains(&cmd) && asks_for_help(rest) {
+        print!("{}", command_usage(cmd));
+        return Ok(0);
+    }
     match cmd {
         "-h" | "--help" | "help" => {
             print!("{}", USAGE);
@@ -762,5 +843,64 @@ mod tests {
         assert_eq!(read_limited(&ok[..], "x").unwrap().len(), MAX_INPUT);
         let big = vec![b'a'; MAX_INPUT + 1];
         assert!(read_limited(&big[..], "x").unwrap_err().0.contains("larger than"));
+    }
+
+    #[test]
+    fn each_command_answers_help_with_its_own_usage() {
+        let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(asks_for_help(&args(&["--help"])) && asks_for_help(&args(&["review", "-h"])));
+        assert!(!asks_for_help(&args(&["review", "--set", "--help"])), "a value is not a request for help");
+        assert_eq!(
+            command_usage("use"),
+            "Usage: promptpro use <prompt> [--set NAME=VALUE]... [--clipboard]\n\nFill a prompt's blanks and print the result.\nText piped in is used as the clipboard and selection.\n\nAdd --json for one JSON object on stdout.\n"
+        );
+        assert_eq!(command_usage("show"), "Usage: promptpro show <prompt>\n\nPrint a prompt and its blanks\n\nAdd --json for one JSON object on stdout.\n");
+        assert!(command_usage("list").starts_with("Usage: promptpro list [--category NAME] [--search TEXT] [--favorites]\n\nList the prompts"));
+        assert!(command_usage("mcp").starts_with("Usage: promptpro mcp\n\nOffer these operations") && !command_usage("mcp").contains("--json"));
+        assert!(command_usage("inspect").contains("Exits 1 when something looks like a secret."));
+    }
+
+    fn given(s: &str) -> impl FnOnce() -> Result<String, CliError> + '_ {
+        move || Ok(s.to_string())
+    }
+
+    fn never() -> Result<String, CliError> {
+        panic!("read when it should not have been")
+    }
+
+    fn waiting(yes: bool) -> impl FnOnce() -> bool {
+        move || yes
+    }
+
+    fn not_asked() -> bool {
+        panic!("stdin was checked when it should not have been")
+    }
+
+    #[test]
+    fn piped_text_and_clipboard_together_are_refused() {
+        let e = pick_clipboard(true, true, true, never, waiting(true), never).unwrap_err().0;
+        assert!(e.contains("piped in and --clipboard"), "{e}");
+        // Nothing waiting on stdin (a script's /dev/null, an agent's open pipe) is not a second source,
+        // and with --clipboard stdin is never read to its end.
+        assert_eq!(pick_clipboard(true, true, true, never, waiting(false), given("copied")).unwrap(), Some("copied".into()));
+    }
+
+    #[test]
+    fn an_empty_clipboard_is_refused_like_empty_piped_text() {
+        for empty in ["", "  \n"] {
+            let e = pick_clipboard(true, true, false, never, not_asked, given(empty)).unwrap_err().0;
+            assert!(e.contains("the clipboard is empty"), "{e}");
+        }
+        assert_eq!(pick_clipboard(true, false, true, given(""), not_asked, never).unwrap(), None, "op_use then names both ways in");
+    }
+
+    #[test]
+    fn the_clipboard_is_read_only_when_the_prompt_needs_it_and_a_secret_is_never_used() {
+        assert_eq!(pick_clipboard(false, true, true, never, not_asked, never).unwrap(), None);
+        assert_eq!(pick_clipboard(true, false, true, given("piped"), not_asked, never).unwrap(), Some("piped".into()));
+        let key = format!("ghp_{}", "a".repeat(36));
+        assert_eq!(pick_clipboard(true, true, false, never, not_asked, given(&key)).unwrap(), Some("[PROTECTED_SECRET]".into()));
+        let big = "a".repeat(MAX_INPUT + 1);
+        assert!(pick_clipboard(true, true, false, never, not_asked, given(&big)).unwrap_err().0.contains("more than"));
     }
 }

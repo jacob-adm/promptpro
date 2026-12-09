@@ -43,7 +43,7 @@ The examples below use `promptpro`. It reads the library where the app keeps it 
 
 - Give each blank with `--set NAME=VALUE`. A blank with a default keeps it unless you give a value. A blank with a list of choices takes only one of them.
 - If a value is missing, misspelt or not one of the choices, the command prints what is wrong, prints no text and exits with status 2.
-- If the prompt uses the clipboard or the selection, pipe the text in, or add `--clipboard` to use what is on the clipboard. Without either, the command stops and says so. A clipboard that looks like a secret is replaced with `[PROTECTED_SECRET]`, as in the app.
+- If the prompt uses the clipboard or the selection, pipe the text in, or add `--clipboard` to use what is on the clipboard. Give one of them, not both. Without either, or when the text is empty, the command stops and says so. A clipboard that looks like a secret is replaced with `[PROTECTED_SECRET]`, as in the app.
 - Prompts included in the prompt are filled in, and so are the date, time and other values the app fills in.
 
 ![promptpro use in Terminal, with values and with piped text](images/cli-use.png)
@@ -58,7 +58,7 @@ If the finished text looks like it holds a secret, a warning on the error output
 
 ## Check text for secrets
 
-`promptpro inspect` reads text from a file or from what is piped in, and checks it with the app's secret rules. It names each kind of secret it finds and the line it is on, and never prints the secret itself. It exits with status 1 when it finds one, so a script can stop before the text is pasted or sent (W-127).
+`promptpro inspect` reads text from a file or from what is piped in, and checks it with the app's secret rules. It names every secret it finds, each with its kind and the line it is on, and never prints the secret itself. Text that matches more than one rule, such as `token: ghp_…`, is named once, under the most specific kind. It exits with status 1 when it finds one, so a script can stop before the text is pasted or sent (W-127).
 
 ![promptpro inspect in Terminal, on a clean note and on one holding a key](images/cli-inspect.png)
 
@@ -67,8 +67,10 @@ If the finished text looks like it holds a secret, a warning on the error output
 `promptpro-cli mcp` runs an MCP server on standard input and output, with four tools: `list_prompts`, `show_prompt`, `use_prompt` and `inspect_text` (W-128). For Claude Code on macOS:
 
 ```sh
-claude mcp add promptpro -- /Applications/PromptPro.app/Contents/MacOS/promptpro-cli mcp
+claude mcp add -s user promptpro -- /Applications/PromptPro.app/Contents/MacOS/promptpro-cli mcp
 ```
+
+`-s user` adds the tools in every project. Without it, Claude Code adds them only in the folder you run the command from. If PromptPro is not in Applications, use the path of `promptpro-cli` inside your copy. Restart Claude Code to load the tools; `claude mcp list` shows whether it connects.
 
 Any MCP client that starts a server as a command can use the same command and the argument `mcp`.
 
@@ -81,6 +83,8 @@ An agent connected this way can read every prompt in your library. It cannot cha
 ## JSON and exit status
 
 Add `--json` to `list`, `show`, `use` or `inspect` for one JSON object on standard output instead of text.
+
+Add `--help` to any command, such as `promptpro use --help`, to see that command's options.
 
 | Status | Meaning |
 | --- | --- |

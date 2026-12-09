@@ -732,16 +732,31 @@ pub struct SecretFinding {
 pub fn secret_findings(text: &str) -> Vec<SecretFinding> {
     let rules = secret_rules();
     let t = text.trim();
-    let mut found: Vec<SecretFinding> = rules
-        .patterns
-        .iter()
-        .filter_map(|(kind, re)| {
-            let m = re.find(t)?;
-            let offset = text.len() - text.trim_start().len() + m.start();
-            Some(SecretFinding { kind: kind.clone(), line: Some(text[..offset].matches('\n').count() + 1) })
-        })
-        .collect();
-    if looks_like_standalone_password(t, rules) {
+    let lead = text.len() - text.trim_start().len();
+    // Every match of every rule is a finding, except that one piece of text is one secret: when
+    // matches overlap (`token: ghp_…` is also a Password Assignment, `sk-ant-…` also looks like an
+    // OpenAI key), only the most specific kind is kept. Rules are taken in their listed order, and
+    // the broad Password Assignment rule last.
+    let mut matches: Vec<(bool, usize, &String, std::ops::Range<usize>)> = Vec::new();
+    for (rank, (kind, re)) in rules.patterns.iter().enumerate() {
+        matches.extend(re.find_iter(t).map(|m| (kind == "Password Assignment", rank, kind, m.range())));
+    }
+    matches.sort_by_key(|(broad, rank, _, r)| (*broad, *rank, r.start));
+    let mut kept: Vec<(&String, std::ops::Range<usize>)> = Vec::new();
+    for (_, _, kind, r) in matches {
+        if !kept.iter().any(|(_, s)| s.start < r.end && r.start < s.end) {
+            kept.push((kind, r));
+        }
+    }
+    kept.sort_by_key(|(_, r)| r.start);
+    let mut found: Vec<SecretFinding> = Vec::new();
+    for (kind, r) in kept {
+        let f = SecretFinding { kind: kind.clone(), line: Some(text[..lead + r.start].matches('\n').count() + 1) };
+        if !found.contains(&f) {
+            found.push(f);
+        }
+    }
+    if found.is_empty() && looks_like_standalone_password(t, rules) {
         found.push(SecretFinding { kind: "Password".to_string(), line: None });
     }
     found
@@ -1667,6 +1682,28 @@ mod secret_detector_tests {
         for s in fixtures("clean") {
             assert!(!is_sensitive_clipboard(&s), "wrongly flagged: {s}");
         }
+    }
+
+    fn found(text: &str) -> Vec<(String, Option<usize>)> {
+        super::secret_findings(text).into_iter().map(|f| (f.kind, f.line)).collect()
+    }
+
+    #[test]
+    fn every_secret_is_reported_on_its_own_line_even_when_two_are_the_same_kind() {
+        let pa = |l| ("Password Assignment".to_string(), Some(l));
+        assert_eq!(found("password=hunter2\nx\npassword=swordfish9\n"), vec![pa(1), pa(3)]);
+        assert_eq!(found("password=hunter2 pwd=swordfish9"), vec![pa(1)], "one line, one kind: one finding");
+    }
+
+    #[test]
+    fn a_secret_matched_by_a_broad_and_a_specific_rule_is_reported_once_as_the_specific_kind() {
+        let ghp = format!("ghp_{}", "a".repeat(36));
+        assert_eq!(
+            found(&format!("deploy notes\ntoken: {ghp}\npassword=hunter2\n")),
+            vec![("GitHub Token".to_string(), Some(2)), ("Password Assignment".to_string(), Some(3))]
+        );
+        let ant = format!("sk-ant-api03-{}", "A".repeat(40));
+        assert_eq!(found(&ant), vec![("Anthropic API Key".to_string(), Some(1))]);
     }
 }
 

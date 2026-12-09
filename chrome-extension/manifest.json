@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "PromptPro - OS & Web Prompt Manager",
-  "version": "1.1.6",
+  "version": "1.1.7",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAskl4wFrWgEBYH3FfR+t1lvX0pNwz4TVdeilBcw/WYzdJOFdm290m9XGGlGOORLxItPLi66zjy2D3vY65UTyy8RQIGlKDyLqkoJdBZ3WJS9iL1hybWqq3ZNn46ozhjB13N4h4HQEJAnNnil6hnKRnnLK2TlxJ5/MXs51/SAve8YVn6hgWOf3YoLTNtFozyDRc5N8huQF8t3rVj9+PZIY1FkIO4/I/NTvydftJXzudrQd5YEm1TNsrD7++/rpHbwHeizcv2qWrP7bkSc6L/yU7/bodzmm94MtmWM73Z+5juVzBI4RUkw19rjqGh+KDNJjIWFNhzxU+2mHADC2P7+ZYfQIDAQAB",
   "description": "Universal prompt manager and injector for web LLMs and OS.",
   "icons": {

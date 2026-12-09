@@ -239,6 +239,41 @@ fn use_takes_piped_text_as_the_clipboard() {
 }
 
 #[test]
+fn use_refuses_piped_text_together_with_clipboard_before_reading_the_clipboard() {
+    let lib = Lib::new();
+    let o = lib.run(&["use", "commit message", "--clipboard"], Some("piped words\n"));
+    assert_eq!(code(&o), 2);
+    assert!(errs(&o).contains("piped in and --clipboard"), "{}", errs(&o));
+    assert_eq!(out(&o), "");
+}
+
+#[test]
+fn use_with_clipboard_does_not_wait_on_a_stdin_that_stays_open() {
+    let lib = Lib::new();
+    let mut child = Command::new(BIN)
+        .args(["use", "commit message", "--clipboard"])
+        .env("PROMPTPRO_DB_PATH", &lib.path)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // stdin is held open with nothing written, as an agent's or a script's can be.
+    let _open = child.stdin.take();
+    let start = std::time::Instant::now();
+    while child.try_wait().unwrap().is_none() {
+        if start.elapsed() > std::time::Duration::from_secs(10) {
+            child.kill().unwrap();
+            panic!("use --clipboard waited on stdin");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    // It reads the system clipboard (or says it cannot); it never says text was piped in.
+    let o = child.wait_with_output().unwrap();
+    assert!(!errs(&o).contains("piped in"), "{}", errs(&o));
+}
+
+#[test]
 fn use_refuses_piped_text_over_one_mebibyte() {
     let lib = Lib::new();
     let big = "a".repeat(1024 * 1024 + 1);
@@ -293,6 +328,16 @@ fn inspect_exits_one_on_a_secret_and_names_its_kind_and_line_without_printing_it
     assert!(!out(&o).contains(&key) && !errs(&o).contains(&key), "the secret was printed");
     let v = json_out(&run_with(None, &["inspect", "--json"], Some(&key)));
     assert_eq!(v["secrets_found"], true);
+}
+
+#[test]
+fn inspect_names_every_secret_once_with_its_own_line() {
+    let o = run_with(None, &["inspect"], Some("password=hunter2\nx\npassword=swordfish9\n"));
+    assert_eq!(code(&o), 1);
+    assert_eq!(out(&o), "Looks like a secret: Password Assignment on line 1\nLooks like a secret: Password Assignment on line 3\n");
+    let text = format!("deploy notes\ntoken: ghp_{}\npassword=hunter2\n", "a".repeat(36));
+    let v = json_out(&run_with(None, &["inspect", "--json"], Some(&text)));
+    assert_eq!(v["findings"], json!([{"kind": "GitHub Token", "line": 2}, {"kind": "Password Assignment", "line": 3}]));
 }
 
 #[test]
@@ -364,6 +409,15 @@ fn a_file_that_is_not_a_library_is_an_error() {
 // ---------- the command line ----------
 
 #[test]
+fn each_command_answers_help_without_opening_the_library() {
+    for cmd in ["list", "show", "use", "inspect", "mcp"] {
+        let o = run_with(Some(Path::new("/nonexistent/promptpro.db")), &[cmd, "--help"], None);
+        assert_eq!(code(&o), 0, "{cmd}: {}", errs(&o));
+        assert!(out(&o).starts_with(&format!("Usage: promptpro {cmd}")), "{cmd}: {}", out(&o));
+    }
+}
+
+#[test]
 fn help_version_and_unknown_commands() {
     let o = run_with(None, &["--help"], None);
     assert_eq!(code(&o), 0);
@@ -428,7 +482,9 @@ fn mcp_never_reads_the_system_clipboard() {
     let lib = Lib::new();
     let replies = mcp(&lib, &[call(1, "use_prompt", json!({"prompt": "commit message"}))]);
     assert_eq!(replies[0]["result"]["isError"], true);
-    assert!(replies[0]["result"]["content"][0]["text"].as_str().unwrap().contains("uses the clipboard"));
+    let text = replies[0]["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("uses the clipboard") && text.contains("clipboard argument"), "{text}");
+    assert!(!text.contains("pipe") && !text.contains("--clipboard"), "terminal advice given to a tool caller: {text}");
 }
 
 #[test]

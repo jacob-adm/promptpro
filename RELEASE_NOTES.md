@@ -2,6 +2,79 @@
 
 PromptPro is an offline-first macOS and Linux prompt manager. Its browser extension, for Chrome and other Chromium browsers and for Firefox, reads and writes the same prompt library.
 
+## v1.1.7 (2026-12-09)
+
+1.1.7 fixes how `promptpro-cli` reports secrets and reads the clipboard, asks before a clip is deleted forever from the Recycle Bin, and corrects the install steps for macOS. Use it instead of 1.1.6 on macOS and Linux.
+
+### What's new since v1.1.6
+
+- **`inspect` names every secret.** It named only the first secret of each kind, so a second password further down was not mentioned. It now names each one with its line. Text that matches two rules is named once, under the more specific kind: `token: ghp_…` is a GitHub Token, not also a Password Assignment, and an Anthropic key is not also an OpenAI key. The same applies to `inspect_text` over MCP.
+- **One clipboard source for `use`.** Text piped in together with `--clipboard` was dropped without a word; now the command stops and asks for one of them. An empty clipboard filled the prompt with nothing; now it is refused, like empty piped text. With `--clipboard`, the command waits at most a moment for piped text, so a script or an agent whose input stays open does not hang. Over MCP, a prompt that needs the clipboard now says to pass the `clipboard` argument.
+- **`--help` for each command.** `promptpro-cli use --help` and the like print that command's options. Before, `--help` was read as a prompt name.
+- **Deleting a clip forever asks first.** The Recycle Bin's delete button removed a clip at once; it now asks, as **Clear queue** and **Empty Recycle Bin** already do, and screen readers announce it as **Delete forever**.
+- **Install steps.** The [install page](docs/manual/install.md) now shows **Open Anyway** for the disk image and then for the app, and the [Command line](docs/manual/command-line.md) page adds the MCP server for Claude Code in every project (`claude mcp add -s user`).
+
+### Files
+
+| Platform | Files |
+| --- | --- |
+| macOS (Apple Silicon) | `PromptPro_1.1.7_aarch64.dmg`, `PromptPro_1.1.7_aarch64.app.zip`, `promptpro-host-1.1.7-macos-aarch64` |
+| Linux (x86_64) | `prompt-pro_1.1.7_amd64.deb`, `prompt-pro_1.1.7_amd64.AppImage` |
+| Browser extension | `promptpro-extension-1.1.7.zip` (Chrome: **Load unpacked**; Firefox: temporary add-on) |
+
+`promptpro-cli` is inside the app zip, the disk image and the Linux files; it is not a separate download. No Windows files are attached to this release (see Known gaps). The [install page](docs/manual/install.md) has the steps for each file.
+
+### How the files are built
+
+The v1.1.7 files were built by hand on 2026-12-09 on an Apple Silicon Mac running macOS 26.7.3, from commit `2aa89e3` of the development history. That history is not published: this repository's 1.1.7 commit is the tree of that commit with these release notes and the test that checks them added; neither changes app code or what goes into a file. No hosted build exists for this release.
+
+- macOS: `npm ci` and `npm run build:macos` (Tauri CLI 1.6.3) in a clean copy of the commit. The build signs the app bundle with an ad-hoc signature (`codesign` identity `-`). The app zip is `ditto -c -k --keepParent` of the built `PromptPro.app`, and the helper is the `promptpro-host` inside it.
+- Linux: `ci/linux/release.sh`, which builds both files from the commit in a `linux/amd64` Ubuntu 22.04 container (Docker 29.8.1, emulated on the Mac) and starts each on a clean Ubuntu 22.04 before it prints their sums.
+- The extension zip is the `chrome-extension` folder of the commit.
+
+To check the files:
+
+```bash
+gh release download v1.1.7 --repo jacob-adm/promptpro && shasum -a 256 -c SHA256SUMS.txt
+```
+
+| File | SHA-256 |
+| --- | --- |
+| `PromptPro_1.1.7_aarch64.dmg` | `e6201cdffbbaef66a323b04e040228035e807ba033fcf75abf3ff3ea43bd0dee` |
+| `PromptPro_1.1.7_aarch64.app.zip` | `d69d9b5c76fb9c4e893b17e86ad31cbf6c899db6dd4a640222255bfa9db29967` |
+| `promptpro-host-1.1.7-macos-aarch64` | `5b21279a9084c531b60c2f8b76d24e2146b61dc5035281773ac249ddf48bcf65` |
+| `prompt-pro_1.1.7_amd64.deb` | `3a52965b95e26404c0cc94ebbc60d3e08967851bfe751d3ba25cc734e249230d` |
+| `prompt-pro_1.1.7_amd64.AppImage` | `e17d1f0135a0fb5f07617b87011b6ba68fd588e429d01e8f5e9c1f70b1ab8e03` |
+| `promptpro-extension-1.1.7.zip` | `f477abd790431b6c541f739f8064130aac68191964bf95278bff06fe6b2bf927` |
+
+### Verification
+
+On 2026-12-09, by the gates in [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md): `ci/linux/run.sh` passed (build, lint, types, dependency audit, 189 Rust and 419 frontend tests, and the `.deb` installed and started on a clean Ubuntu 22.04, where the installed `promptpro-cli` reported 1.1.7 and found a key with `inspect`); `ci/e2e/run.sh` passed 85 of 85 workflow checks on the real Linux app, with no check retried; `ci/macos/run.sh` passed 29 of 29 checks on the real macOS app, with no check retried. All three ran on the files of commit `2aa89e3`, before these release notes were added. The Windows gate was not run for 1.1.7.
+
+The command line fixes: each has a test that runs the built program, and the one for input that stays open fails on the code before the fix (it waited 10 seconds) and passes after it. Before the release build, each fix was tried by hand with the rebuilt program on the same Mac, on a copy of a real library, with the clipboard saved and put back.
+
+`codesign --verify --deep --strict` accepts the app as built, the app unpacked from the release zip and the app inside the release disk image. `promptpro-cli` inside the zipped app reports 1.1.7.
+
+### Checked on
+
+- macOS 26.7.3, Apple Silicon, 2026-12-09: the automated gates above and the signature checks above.
+- Ubuntu 22.04 (in a container with a virtual display), 2026-12-09: the automated gates above. The x86_64 release files, emulated: the `.deb` installed with `apt` and started; the AppImage's contents, unpacked from the release file, started next to a desktop's font and graphics libraries.
+- The hand checks in sections 2 to 4 of the release checklist were not run for 1.1.7, and the release's download was not opened by hand.
+
+### Known gaps
+
+- **The command line program** has not been run on Linux outside a container, and not on Windows. `--clipboard` waiting for input that stays open was checked from a script and an agent's shell, not from an interactive Terminal with nothing piped in.
+- **The prompt editor's tooltips** are covered by unit tests in a simulated browser. Their placement, delay and the **?** popup have not been looked at in the app on the desktop.
+- **Hand checks not run for 1.1.7:** on macOS, inserting with Accessibility allowed in an installed copy (W-52), the Deck's shortcut over another app, a prompt hotkey with blanks, the rest of the menu bar menu (W-84) and opening a prompt in an external editor (W-12); on Linux, inserting into another app (W-52), the tray menu (W-84) and the external editor (W-12); the extension's keyboard commands (W-107); Brave and Edge.
+- **Pausing at the moment a filter is saved:** a pause from the menu in the instant the Inbox is saving a filter can still be undone by that save.
+- **Restoring a backup** was not tried on macOS, and undoing a restore has no test.
+- **Menu bar icon on a light menu bar** was not looked at; a template image follows the menu bar's colour.
+- **Linux:** the files have not been run on a real x86_64 computer or in a desktop session (X11 or Wayland), only emulated in containers. The `.AppImage` was not executed as a file: its contents were unpacked from it and started. An AppImage relies on the font and graphics libraries of a desktop system, and on FUSE to run directly.
+- **Windows:** no Windows files. The app compiled for Windows and its Rust tests passed under Wine for 1.1.6; that was not repeated for 1.1.7, and the app has never been started on Windows.
+- **Not notarized:** the macOS app carries an ad-hoc signature, not a Developer ID. macOS blocks the first launch of a downloaded copy until you choose **Open Anyway** in System Settings › Privacy & Security. Until then, `promptpro-cli` started from a terminal waits without printing anything.
+- **Firefox:** temporary add-on only until a signed listing exists. Chrome: not on the Chrome Web Store.
+- No auto-update, and no Intel macOS build.
+
 ## v1.1.6 (2026-12-09)
 
 1.1.6 adds a command line program, `promptpro-cli`, that lists, fills and checks your prompts from a terminal, a script or an AI agent, stops PromptPro from reading the clipboard for prompts that only mention it, and adds tooltips to the prompt editor. Use it instead of 1.1.5 on macOS and Linux.
