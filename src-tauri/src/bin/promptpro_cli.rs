@@ -53,6 +53,15 @@ impl<T: std::fmt::Display> From<T> for CliError {
     }
 }
 
+/// A size limit as people write it: 1 MiB, 64 KiB.
+fn size(bytes: usize) -> String {
+    if bytes % (1024 * 1024) == 0 {
+        format!("{} MiB", bytes / (1024 * 1024))
+    } else {
+        format!("{} KiB", bytes / 1024)
+    }
+}
+
 fn err<T>(msg: impl Into<String>) -> Result<T, CliError> {
     Err(CliError(msg.into()))
 }
@@ -69,7 +78,13 @@ fn library_path() -> Result<std::path::PathBuf, CliError> {
 fn open_library() -> Result<Database, CliError> {
     let path = library_path()?;
     Database::open_read_only(&path).map_err(|e| {
-        CliError(format!("cannot read the library at {}: {}. Open PromptPro once to create it.", path.display(), e))
+        let why = e.to_string();
+        // db.rs already names the path when the file is missing.
+        if why.contains(&path.display().to_string()) {
+            CliError(format!("{}. Open PromptPro once to create it.", why))
+        } else {
+            CliError(format!("cannot read the library at {}: {}. Open PromptPro once to create it.", path.display(), why))
+        }
     })
 }
 
@@ -133,10 +148,13 @@ fn find_prompt<'a>(prompts: &'a [Prompt], reference: &str) -> Result<&'a Prompt,
         return Ok(p);
     }
     let lower = r.to_lowercase();
-    // Tried in order: the start of the id, the whole first line, words in the first line.
-    let tiers: [&dyn Fn(&Prompt) -> bool; 3] = [
+    // Tried in order: the start of the id, the whole first line, the start of the first line,
+    // words anywhere in the first line. So `summarise` picks "Summarise {{topic}}" over "Read it and
+    // summarise it".
+    let tiers: [&dyn Fn(&Prompt) -> bool; 4] = [
         &|p| r.chars().count() >= 4 && p.id.to_lowercase().starts_with(&lower),
         &|p| title(p).to_lowercase() == lower,
+        &|p| title(p).to_lowercase().starts_with(&lower),
         &|p| title(p).to_lowercase().contains(&lower),
     ];
     for matches in tiers.iter() {
@@ -152,8 +170,14 @@ fn find_prompt<'a>(prompts: &'a [Prompt], reference: &str) -> Result<&'a Prompt,
             }
         }
     }
-    err(format!("no prompt matches '{}'. Run `promptpro list` to see your prompts.", r))
+    if r.chars().count() < 4 && prompts.iter().any(|p| p.id.to_lowercase().starts_with(&lower)) {
+        return err(format!("'{}' is too short: an id start needs at least 4 characters", r));
+    }
+    err(format!("no prompt matches '{}'. {}", r, LIST_HINT))
 }
+
+/// How to see the prompts, said to a person at a terminal; MCP replies say it in MCP terms.
+const LIST_HINT: &str = "Run `promptpro list` to see your prompts.";
 
 // ---------- operations shared by the commands and the MCP tools ----------
 
@@ -220,13 +244,18 @@ fn op_use(
         let list: Vec<&str> = unknown.iter().map(|s| s.as_str()).collect();
         return err(format!("the prompt has no blank named {}; {}", list.join(", "), has));
     }
+    // A choice matches regardless of case and is filled in as the prompt writes it: Short is short.
+    let mut values = values.clone();
     for s in &specs {
-        if let Some(v) = values.get(&s.name) {
+        if let Some(v) = values.get_mut(&s.name) {
             if v.len() > MAX_VALUE {
-                return err(format!("the value for {} is longer than {} bytes", s.name, MAX_VALUE));
+                return err(format!("the value for {} is longer than {}", s.name, size(MAX_VALUE)));
             }
-            if !s.options.is_empty() && !s.options.contains(v) {
-                return err(format!("{} must be one of: {}", s.name, s.options.join(", ")));
+            if !s.options.is_empty() {
+                match s.options.iter().find(|o| o.to_lowercase() == v.to_lowercase()) {
+                    Some(o) => *v = o.clone(),
+                    None => return err(format!("{} must be one of: {}", s.name, s.options.join(", "))),
+                }
             }
         }
     }
@@ -247,7 +276,7 @@ fn op_use(
     // read the system clipboard itself.
     let clip = clipboard.unwrap_or_default();
     let queue = [clip.clone()];
-    let res = preview_template_context(&p.text, values, Some(&clip), Some(&queue), Some(db), None, None, None);
+    let res = preview_template_context(&p.text, &values, Some(&clip), Some(&queue), Some(db), None, None, None);
     // Each kind once, in the order first found: two passwords are still one kind of secret.
     let mut kinds: Vec<String> = Vec::new();
     for f in secret_findings(&res.text) {
@@ -277,7 +306,7 @@ fn read_limited(mut r: impl Read, what: &str) -> Result<String, CliError> {
     let mut buf = Vec::new();
     r.by_ref().take(MAX_INPUT as u64 + 1).read_to_end(&mut buf)?;
     if buf.len() > MAX_INPUT {
-        return err(format!("{} is larger than {} bytes", what, MAX_INPUT));
+        return err(format!("{} is larger than {}", what, size(MAX_INPUT)));
     }
     Ok(String::from_utf8_lossy(&buf).into_owned())
 }
@@ -410,9 +439,63 @@ fn text_waiting_on_stdin() -> bool {
     n > 0 && !buf[..n as usize].iter().all(u8::is_ascii_whitespace)
 }
 
-#[cfg(not(unix))]
+/// The same on Windows: a pipe is peeked for up to 200 ms and only what has arrived is read; a file is
+/// read once; a console or NUL has nothing waiting.
+#[cfg(windows)]
+fn text_waiting_on_stdin() -> bool {
+    use std::time::{Duration, Instant};
+    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+    use windows_sys::Win32::Storage::FileSystem::{GetFileType, ReadFile, FILE_TYPE_DISK, FILE_TYPE_PIPE};
+    use windows_sys::Win32::System::Console::{GetStdHandle, STD_INPUT_HANDLE};
+    use windows_sys::Win32::System::Pipes::PeekNamedPipe;
+    // SAFETY: every call gets the process's own stdin handle and pointers to locals that outlive it;
+    // ReadFile is only called when PeekNamedPipe reported bytes waiting, or on a file, so it never blocks.
+    unsafe {
+        let h = GetStdHandle(STD_INPUT_HANDLE);
+        if h.is_null() || h == INVALID_HANDLE_VALUE {
+            return false;
+        }
+        match GetFileType(h) {
+            FILE_TYPE_PIPE => {
+                let end = Instant::now() + Duration::from_millis(200);
+                loop {
+                    let mut waiting: u32 = 0;
+                    let ok = PeekNamedPipe(h, std::ptr::null_mut(), 0, std::ptr::null_mut(), &mut waiting, std::ptr::null_mut());
+                    if ok == 0 || (waiting == 0 && Instant::now() >= end) {
+                        return false;
+                    }
+                    if waiting > 0 {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            }
+            FILE_TYPE_DISK => {}
+            _ => return false,
+        }
+        let mut buf = [0u8; 4096];
+        let mut n: u32 = 0;
+        if ReadFile(h, buf.as_mut_ptr(), buf.len() as u32, &mut n, std::ptr::null_mut()) == 0 {
+            return false;
+        }
+        n > 0 && !buf[..n as usize].iter().all(u8::is_ascii_whitespace)
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
 fn text_waiting_on_stdin() -> bool {
     false
+}
+
+/// The text without one final line break (`\n` or `\r\n`).
+fn drop_final_line_break(mut t: String) -> String {
+    if t.ends_with('\n') {
+        t.pop();
+        if t.ends_with('\r') {
+            t.pop();
+        }
+    }
+    t
 }
 
 /// The clipboard text for a prompt that needs it: piped text, or the system clipboard with
@@ -430,7 +513,8 @@ fn pick_clipboard(
         return Ok(None);
     }
     if !from_clipboard {
-        return Ok(if piped { Some(read_piped()?).filter(|t| !t.is_empty()) } else { None });
+        // One final line break is dropped, as a shell does with $(…): `echo text |` ends in one.
+        return Ok(if piped { Some(drop_final_line_break(read_piped()?)).filter(|t| !t.is_empty()) } else { None });
     }
     if piped && piped_waiting() {
         return err("text was piped in and --clipboard was given: use one of them");
@@ -440,7 +524,7 @@ fn pick_clipboard(
         return err("the clipboard is empty: copy the text first, or pipe it in");
     }
     if t.len() > MAX_INPUT {
-        return err(format!("the clipboard holds more than {} bytes", MAX_INPUT));
+        return err(format!("the clipboard holds more than {}", size(MAX_INPUT)));
     }
     // As in the app, a clipboard that looks like a secret is never put into a prompt.
     Ok(Some(if is_sensitive_clipboard(&t) { "[PROTECTED_SECRET]".to_string() } else { t }))
@@ -457,7 +541,9 @@ fn cmd_use(args: &[String]) -> Result<i32, CliError> {
             "--set" => {
                 let pair = take_value(&a.rest, &mut i, "--set")?;
                 let (k, v) = pair.split_once('=').ok_or_else(|| CliError(format!("--set needs NAME=VALUE, got {}", pair)))?;
-                values.insert(k.trim().to_string(), v.to_string());
+                if values.insert(k.trim().to_string(), v.to_string()).is_some() {
+                    return err(format!("{} is given twice with --set; give it once", k.trim()));
+                }
             }
             "--clipboard" => from_clipboard = true,
             other => return err(format!("use does not take {}; put words with spaces in quotes", other)),
@@ -466,7 +552,8 @@ fn cmd_use(args: &[String]) -> Result<i32, CliError> {
     }
     let db = open_library()?;
     // stdin is read only when the prompt needs it, so a script whose stdin stays open does not hang.
-    let needs = op_show(&db, &reference)?["uses_clipboard"].as_bool() == Some(true);
+    let shown = op_show(&db, &reference)?;
+    let needs = shown["uses_clipboard"].as_bool() == Some(true);
     let piped = !io::stdin().is_terminal();
     let system_clipboard = || match arboard::Clipboard::new().and_then(|mut c| c.get_text()) {
         Err(arboard::Error::ContentNotAvailable) => Ok(String::new()),
@@ -484,6 +571,13 @@ fn cmd_use(args: &[String]) -> Result<i32, CliError> {
             writeln!(out)?;
         }
         out.flush()?;
+    }
+    // An empty value is used as given, but it may be a typo for keeping the default.
+    for b in shown["blanks"].as_array().into_iter().flatten() {
+        let (name, default) = (b["name"].as_str().unwrap_or(""), b["default"].as_str().unwrap_or(""));
+        if !default.is_empty() && values.get(name).is_some_and(|v| v.is_empty()) {
+            eprintln!("promptpro: note: {} is empty, in place of its default {}", name, default);
+        }
     }
     for (key, verb) in [("files_not_read", "read"), ("files_not_written", "written")] {
         for f in v[key].as_array().into_iter().flatten().filter_map(Value::as_str) {
@@ -592,7 +686,7 @@ fn mcp_call(name: &str, args: &Value) -> Result<Value, CliError> {
             }
             let clipboard = str_arg(args, "clipboard");
             if clipboard.as_ref().is_some_and(|c| c.len() > MAX_INPUT) {
-                return err(format!("clipboard is larger than {} bytes", MAX_INPUT));
+                return err(format!("clipboard is larger than {}", size(MAX_INPUT)));
             }
             let db = open_library()?;
             // op_use's own message is for the terminal (pipe text or --clipboard); a tool caller passes an argument.
@@ -604,12 +698,116 @@ fn mcp_call(name: &str, args: &Value) -> Result<Value, CliError> {
         "inspect_text" => {
             let text = str_arg(args, "text").ok_or_else(|| CliError("text is required".into()))?;
             if text.len() > MAX_INPUT {
-                return err(format!("text is larger than {} bytes", MAX_INPUT));
+                return err(format!("text is larger than {}", size(MAX_INPUT)));
             }
             Ok(op_inspect(&text))
         }
-        other => err(format!("no tool named {}", other)),
+        other => err(format!("unknown tool: {}", other)),
     }
+}
+
+/// The argument that carries clipboard and selection text for a prompt that uses them.
+const CLIP_ARG: &str = "clipboard";
+
+/// Lowercase words of a prompt's first line joined by '-', whole words only, at most 40 characters.
+fn slug(t: &str) -> String {
+    let mut out = String::new();
+    for word in t.split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty()) {
+        if !out.is_empty() && out.len() + 1 + word.len() > 40 {
+            break;
+        }
+        if !out.is_empty() {
+            out.push('-');
+        }
+        out.extend(word.chars().take(40).map(|c| c.to_ascii_lowercase()));
+    }
+    out
+}
+
+/// Each prompt's MCP name: its first line as a slug, with its short id added when another prompt
+/// has the same slug (or the slug is empty), so every name is unique.
+fn prompt_names(prompts: &[Prompt]) -> Vec<String> {
+    let slugs: Vec<String> = prompts.iter().map(|p| slug(&title(p))).collect();
+    slugs
+        .iter()
+        .zip(prompts)
+        .map(|(s, p)| {
+            if s.is_empty() {
+                short_id(p)
+            } else if slugs.iter().filter(|o| *o == s).count() > 1 {
+                format!("{}-{}", s, short_id(p))
+            } else {
+                s.clone()
+            }
+        })
+        .collect()
+}
+
+/// prompts/list: every prompt, its blanks as arguments (required unless they have a default).
+fn op_prompts(db: &Database) -> Result<Value, CliError> {
+    let prompts = db.get_prompts()?;
+    let names = prompt_names(&prompts);
+    let list: Vec<Value> = prompts
+        .iter()
+        .zip(&names)
+        .map(|(p, name)| {
+            let mut args: Vec<Value> = blanks(&p.text)
+                .iter()
+                .map(|s| {
+                    let hint = if !s.options.is_empty() {
+                        format!("One of: {}", s.options.join(", "))
+                    } else if let Some(d) = &s.default_value {
+                        format!("Default: {}", d)
+                    } else {
+                        String::new()
+                    };
+                    json!({ "name": s.name, "description": hint, "required": s.default_value.is_none() })
+                })
+                .collect();
+            if uses_clipboard(&p.text) {
+                args.push(json!({ "name": CLIP_ARG, "description": "Text the prompt uses as the clipboard and selection", "required": true }));
+            }
+            json!({ "name": name, "title": truncate(&title(p), 60), "description": format!("{} ({})", truncate(&title(p), 80), p.category), "arguments": args })
+        })
+        .collect();
+    Ok(json!({ "prompts": list }))
+}
+
+/// prompts/get: fills the named prompt as use_prompt does and returns it as one user message.
+fn op_get_prompt(db: &Database, name: &str, args: &Value) -> Result<Value, CliError> {
+    let prompts = db.get_prompts()?;
+    let names = prompt_names(&prompts);
+    let Some(i) = names.iter().position(|n| n == name) else {
+        return err(format!("no prompt named '{}'; prompts/list gives the names", name));
+    };
+    let p = &prompts[i];
+    let mut values = HashMap::new();
+    let mut clipboard = None;
+    if let Some(obj) = args.as_object() {
+        for (k, v) in obj {
+            let v = v.as_str().ok_or_else(|| CliError(format!("the value for {} must be text", k)))?;
+            // A client may send an argument it was not given as empty text: treat it as not given.
+            if v.is_empty() {
+                continue;
+            }
+            if k == CLIP_ARG && uses_clipboard(&p.text) {
+                if v.len() > MAX_INPUT {
+                    return err(format!("clipboard is larger than {}", size(MAX_INPUT)));
+                }
+                clipboard = Some(v.to_string());
+            } else {
+                values.insert(k.clone(), v.to_string());
+            }
+        }
+    }
+    if uses_clipboard(&p.text) && clipboard.is_none() {
+        return err("this prompt uses the clipboard or selection: give its text in the clipboard argument");
+    }
+    let filled = op_use(db, &p.id, &values, clipboard)?;
+    Ok(json!({
+        "description": title(p),
+        "messages": [{ "role": "user", "content": { "type": "text", "text": filled["text"] } }]
+    }))
 }
 
 /// Answers one JSON-RPC message; None for a notification.
@@ -627,19 +825,44 @@ fn mcp_handle(line: &str) -> Option<Value> {
             let version = if MCP_VERSIONS.contains(&asked) { asked } else { MCP_VERSIONS[0] };
             json!({
                 "protocolVersion": version,
-                "capabilities": { "tools": {} },
+                "capabilities": { "tools": {}, "prompts": {} },
                 "serverInfo": { "name": "promptpro", "version": env!("CARGO_PKG_VERSION") },
                 "instructions": "Read-only access to the user's PromptPro prompt library. Nothing is written to the library, no file is read or written, and the clipboard is never read."
             })
         }
         "ping" => json!({}),
         "tools/list" => json!({ "tools": mcp_tools() }),
+        "prompts/list" | "prompts/get" => {
+            let answer = open_library().and_then(|db| {
+                if method == "prompts/list" {
+                    op_prompts(&db)
+                } else {
+                    let name = params.get("name").and_then(Value::as_str).unwrap_or("");
+                    op_get_prompt(&db, name, &params.get("arguments").cloned().unwrap_or_else(|| json!({})))
+                }
+            });
+            match answer {
+                Ok(v) => v,
+                Err(CliError(m)) => {
+                    let m = m.replace(LIST_HINT, "prompts/list gives the names.");
+                    // A missing value names the blank; the --set advice is for the terminal.
+                    let m = match m.find(". Give ") { Some(i) if m.starts_with("missing a value") => m[..i].to_string(), _ => m };
+                    return Some(json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32602, "message": m}}));
+                }
+            }
+        }
         "tools/call" => {
             let name = params.get("name").and_then(Value::as_str).unwrap_or("");
             let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
+            if !mcp_tools().as_array().into_iter().flatten().any(|t| t["name"] == name) {
+                return Some(json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32602, "message": format!("unknown tool: {}", name)}}));
+            }
             match mcp_call(name, &args) {
                 Ok(v) => json!({ "content": [{ "type": "text", "text": v.to_string() }], "structuredContent": v, "isError": false }),
-                Err(CliError(m)) => json!({ "content": [{ "type": "text", "text": m }], "isError": true }),
+                Err(CliError(m)) => {
+                    let m = m.replace(LIST_HINT, "Call list_prompts to see the prompts.");
+                    json!({ "content": [{ "type": "text", "text": m }], "isError": true })
+                }
             }
         }
         _ => return Some(json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": format!("method not found: {}", method)}})),
@@ -666,7 +889,7 @@ fn cmd_mcp(args: &[String]) -> Result<i32, CliError> {
             // Skip the rest of the oversized message.
             let mut sink = Vec::new();
             reader.read_until(b'\n', &mut sink)?;
-            Some(json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32600, "message": format!("message larger than {} bytes", MAX_INPUT)}}))
+            Some(json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32600, "message": format!("message larger than {}", size(MAX_INPUT))}}))
         } else {
             let text = String::from_utf8_lossy(&line);
             if text.trim().is_empty() {
@@ -767,6 +990,22 @@ mod tests {
         }
     }
 
+    #[test]
+    fn prompt_names_are_unique_whole_word_slugs() {
+        let ps = [
+            prompt("aaaa1111-x", "Summarise this.\n{{text}}"),
+            prompt("bbbb2222-x", "Summarise this!"),
+            prompt("cccc3333-x", "  \n### ---\nbody"),
+            prompt("dddd4444-x", "One two three four five six seven eight nine ten"),
+        ];
+        assert_eq!(prompt_names(&ps), [
+            "summarise-this-aaaa1111", // same slug as the next: each gets its short id
+            "summarise-this-bbbb2222",
+            "cccc3333",                // no words in the first line: the short id alone
+            "one-two-three-four-five-six-seven-eight",
+        ]);
+    }
+
     fn sample() -> Vec<Prompt> {
         vec![
             prompt("a1b2c3d4-0000", "Review this pull request\nbody"),
@@ -785,6 +1024,16 @@ mod tests {
     }
 
     #[test]
+    fn a_first_line_that_starts_with_the_words_wins_over_one_that_only_contains_them() {
+        let p = vec![prompt("11110000-0000", "Read the notes and summarise them"), prompt("22220000-0000", "Summarise {{topic}}")];
+        assert_eq!(find_prompt(&p, "summarise").unwrap().id, "22220000-0000");
+        // Two that start with the words are still ambiguous, and only those two are listed.
+        let p = vec![p[0].clone(), p[1].clone(), prompt("33330000-0000", "Summarise a meeting")];
+        let e = find_prompt(&p, "summarise").unwrap_err().0;
+        assert!(e.contains("matches 2 prompts") && !e.contains("11110000"), "{e}");
+    }
+
+    #[test]
     fn an_ambiguous_or_unknown_reference_is_an_error_that_lists_the_candidates() {
         let p = sample();
         let e = find_prompt(&p, "a1b2").unwrap_err().0;
@@ -793,7 +1042,10 @@ mod tests {
         assert!(find_prompt(&p, "nothing like it").unwrap_err().0.contains("no prompt matches"));
         assert!(find_prompt(&p, "  ").is_err());
         // Three characters are not enough to match by id.
-        assert!(find_prompt(&p, "dea").unwrap_err().0.contains("no prompt matches"));
+        let e = find_prompt(&p, "dea").unwrap_err().0;
+        assert!(e.contains("too short") && e.contains("at least 4 characters"), "{e}");
+        assert!(find_prompt(&p, "zzz").unwrap_err().0.contains("no prompt matches"), "a short start that matches no id");
+        assert_eq!((size(MAX_INPUT), size(MAX_VALUE)), ("1 MiB".to_string(), "64 KiB".to_string()));
     }
 
     #[test]
@@ -892,6 +1144,17 @@ mod tests {
             assert!(e.contains("the clipboard is empty"), "{e}");
         }
         assert_eq!(pick_clipboard(true, false, true, given(""), not_asked, never).unwrap(), None, "op_use then names both ways in");
+    }
+
+    #[test]
+    fn piped_text_loses_one_final_line_break() {
+        assert_eq!(drop_final_line_break("a\n".into()), "a");
+        assert_eq!(drop_final_line_break("a\r\n".into()), "a");
+        assert_eq!(drop_final_line_break("a\n\n".into()), "a\n");
+        assert_eq!(drop_final_line_break("a".into()), "a");
+        assert_eq!(drop_final_line_break("\n".into()), "");
+        assert_eq!(pick_clipboard(true, false, true, given("piped\n"), not_asked, never).unwrap(), Some("piped".into()));
+        assert_eq!(pick_clipboard(true, false, true, given("\n"), not_asked, never).unwrap(), None);
     }
 
     #[test]

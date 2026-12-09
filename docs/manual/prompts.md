@@ -5,6 +5,7 @@
 1. On the Prompts page, click **New**.
 2. Type the prompt and click **Create Prompt**. It is saved and is still there after a restart (W-01).
 3. To change a prompt, click it, edit the text and click **Update Prompt** (W-02).
+   In the editor, rest the pointer on a control or move to it with Tab to see what it does. The token buttons, each with its own tooltip, are in the **Insert a variable or code** list (W-129).
 4. To delete a prompt, click its **Delete prompt** button and confirm. Cancel keeps the prompt (W-03).
 
 ## Find prompts

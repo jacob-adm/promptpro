@@ -62,7 +62,8 @@ test('W-125 from a terminal, list the running app’s library from where the app
 test('W-126 from a terminal, fill a prompt with piped text and a chosen value', () => {
   const r = cli(['use', 'explain this error', '--set', 'style=steps'], 'TypeError: x is undefined\n')
   assert.equal(r.code, 0, r.err)
-  assert.equal(r.out, 'Explain this error\nTypeError: x is undefined\n\nAnswer in steps.')
+  // The piped text's final line break is dropped: the only break before Answer is the prompt's own.
+  assert.equal(r.out, 'Explain this error\nTypeError: x is undefined\nAnswer in steps.')
 })
 
 test('it refuses a missing blank with a message and no output', () => {

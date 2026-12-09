@@ -18,6 +18,7 @@ trap 'rm -rf "$work"; gate_unlock "$lock"' EXIT
 git -C "$repo" archive "$ref" | tar -xm -C "$work"
 docker build -q -t promptpro-ci-windows "$here" >/dev/null
 docker build -q --platform linux/amd64 -t promptpro-ci-wine -f "$here/Dockerfile.wine" "$here" >/dev/null
+gate_trim_volume promptpro-ci-windows-target promptpro-ci-windows
 docker run --rm -v "$work":/src -v promptpro-ci-cargo:/root/.cargo/registry \
   -v promptpro-ci-windows-target:/src/src-tauri/target -v promptpro-ci-xwin:/root/.cache/cargo-xwin \
   promptpro-ci-windows bash -euo pipefail -c '
@@ -44,7 +45,9 @@ docker run --rm --platform linux/amd64 -v "$work":/src -v promptpro-ci-windows-t
     wineboot -i >/dev/null 2>&1 || true
     while read -r exe; do
       echo "--- $exe"
-      rc=0; wine "$exe" </dev/null >/tmp/out.log 2>&1 || rc=$?
+      # One test at a time: tests that start the CLI in parallel crash Rosetta under Wine on Apple
+      # silicon ("invalid gdt selector index 5"), with no test result at all.
+      rc=0; wine "$exe" --test-threads=1 </dev/null >/tmp/out.log 2>&1 || rc=$?
       grep -E "^test result|FAILED|panicked|^error" /tmp/out.log || { tail -5 /tmp/out.log; echo "no test result from $exe" >&2; exit 1; }
       [[ $rc -eq 0 ]] || { echo "$exe failed (exit $rc)" >&2; exit 1; }
     done <target/windows-tests.txt

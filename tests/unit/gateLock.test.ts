@@ -86,3 +86,58 @@ describe('gate lock', () => {
     expect(text).toMatch(/trap '[^']*gate_unlock "\$lock"' EXIT/)
   })
 })
+
+// Cargo never trims a build cache, and the gates' caches filled the disk within two days. Each gate checks its own
+// cache while it holds its lock and removes it when it is over PROMPTPRO_CI_CACHE_MB.
+describe('gate build cache limit', () => {
+  const trim = (dir: string, limitMb: string) =>
+    spawnSync('bash', ['-euo', 'pipefail', '-c', `source "${lockScript}"; gate_trim_dir "${dir}"; echo done`],
+      { env: { ...process.env, PROMPTPRO_CI_CACHE_MB: limitMb } })
+  const cache = (bytes: number) => {
+    const dir = join(mkdtempSync(join(tmpdir(), 'gate-cache-')), 'target')
+    mkdirSync(dir)
+    writeFileSync(join(dir, 'build.bin'), Buffer.alloc(bytes, 1))
+    return dir
+  }
+
+  it('removes a cache over the limit and says how large it was', () => {
+    const dir = cache(3 * 1024 * 1024)
+    const r = trim(dir, '1')
+    expect(r.status).toBe(0)
+    expect(r.stdout.toString()).toMatch(/^build cache .*target is 3 MB, over the 1 MB limit: removing it, this run builds from scratch\ndone\n$/)
+    expect(existsSync(dir)).toBe(false)
+  })
+
+  it('keeps a cache within the limit and says nothing', () => {
+    const dir = cache(200 * 1024)
+    const r = trim(dir, '1')
+    expect(r.status).toBe(0)
+    expect(r.stdout.toString()).toBe('done\n')
+    expect(existsSync(join(dir, 'build.bin'))).toBe(true)
+  })
+
+  it('keeps a cache under the default limit of 20480 MB', () => {
+    const dir = cache(3 * 1024 * 1024)
+    const env = { ...process.env }; delete env.PROMPTPRO_CI_CACHE_MB
+    const r = spawnSync('bash', ['-c', `source "${lockScript}"; gate_trim_dir "${dir}"; gate_cache_limit_mb`], { env })
+    expect(r.stdout.toString()).toBe('20480\n')
+    expect(existsSync(dir)).toBe(true)
+  })
+
+  it('does nothing when there is no cache yet', () => {
+    const r = trim(join(tmpdir(), 'gate-cache-never-made'), '1')
+    expect(r.status).toBe(0)
+    expect(r.stdout.toString()).toBe('done\n')
+  })
+
+  it.each([
+    ['ci/linux/run.sh', 'gate_trim_volume promptpro-ci-target promptpro-ci-linux', 'docker run'],
+    ['ci/e2e/run.sh', 'gate_trim_volume promptpro-ci-target promptpro-ci-e2e', 'docker run'],
+    ['ci/windows/run.sh', 'gate_trim_volume promptpro-ci-windows-target promptpro-ci-windows', 'docker run'],
+    ['ci/macos/run.sh', 'gate_trim_dir "$CARGO_TARGET_DIR"', 'npx tauri build'],
+  ])('%s checks its own cache after taking its lock and before it builds', (file, call, build) => {
+    const text = readFileSync(file, 'utf8')
+    expect(text.indexOf(call)).toBeGreaterThan(text.indexOf('gate_lock "$lock"'))
+    expect(text.indexOf(call)).toBeLessThan(text.indexOf(build))
+  })
+})

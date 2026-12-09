@@ -202,6 +202,17 @@ fn use_keeps_a_default_unless_a_value_is_given() {
 }
 
 #[test]
+fn use_notes_an_empty_value_that_replaces_a_default() {
+    let lib = Lib::new();
+    let o = lib.run(&["use", "6f1c", "--set", "focus=style", "--set", "words="], None);
+    assert_eq!(code(&o), 0, "{}", errs(&o));
+    assert_eq!(out(&o), "Review this pull request\nFocus on style.\nKeep it under  words.");
+    assert!(errs(&o).contains("note: words is empty, in place of its default 200"), "{}", errs(&o));
+    let o = lib.run(&["use", "6f1c", "--set", "focus=style"], None);
+    assert_eq!(errs(&o), "", "no note when the default is kept");
+}
+
+#[test]
 fn use_refuses_a_missing_blank_an_unknown_blank_and_a_value_outside_the_choices() {
     let lib = Lib::new();
     let o = lib.run(&["use", "reply to", "--set", "name=Sam"], None);
@@ -214,6 +225,14 @@ fn use_refuses_a_missing_blank_an_unknown_blank_and_a_value_outside_the_choices(
     let o = lib.run(&["use", "6f1c", "--set", "focus=speed"], None);
     assert_eq!(code(&o), 2);
     assert!(errs(&o).contains("focus must be one of: correctness, security, style"), "{}", errs(&o));
+    // A choice matches regardless of case, and is filled in as the prompt writes it.
+    let o = lib.run(&["use", "6f1c", "--set", "focus=Security"], None);
+    assert_eq!(code(&o), 0, "{}", errs(&o));
+    assert_eq!(out(&o), "Review this pull request\nFocus on security.\nKeep it under 200 words.");
+    let o = lib.run(&["use", "reply to", "--set", "name=Sam", "--set", "name=Ann", "--set", "topic=t", "--set", "tone=formal"], None);
+    assert_eq!(code(&o), 2);
+    assert!(errs(&o).contains("name is given twice with --set"), "{}", errs(&o));
+    assert_eq!(out(&o), "");
     let o = lib.run(&["use", "6f1c", "--set", "focus"], None);
     assert!(errs(&o).contains("--set needs NAME=VALUE"));
     // Windows caps a whole command line at 32,767 characters, below this limit, so it cannot be reached there.
@@ -221,17 +240,20 @@ fn use_refuses_a_missing_blank_an_unknown_blank_and_a_value_outside_the_choices(
         let big = format!("name={}", "x".repeat(64 * 1024 + 1));
         let o = lib.run(&["use", "reply to", "--set", &big, "--set", "topic=t", "--set", "tone=formal"], None);
         assert_eq!(code(&o), 2);
-        assert!(errs(&o).contains("longer than 65536 bytes"));
+        assert!(errs(&o).contains("longer than 64 KiB"));
     }
 }
 
 #[test]
 fn use_takes_piped_text_as_the_clipboard() {
     let lib = Lib::new();
+    // One final line break of piped text is dropped, as `echo` adds one; a second one is kept.
     let o = lib.run(&["use", "commit message"], Some("fix: handle an empty inbox\n"));
     assert_eq!(code(&o), 0, "{}", errs(&o));
-    assert_eq!(out(&o), "Write a commit message for this change:\nfix: handle an empty inbox\n");
-    for empty in [None, Some("")] {
+    assert_eq!(out(&o), "Write a commit message for this change:\nfix: handle an empty inbox");
+    let o = lib.run(&["use", "commit message"], Some("fix: handle an empty inbox\r\n\r\n"));
+    assert_eq!(out(&o), "Write a commit message for this change:\nfix: handle an empty inbox\r\n");
+    for empty in [None, Some(""), Some("\n")] {
         let o = lib.run(&["use", "commit message"], empty);
         assert_eq!(code(&o), 2, "{empty:?}");
         assert!(errs(&o).contains("uses the clipboard"), "{}", errs(&o));
@@ -279,7 +301,7 @@ fn use_refuses_piped_text_over_one_mebibyte() {
     let big = "a".repeat(1024 * 1024 + 1);
     let o = lib.run(&["use", "commit message"], Some(&big));
     assert_eq!(code(&o), 2);
-    assert!(errs(&o).contains("larger than 1048576 bytes"));
+    assert!(errs(&o).contains("larger than 1 MiB"));
 }
 
 #[test]
@@ -382,7 +404,9 @@ fn a_missing_library_is_an_error_and_is_not_created() {
     let path = dir.path().join("none.db");
     let o = run_with(Some(&path), &["list"], None);
     assert_eq!(code(&o), 2);
-    assert!(errs(&o).contains("cannot read the library"), "{}", errs(&o));
+    let e = errs(&o);
+    assert_eq!(e.matches(path.to_str().unwrap()).count(), 1, "the path should be named once: {e}");
+    assert!(e.contains("Open PromptPro once"), "{e}");
     assert!(!path.exists(), "the library was created");
 }
 
@@ -471,10 +495,92 @@ fn mcp_runs_a_whole_session_over_stdio() {
     assert!(replies[6]["result"]["content"][0]["text"].as_str().unwrap().contains("missing a value for name, topic, tone"));
     assert_eq!(replies[7]["result"]["structuredContent"]["findings"][0]["kind"], "AWS Access Key");
     assert!(!replies[7].to_string().contains("AKIAABCDEFGHIJKLMNOP"));
-    assert_eq!(replies[8]["result"]["isError"], true);
+    assert_eq!(replies[8]["error"]["code"], -32602, "an unknown tool is a protocol error: {}", replies[8]);
+    assert!(replies[8]["error"]["message"].as_str().unwrap().contains("no_such_tool"));
+    assert!(replies[8].get("result").is_none());
     for (i, r) in replies.iter().enumerate() {
         assert_eq!(r["id"], json!(i as u32 + 1), "reply {i} has the wrong id: {r}");
     }
+}
+
+fn get(id: u32, name: &str, args: Value) -> Value {
+    json!({"jsonrpc": "2.0", "id": id, "method": "prompts/get", "params": {"name": name, "arguments": args}})
+}
+
+#[test]
+fn mcp_lists_every_prompt_as_an_mcp_prompt_with_its_blanks_as_arguments() {
+    let lib = Lib::new();
+    let replies = mcp(&lib, &[
+        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "test", "version": "0"}}}),
+        json!({"jsonrpc": "2.0", "id": 2, "method": "prompts/list"}),
+    ]);
+    assert_eq!(replies[0]["result"]["capabilities"]["prompts"], json!({}));
+    let prompts = replies[1]["result"]["prompts"].as_array().unwrap();
+    assert_eq!(prompts.len(), 6);
+    let by_name = |n: &str| prompts.iter().find(|p| p["name"] == n).unwrap_or_else(|| panic!("no prompt named {n}: {prompts:?}")).clone();
+    let reply = by_name("reply-to-name-about-topic-in-a-tone");
+    assert_eq!(reply["arguments"], json!([
+        {"name": "name", "description": "", "required": true},
+        {"name": "topic", "description": "", "required": true},
+        {"name": "tone", "description": "One of: friendly, formal", "required": true},
+    ]));
+    let review = by_name("review-this-pull-request");
+    assert_eq!(review["arguments"][1], json!({"name": "words", "description": "Default: 200", "required": false}));
+    let commit = by_name("write-a-commit-message-for-this-change");
+    assert_eq!(commit["arguments"], json!([{"name": "clipboard", "description": "Text the prompt uses as the clipboard and selection", "required": true}]));
+}
+
+#[test]
+fn mcp_get_prompt_fills_it_exactly_as_use_does() {
+    let lib = Lib::new();
+    let replies = mcp(&lib, &[
+        get(1, "reply-to-name-about-topic-in-a-tone", json!({"name": "Sam", "topic": "the launch", "tone": "formal"})),
+        get(2, "review-this-pull-request", json!({"focus": "security", "words": ""})),
+        get(3, "write-a-commit-message-for-this-change", json!({"clipboard": "docs: fix a typo"})),
+    ]);
+    let used = out(&lib.run(&["use", "reply to", "--set", "name=Sam", "--set", "topic=the launch", "--set", "tone=formal"], None));
+    assert_eq!(replies[0]["result"]["messages"], json!([{"role": "user", "content": {"type": "text", "text": used}}]));
+    assert_eq!(replies[1]["result"]["messages"][0]["content"]["text"], "Review this pull request\nFocus on security.\nKeep it under 200 words.",
+        "an empty argument keeps the default");
+    assert_eq!(replies[2]["result"]["messages"][0]["content"]["text"], "Write a commit message for this change:\ndocs: fix a typo");
+}
+
+#[test]
+fn mcp_get_prompt_refuses_a_missing_value_and_an_unknown_name() {
+    let lib = Lib::new();
+    let replies = mcp(&lib, &[
+        get(1, "reply-to-name-about-topic-in-a-tone", json!({"name": "Sam", "tone": "formal"})),
+        get(2, "write-a-commit-message-for-this-change", json!({})),
+        get(3, "no-such-prompt", json!({})),
+    ]);
+    for r in &replies {
+        assert_eq!(r["error"]["code"], -32602, "{r}");
+        assert!(r.get("result").is_none(), "text returned with an error: {r}");
+    }
+    assert_eq!(replies[0]["error"]["message"], "missing a value for topic");
+    assert!(replies[1]["error"]["message"].as_str().unwrap().contains("clipboard argument"));
+    assert!(replies[2]["error"]["message"].as_str().unwrap().contains("prompts/list"));
+}
+
+#[test]
+fn mcp_names_its_own_tool_when_no_prompt_matches() {
+    let lib = Lib::new();
+    let replies = mcp(&lib, &[call(1, "show_prompt", json!({"prompt": "zz"})), call(2, "use_prompt", json!({"prompt": "zz"}))]);
+    for r in &replies {
+        let text = r["result"]["content"][0]["text"].as_str().unwrap();
+        assert_eq!(r["result"]["isError"], true);
+        assert!(text.contains("no prompt matches 'zz'") && text.contains("list_prompts"), "{text}");
+        assert!(!text.contains("promptpro list"), "terminal advice given to a tool caller: {text}");
+    }
+}
+
+#[test]
+fn a_short_id_start_names_the_four_character_minimum() {
+    let lib = Lib::new();
+    let o = lib.run(&["show", "8d4"], None);
+    assert_eq!(code(&o), 2);
+    assert!(errs(&o).contains("'8d4' is too short: an id start needs at least 4 characters"), "{}", errs(&o));
+    assert_eq!(code(&lib.run(&["show", "8d43"], None)), 0);
 }
 
 #[test]

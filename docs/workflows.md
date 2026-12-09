@@ -110,6 +110,8 @@ Both runs also check the Privacy page's two facts on the running app (`privacy.e
 | W-126 | Command line | From a terminal, fill a prompt's blanks with values and piped text, and print the result | verified | tests/macos/cli.macos.mjs |
 | W-127 | Command line | From a terminal, check text for secrets with the app's rules (exit 1 on a secret, never printed) | verified | tests/macos/cli.macos.mjs |
 | W-128 | Command line | An MCP client lists and fills prompts through `promptpro-cli mcp` | verified | tests/macos/cli.macos.mjs |
+| W-129 | Prompt editor | Every tooltip in the prompt editor appears on hover and on keyboard focus, with its text and inside the window | verified | tests/e2e-app/tooltips.e2e.mjs |
+| W-130 | Settings | With Show tooltips on hover off, hovering shows no tooltip while keyboard focus still does | verified | tests/e2e-app/tooltips.e2e.mjs |
 
 W-64: the real-app test sets the folder through the same command the folder dialog calls. Picking the folder in GTK's Select Folder dialog is checked by hand, because that dialog takes no input under Xvfb.
 

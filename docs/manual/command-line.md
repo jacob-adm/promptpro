@@ -29,7 +29,7 @@ The examples below use `promptpro`. It reads the library where the app keeps it 
 ![promptpro list in Terminal](images/cli-list.png)
 
 - `--category NAME` shows one category, `--search TEXT` the prompts whose text contains `TEXT`, and `--favorites` only favourites.
-- To name a prompt in the other commands, use its id, the start of its id (4 characters or more), or words from its first line. If the words fit more than one prompt, the command lists them and stops.
+- To name a prompt in the other commands, use its id, the start of its id (4 characters or more), or words from its first line. A prompt whose first line starts with the words comes before one that only contains them. If the words still fit more than one prompt, the command lists them and stops.
 
 ## Show a prompt
 
@@ -41,9 +41,9 @@ The examples below use `promptpro`. It reads the library where the app keeps it 
 
 `promptpro use <prompt>` fills the blanks and prints the finished text, and nothing else, so it can be piped into another program (W-126).
 
-- Give each blank with `--set NAME=VALUE`. A blank with a default keeps it unless you give a value. A blank with a list of choices takes only one of them.
+- Give each blank with `--set NAME=VALUE`. A blank with a default keeps it unless you give a value; an empty value (`--set words=`) is used as given, with a note on the error output. Each blank is given once: the same name twice is an error. A blank with a list of choices takes only one of them; capitals do not matter, and the choice is filled in as the prompt writes it.
 - If a value is missing, misspelt or not one of the choices, the command prints what is wrong, prints no text and exits with status 2.
-- If the prompt uses the clipboard or the selection, pipe the text in, or add `--clipboard` to use what is on the clipboard. Give one of them, not both. Without either, or when the text is empty, the command stops and says so. A clipboard that looks like a secret is replaced with `[PROTECTED_SECRET]`, as in the app.
+- If the prompt uses the clipboard or the selection, pipe the text in, or add `--clipboard` to use what is on the clipboard. Give one of them, not both. One line break at the end of piped text is dropped, so `echo text |` fits into a sentence. Without either, or when the text is empty, the command stops and says so. A clipboard that looks like a secret is replaced with `[PROTECTED_SECRET]`, as in the app.
 - Prompts included in the prompt are filled in, and so are the date, time and other values the app fills in.
 
 ![promptpro use in Terminal, with values and with piped text](images/cli-use.png)
@@ -74,11 +74,45 @@ claude mcp add -s user promptpro -- /Applications/PromptPro.app/Contents/MacOS/p
 
 Any MCP client that starts a server as a command can use the same command and the argument `mcp`.
 
+The server also offers every prompt in your library as an MCP prompt, so you can pick one yourself instead of asking the agent to call a tool. This works with any model, including one that is poor at calling tools. In Claude Code, type `/` to see them: each prompt is named after its first line, such as `/mcp__promptpro__review-this-pull-request`, and its blanks follow the name, separated by spaces, in the order they appear in the prompt. Only values at the end can be left out, and a blank left out keeps its default. A prompt that uses the clipboard takes the text as its last value, named `clipboard`. For values that contain spaces, ask the agent to use the `use_prompt` tool instead. Two prompts whose first lines give the same name get the start of their id added. Other clients show MCP prompts in their own way, and some do not show them at all.
+
 Here Claude Code, connected to the made-up library, finds a prompt and fills its blanks:
 
 ![Claude Code filling a PromptPro prompt through promptpro-cli mcp](images/cli-mcp.png)
 
 An agent connected this way can read every prompt in your library. It cannot change the library, read or write files through a prompt, or read your clipboard: a prompt that uses the clipboard needs the agent to pass the text itself.
+
+## Other apps and models
+
+Apps that start an MCP server as a command take the same server: the program's path as the command, and `mcp` as its only argument. Most of them use this shape in a settings file:
+
+```json
+{
+  "mcpServers": {
+    "promptpro": {
+      "command": "/Applications/PromptPro.app/Contents/MacOS/promptpro-cli",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+| App | Where it goes | Your prompts as commands |
+| --- | --- | --- |
+| Claude Code | `claude mcp add` (above) | Yes, `/mcp__promptpro__…` |
+| Gemini CLI | `~/.gemini/settings.json`, or `gemini mcp add` | Yes, as slash commands |
+| Claude Desktop | **Settings › Developer › Edit Config**, which opens `~/Library/Application Support/Claude/claude_desktop_config.json` | Not stated in its guide |
+| VS Code (Copilot) | `~/.copilot/mcp-config.json`, with `"type": "stdio"` added next to `"command"` | No: Copilot sessions offer the tools only |
+
+These are taken from each app's own setup guide in December 2026; check it if a step has moved. Restart the app after changing its settings.
+
+The tools work only as well as the model calls them. Small or local models often call tools badly or not at all. With those, use your prompts as commands in an app that offers them, or fill the prompt yourself and hand the finished text to the model. With [Ollama](https://ollama.com), for example:
+
+```sh
+promptpro use "review" --set focus=security | ollama run gpt-oss:20b
+```
+
+The model sees only the filled prompt, so this works with any model that reads text from its input, and needs no MCP at all.
 
 ## JSON and exit status
 

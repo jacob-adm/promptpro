@@ -68,6 +68,8 @@ To use the extension against a development build, load `chrome-extension/` as an
 
 The three `ci/` scripts test a committed revision (`git archive`), and keep cargo's build output between runs (Docker volumes, or a cache folder on the Mac). They extract the files with the current time, so cargo always rebuilds the app from the revision being tested, and each fails with "the app was not rebuilt from this revision" if the app binary, or the library that holds the backend, is not newer than the start of its build. (The binary alone is not enough: it is relinked on every run because the frontend is rebuilt, while an unchanged-looking library would be reused.) Two runs that share a build folder must still not run at the same time. The Linux and end-to-end scripts share one Docker volume for that build output, so they take one lock (`ci/lock.sh`) and run one at a time; otherwise a run could test the app another run had just built. The macOS script has its own lock.
 
+Cargo never trims that build output, and it grows with every revision built. While it holds its lock, each gate measures its own cache (`promptpro-ci-target`, `promptpro-ci-windows-target`, or `~/Library/Caches/promptpro-ci-macos-target`) and removes it when it is larger than `PROMPTPRO_CI_CACHE_MB` megabytes (default 20480), saying how large it was; that run then builds from scratch.
+
 ## Workflows and documentation guards
 
 [`docs/workflows.md`](workflows.md) lists every user workflow with an ID (`W-01`, `W-02`, ...). A workflow is `verified` only when an end-to-end test drives it in the real app; otherwise it is `manual`, with the reason stated. The [manual](manual/README.md) describes every verified workflow and gives its ID; a statement there without an ID claims no end-to-end test.

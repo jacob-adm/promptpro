@@ -19,6 +19,7 @@ trap 'rm -rf "$work"; gate_unlock "$lock"' EXIT
 git -C "$repo" archive "$ref" | tar -xm -C "$work"
 cd "$work"
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$HOME/Library/Caches/promptpro-ci-macos-target}
+gate_trim_dir "$CARGO_TARGET_DIR"
 step() { echo; echo "=== $*"; }
 
 step npm ci;    npm ci --no-audit --no-fund --loglevel=error >/dev/null

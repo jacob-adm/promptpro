@@ -24,7 +24,8 @@ describe('ci/windows/run.sh', () => {
   it('runs each test binary cargo named under Wine and fails when one fails or prints no result', () => {
     expect(text).toContain('grep -o "target/[^)]*\\.exe" /tmp/tests.log >target/windows-tests.txt')
     expect(text).toContain('done <target/windows-tests.txt')
-    expect(text).toMatch(/rc=0; wine "\$exe" <\/dev\/null >\/tmp\/out\.log 2>&1 \|\| rc=\$\?/)
+    // One test at a time: parallel CLI tests crash Wine under Docker's x86 emulation on Apple Silicon.
+    expect(text).toMatch(/rc=0; wine "\$exe" --test-threads=1 <\/dev\/null >\/tmp\/out\.log 2>&1 \|\| rc=\$\?/)
     expect(text).toContain('echo "no test result from $exe" >&2; exit 1')
     expect(text).toContain('[[ $rc -eq 0 ]] || { echo "$exe failed (exit $rc)" >&2; exit 1; }')
     expect(text.indexOf('ALL PASSED')).toBeGreaterThan(text.indexOf('done <target/windows-tests.txt'))

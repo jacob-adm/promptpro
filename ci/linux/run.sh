@@ -15,6 +15,7 @@ trap 'rm -rf "$work"; gate_unlock "$lock"' EXIT
 # commit's files could look older than the last build in the shared target and its binary would be reused.
 git -C "$repo" archive "$ref" | tar -xm -C "$work"
 docker build -q -t promptpro-ci-linux "$here" >/dev/null
+gate_trim_volume promptpro-ci-target promptpro-ci-linux
 # The Docker VM is shared with other sessions: at most four cargo jobs, dev builds with line tables only (linking
 # full debug info took about 1 GB per linker), and a hard limit, so running out kills this gate, not another container.
 docker run --rm --memory=6g --memory-swap=6g -e CARGO_BUILD_JOBS=4 -e CARGO_PROFILE_DEV_DEBUG=line-tables-only -v "$work":/src -v promptpro-ci-cargo:/root/.cargo/registry -v promptpro-ci-target:/src/src-tauri/target \
