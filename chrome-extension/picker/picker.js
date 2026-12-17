@@ -52,6 +52,12 @@
         animation: promptpro-fadein 0.15s ease-out;
       }
 
+      .promptpro-main-view {
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
+      }
+
       @keyframes promptpro-fadein {
         from { opacity: 0; transform: scale(0.97); }
         to { opacity: 1; transform: scale(1); }
@@ -903,7 +909,7 @@
     const mainView = shadowRoot.querySelector('.promptpro-main-view');
     const varsModal = shadowRoot.querySelector('.promptpro-vars-modal');
     varsModal.classList.remove('active');
-    mainView.style.display = 'flex';
+    mainView.style.display = ''; // its own rule: one part above the other
     shadowRoot.querySelector('.promptpro-search-input')?.focus();
   }
 

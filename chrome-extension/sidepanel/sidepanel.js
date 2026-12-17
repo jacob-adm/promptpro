@@ -1343,7 +1343,6 @@
       text,
       category,
       is_favorite,
-      last_used: new Date().toISOString(),
       variables: extractVariables(text)
     };
 

@@ -181,6 +181,10 @@ export async function openExtension(profile, { port = 9333, args = ['--no-sandbo
     value: panel.value,
     /** Brings the side panel to the front, as when a person clicks into it beside the page. */
     front: () => panel.call('Page.bringToFront'),
+    /** Shows the side panel `width` CSS pixels wide, as when a person narrows it; with no width, as it was. */
+    width: width => width
+      ? panel.call('Emulation.setDeviceMetricsOverride', { width, height: 0, deviceScaleFactor: 0, mobile: false })
+      : panel.call('Emulation.clearDeviceMetricsOverride'),
     /** Clicks the centre of the first element matching `css` (and, if given, containing `text`). */
     click: async (css, text, prepare = '') => {
       let at = null

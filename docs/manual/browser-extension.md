@@ -15,7 +15,7 @@ The extension lists the prompts in your desktop library, inserts them into web p
 ## Side panel
 
 - Click the PromptPro button in the browser's toolbar to open the side panel, or press **Cmd+Shift+P** (macOS) or **Alt+Shift+P** (Linux).
-- In the extension's side panel, **New** adds a prompt to your library, and each card's star, pencil and bin mark it as a favourite, edit it and delete it (after asking). The search box and the category pills narrow the list (W-102).
+- In the extension's side panel, **New** adds a prompt to your library (in a narrow panel it shows only its **+**), and each card's star, pencil and bin mark it as a favourite, edit it and delete it (after asking). The search box and the category pills narrow the list (W-102).
 - A card's **Insert** types the prompt into the page's text box and **Copy** puts it on the clipboard. A prompt with variables asks for them first; Enter in a field does what the form's main button does (W-103).
 - The side panel's **Stream** view starts empty and keeps only clips you grab from the clipboard; text that looks like a secret, such as an access token, is not grabbed. Select clips to merge them with new lines or commas, into a JSON array, or to clean their whitespace; each clip can be copied, inserted or deleted, **Pop** inserts the newest one and removes it, and **Purge** empties the stream (W-104).
 - The side panel's command bar finds a prompt as you type and runs it with Enter (W-105).

@@ -9,7 +9,7 @@ import { createServer } from 'node:http'
 import { dirname, join, resolve } from 'node:path'
 import { launch, resetData, startDriver, stopDriver } from './app.mjs'
 import { EXTENSION_ID, openExtension, sleep, withPage } from './chromium.mjs'
-import { blockedSite, clipStream, ownBlockedSites, panelFollowsSaves, commandBar, copyAndInsertFromCard, pickerAlwaysStrip, pickerByKeyboard, pickerHiddenChars, withoutTheApp } from './extensionFlows.mjs'
+import { blockedSite, clipStream, ownBlockedSites, panelFollowsSaves, commandBar, copyAndInsertFromCard, pickerAlwaysStrip, pickerByKeyboard, pickerHiddenChars, PICKER_STACKED, withoutTheApp } from './extensionFlows.mjs'
 
 before(startDriver)
 after(stopDriver)
@@ -281,6 +281,12 @@ test('W-101 The web page cannot read the in-page picker: prompts, the variables 
         await picker.value(`[...document.querySelectorAll('.promptpro-item')].find(e => e.textContent.includes(${JSON.stringify(secret)})).click()`)
         for (let i = 0; i < 20 && !(await picker.value(`!!document.querySelector('.promptpro-vars-form input')`)); i++) await sleep(250)
         assert.ok(await picker.value(`!!document.querySelector('.promptpro-vars-form input')`), 'no variables form')
+        // Back returns to the list with its parts one above the other; the prompt opens the form again.
+        await picker.value(`document.querySelector('#promptpro-btn-cancel-vars').click()`)
+        assert.ok(await picker.value(PICKER_STACKED), 'after Back, the picker lays out its parts side by side')
+        await picker.value(`[...document.querySelectorAll('.promptpro-item')].find(e => e.textContent.includes(${JSON.stringify(secret)})).click()`)
+        for (let i = 0; i < 20 && !(await picker.value(`!!document.querySelector('.promptpro-vars-form input')`)); i++) await sleep(250)
+        assert.ok(await picker.value(`!!document.querySelector('.promptpro-vars-form input')`), 'no variables form after Back')
 
         // What the page's own JavaScript can reach: every element, attribute, open shadow root and frame.
         const seen = await page.value(`(() => {
@@ -325,8 +331,13 @@ test('W-102 Manage the library from the side panel: new, search, category, favou
     const ui = browser.ui
     const text = `Side panel prompt ${Date.now()}`
     const card = `[...document.querySelectorAll('.prompt-card')].find(c => c.textContent.includes(${JSON.stringify(text)}))`
+    // A side panel is often narrow: the header still fits it, and New is in reach.
+    await ui.width(320)
+    await ui.until(`(() => { const h = document.querySelector('.app-header'), n = document.querySelector('#btn-new-prompt').getBoundingClientRect()
+      return innerWidth === 320 && h.scrollWidth <= h.clientWidth && n.right <= innerWidth })()`, 'the header to fit a 320 px side panel')
     await ui.click('#btn-new-prompt')
     await ui.until(`getComputedStyle(document.querySelector('#edit-modal')).display !== 'none'`, 'the New Prompt form')
+    await ui.width()
     await ui.type('#edit-prompt-text', text)
     await ui.type('#edit-prompt-category', 'Writing')
     await ui.click('#edit-modal-save')

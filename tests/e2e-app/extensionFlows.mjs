@@ -150,6 +150,13 @@ export async function commandBar(browser, url, seed) {
 }
 
 /** W-106 */
+/** True when the picker's list view has its parts one above the other and the list as wide as the picker. */
+export const PICKER_STACKED = `(() => {
+  const box = s => document.querySelector(s).getBoundingClientRect()
+  const [head, cats, list, foot, all] = ['.promptpro-header', '.promptpro-categories', '.promptpro-list', '.promptpro-footer', '.promptpro-palette'].map(box)
+  return head.bottom <= cats.top + 1 && cats.bottom <= list.top + 1 && list.bottom <= foot.top + 1 && list.width >= all.width - 4
+})()`
+
 export async function pickerByKeyboard(browser, url, seed) {
   const wanted = `Keyboard choice ${Date.now()}`
   await seed(browser, `Another prompt ${Date.now()}`, wanted)
@@ -164,6 +171,7 @@ export async function pickerByKeyboard(browser, url, seed) {
   const picker = await browser.pickerFrame()
   try {
     for (let i = 0; i < 40 && !(await picker.value(`document.querySelectorAll('.promptpro-item').length >= 2`)); i++) await sleep(250)
+    assert.ok(await picker.value(PICKER_STACKED), 'the picker lays out its search, list and key hints side by side')
     await picker.value(`document.querySelector('.promptpro-search-input').focus()`)
     // The whole text, stamp included: a library shared with earlier runs of this flow holds other "Keyboard choice" prompts.
     await picker.call('Input.insertText', { text: wanted })

@@ -3,14 +3,14 @@
 if (typeof importScripts === 'function') importScripts('secret-rules.js');
 const NATIVE_HOST = 'com.promptpro.host';
 
-// Default starter prompts if running before native daemon sync
+// Default starter prompts if running before native daemon sync. Nobody has used them yet: their cards say "never used".
 const DEFAULT_PROMPTS = [
   {
     id: 'default-code-review',
     text: 'Please review the following code for security vulnerabilities, race conditions, edge cases, and performance bottlenecks:\n\n```{{language}}\n{{selection}}\n```\n\nProvide clear, actionable recommendations with rationale.',
     category: 'Coding',
     is_favorite: true,
-    last_used: new Date().toISOString(),
+    last_used: null,
     variables: ['language', 'selection']
   },
   {
@@ -18,7 +18,7 @@ const DEFAULT_PROMPTS = [
     text: 'Refactor the following function for simplicity: no unnecessary abstractions, clear and minimal changes, and strict type safety:\n\n{{selection}}',
     category: 'Coding',
     is_favorite: true,
-    last_used: new Date().toISOString(),
+    last_used: null,
     variables: ['selection']
   },
   {
@@ -26,7 +26,7 @@ const DEFAULT_PROMPTS = [
     text: 'Summarize the core arguments and actionable insights from the following text into 3 concise bullet points:\n\n{{selection}}',
     category: 'Writing',
     is_favorite: false,
-    last_used: new Date().toISOString(),
+    last_used: null,
     variables: ['selection']
   },
   {
@@ -34,7 +34,7 @@ const DEFAULT_PROMPTS = [
     text: '### Bug Report\n- **Date:** {{date}}\n- **Component:** {{component}}\n- **Expected Behavior:** {{expected}}\n- **Actual Behavior:** {{actual}}\n- **Steps to Reproduce:**\n1. {{steps}}\n- **Logs / Error Output:**\n```\n{{clipboard}}\n```',
     category: 'Engineering',
     is_favorite: true,
-    last_used: new Date().toISOString(),
+    last_used: null,
     variables: ['component', 'expected', 'actual', 'steps', 'date', 'clipboard']
   },
   {
@@ -42,7 +42,7 @@ const DEFAULT_PROMPTS = [
     text: 'Compare and contrast the following two snippets or requirements:\n\n### Version A (Previous):\n```\n{{clip:1 | trim}}\n```\n\n### Version B (Current):\n```\n{{clip:0 | trim}}\n```\n\nDetail breaking changes, regression risks, and migration steps.',
     category: 'Engineering',
     is_favorite: false,
-    last_used: new Date().toISOString(),
+    last_used: null,
     variables: []
   },
   {
@@ -50,7 +50,7 @@ const DEFAULT_PROMPTS = [
     text: 'Please implement unit test cases for each of the following components:\n\n[CLIPBOARDSPLIT][SPLITLOOP]- Test Suite for: {{item | capwords}}\n[/SPLITLOOP]\nInclude edge cases, error conditions, and mocked dependencies.',
     category: 'Coding',
     is_favorite: false,
-    last_used: new Date().toISOString(),
+    last_used: null,
     variables: []
   },
   {
@@ -58,7 +58,7 @@ const DEFAULT_PROMPTS = [
     text: 'Explain the following error succinctly in 2 sentences, followed by the exact fix:\n\n```\n{{selection | trim}}\n``` [AUTOSUBMIT]',
     category: 'Coding',
     is_favorite: false,
-    last_used: new Date().toISOString(),
+    last_used: null,
     variables: ['selection']
   }
 ];
@@ -189,7 +189,8 @@ async function savePrompt(change, { is_favorite, variables } = {}) {
   const existing = prompts.findIndex(p => p.id === id);
   if (!isNative) {
     const before = prompts[existing] || { id, category: 'General', is_favorite: false, variables: variables || [] };
-    prompt = { ...before, text, category: category || before.category, last_used: new Date().toISOString() };
+    // Saving is not using: the prompt keeps the time it was last used, and a new one has none.
+    prompt = { ...before, text, category: category || before.category, last_used: before.last_used ?? null };
   }
   if (is_favorite !== undefined && !!is_favorite !== !!prompt.is_favorite) {
     const { success } = await changeLibrary({ type: 'toggle_favorite', id });
