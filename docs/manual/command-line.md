@@ -17,7 +17,7 @@ The program comes with the app.
 
   If `~/.local/bin` is not on your `PATH`, add `export PATH="$HOME/.local/bin:$PATH"` to `~/.zshrc`.
 
-  Open the app once first, through **Open Anyway** (see [Install](install.md)). Until then, macOS holds the program when it is started from a terminal, and the command waits without printing anything.
+  Open the app once first (see [Install](install.md)), so that macOS has checked the download before the program is started from a terminal.
 - **Linux:** the package installs it as `/usr/bin/promptpro-cli`. Link it the same way to type `promptpro`.
 
 The examples below use `promptpro`. It reads the library where the app keeps it (see [Install](install.md)), whether the app is running or not (W-125). To read another library, set `PROMPTPRO_DB_PATH` to its file.

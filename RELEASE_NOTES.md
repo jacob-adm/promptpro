@@ -2,6 +2,77 @@
 
 PromptPro is an offline-first macOS and Linux prompt manager. Its browser extension, for Chrome and other Chromium browsers and for Firefox, reads and writes the same prompt library.
 
+## v1.1.10 (2026-12-17)
+
+1.1.10 is the first release whose macOS files are signed with a Developer ID and notarized by Apple, so macOS opens it without **Open Anyway**. The app does the same as 1.1.9. Use it instead of 1.1.9 on macOS. On Linux the two differ only in their version number.
+
+### What's new since v1.1.9
+
+- **Signed and notarized on macOS.** The app, the programs inside it (`promptpro-cli` and `promptpro-host`), the disk image and the helper on its own are signed with the Developer ID of Jacob Adm (team `74P86QE43S`) and notarized by Apple. The app and the disk image carry Apple's ticket, so the check also works offline. The disk image opens without a warning, and macOS asks once whether to open an app downloaded from the internet. To check an installed copy yourself, run `spctl -a -vv -t exec /Applications/PromptPro.app`. It prints `accepted` and `source=Notarized Developer ID`.
+- **Accessibility may need allowing again, once.** macOS ties the Accessibility permission to how an app is signed. 1.1.9 and earlier were signed ad hoc, so after you install 1.1.10, PromptPro may say it needs keyboard control even though System Settings › Privacy & Security › Accessibility lists it as allowed. Remove PromptPro from that list with **−**, then add it again with **+**.
+- The install page and the README no longer send you through **Open Anyway**. Its steps are kept for 1.1.9 and earlier.
+
+### Files
+
+| Platform | Files |
+| --- | --- |
+| macOS (Apple Silicon) | `PromptPro_1.1.10_aarch64.dmg`, `PromptPro_1.1.10_aarch64.app.zip`, `promptpro-host-1.1.10-macos-aarch64` |
+| Linux (x86_64) | `prompt-pro_1.1.10_amd64.deb`, `prompt-pro_1.1.10_amd64.AppImage` |
+| Browser extension | `promptpro-extension-1.1.10.zip` (Chrome: **Load unpacked**; Firefox: temporary add-on) |
+
+`promptpro-cli` is inside the app zip, the disk image and the Linux files; it is not a separate download. No Windows files are attached to this release (see Known gaps). The [install page](docs/manual/install.md) has the steps for each file.
+
+### How the files are built
+
+The v1.1.10 files were built by hand on 2026-12-17 on an Apple Silicon Mac running macOS 26.7.3, from commit `cac2990` of the development history. That history is not published: this repository's 1.1.10 commit is the tree of that commit with these release notes and the test that checks them added; neither changes app code or what goes into a file. No hosted build exists for this release.
+
+- macOS: `ci/macos/release.sh`, which runs `npm ci` and `npm run build:macos` (Tauri CLI 1.6.3) in a clean copy of the commit, with the Developer ID Application certificate of team `74P86QE43S` and an App Store Connect API key. Tauri signs every program and the bundle with the hardened runtime and a secure timestamp, has Apple notarize the app and staples the ticket to it before it makes the disk image. The script then signs, notarizes and staples the disk image, has Apple notarize the helper, and prints the sums only after `codesign`, `stapler` and Gatekeeper (`spctl`) accept each file. The app zip is `ditto -c -k --keepParent` of the stapled `PromptPro.app`, and the helper is the `promptpro-host` inside it.
+- Linux: `ci/linux/release.sh`, which builds both files from the commit in a `linux/amd64` Ubuntu 22.04 container (Docker 29.10.1, emulated on the Mac) and starts each on a clean Ubuntu 22.04 before it prints their sums.
+- The extension zip is the `chrome-extension` folder of the commit.
+
+To check the files:
+
+```bash
+gh release download v1.1.10 --repo jacob-adm/promptpro && shasum -a 256 -c SHA256SUMS.txt
+```
+
+On a Mac, `spctl -a -vv -t open --context context:primary-signature PromptPro_1.1.10_aarch64.dmg` also shows that Apple notarized the disk image.
+
+| File | SHA-256 |
+| --- | --- |
+| `PromptPro_1.1.10_aarch64.dmg` | `042a77152ccd2fbff38f3840db7b2e11c2e21546a1a041a20b7d7df7c22c24a7` |
+| `PromptPro_1.1.10_aarch64.app.zip` | `39f2c6e2b7f5da96fb6d1eabd385a8152ef8b788a027518cd939cf448ae1a12f` |
+| `promptpro-host-1.1.10-macos-aarch64` | `bc1929caeb201a8d0e685cae02ec6118d074cdc38453f8640a7de3da1b0e5755` |
+| `prompt-pro_1.1.10_amd64.deb` | `84a73df1e5c97313f02905cf6450c2e9991fd9139fa4c242d6144cb65d382212` |
+| `prompt-pro_1.1.10_amd64.AppImage` | `395c26ec5f966b5b79bf2e1818c49877e630d20abedc4f38de3f795487503557` |
+| `promptpro-extension-1.1.10.zip` | `68ca6f5bf77a3186f1924d4aaa6a3ad3edaf1028babd547f8bd42dc7e28e6e45` |
+
+### Verification
+
+On 2026-12-17, by the gates in [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md), all on commit `cac2990`: `ci/macos/run.sh` passed 29 of 29 checks on the real macOS app, none retried; `ci/e2e/run.sh` passed 87 of 87 workflow checks on the real Linux app, none retried; `ci/linux/run.sh` passed (202 Rust and 457 frontend tests, and the `.deb` installed and started on a clean Ubuntu 22.04, where the installed `promptpro-cli` reported 1.1.10); and `ci/windows/run.sh` passed (the Windows build compiles and its Rust tests pass under Wine; the app is not started).
+
+Gatekeeper (`spctl`) accepts the app unpacked from the release zip and the release disk image, each as `source=Notarized Developer ID`, and `xcrun stapler validate` passes on both. Apple's notary service accepted the app, the disk image and the helper. `promptpro-cli` inside the zipped app reports 1.1.10.
+
+### Checked on
+
+- macOS 26.7.3, Apple Silicon, 2026-12-17: the automated gates and the signature checks above.
+- Ubuntu 22.04 (in a container with a virtual display), 2026-12-17: the automated gates above. The x86_64 release files, emulated: the `.deb` installed with `apt` and started; the AppImage's contents, unpacked from the release file, started next to a desktop's font and graphics libraries.
+- The hand checks in sections 2 to 4 of the release checklist were not run for 1.1.10, and the release's download had not been opened by hand when these notes were written.
+
+### Known gaps
+
+- **Signing, checked by hand:** whether `promptpro-cli` started from a terminal runs before the downloaded app has been opened once was not checked; the manual still says to open the app first.
+- **The command line program** has not been run on Linux outside a container, and not on Windows. Over MCP, the prompts were checked with test clients and, with 1.1.8, in Claude Code; not in each app the manual names.
+- **Hand checks not run for 1.1.10:** on macOS, inserting with Accessibility allowed in an installed copy (W-52), the Deck's shortcut over another app, a prompt hotkey with blanks, the rest of the menu bar menu (W-84) and opening a prompt in an external editor (W-12); on Linux, inserting into another app (W-52), the tray menu (W-84) and the external editor (W-12); the extension's keyboard commands (W-107); Brave and Edge.
+- **Tooltips** outside the prompt editor were checked by unit tests and the end-to-end workflows, not looked at by hand.
+- **Pausing at the moment a filter is saved:** a pause from the menu in the instant the Inbox is saving a filter can still be undone by that save.
+- **Restoring a backup** was not tried on macOS, and undoing a restore has no test.
+- **Menu bar icon on a light menu bar** was not looked at; a template image follows the menu bar's colour.
+- **Linux:** the files have not been run on a real x86_64 computer or in a desktop session (X11 or Wayland), only emulated in containers. The `.AppImage` was not executed as a file: its contents were unpacked from it and started. An AppImage relies on the font and graphics libraries of a desktop system, and on FUSE to run directly. The Linux files are not signed; check them against the sums above.
+- **Windows:** no Windows files. The app compiles for Windows and its Rust tests pass under Wine, but it has never been started on Windows.
+- **Firefox:** temporary add-on only until a signed listing exists. Chrome: not on the Chrome Web Store.
+- No auto-update, and no Intel macOS build.
+
 ## v1.1.9 (2026-12-09)
 
 1.1.9 shows the prompt editor when you open a prompt at the size the app starts with, lets you rename and delete contexts, and gives every screen the tooltips the prompt editor has had since 1.1.6. Use it instead of 1.1.8 on macOS and Linux.

@@ -47,7 +47,7 @@ npm ci
 npm run tauri dev
 ```
 
-To build release bundles, run `npm run build:macos` on a Mac or `npm run build:linux` on Linux. On a Mac, use `npm run build:macos` rather than `npm run tauri build`. Building the disk image runs a Finder step that lays out its window, and that step copies the new `PromptPro.app` over the one in `/Applications`. The script sets `CI=true`, which skips it; the disk image keeps the app and the Applications link, with Finder's default layout.
+To build release bundles, run `npm run build:macos` on a Mac or `npm run build:linux` on Linux. On a Mac, use `npm run build:macos` rather than `npm run tauri build`. Building the disk image runs a Finder step that lays out its window, and that step copies the new `PromptPro.app` over the one in `/Applications`. The script sets `CI=true`, which skips it; the disk image keeps the app and the Applications link, with Finder's default layout. These bundles are signed ad hoc; files for a release come from `ci/macos/release.sh`, which signs them with a Developer ID and has them notarized.
 
 To use the extension against a development build, load `chrome-extension/` as an unpacked extension in `chrome://extensions` (Developer mode). The app registers the helper for Chrome, Chromium, Brave and Edge each time it starts.
 
@@ -61,6 +61,7 @@ To use the extension against a development build, load `chrome-extension/` as an
 | `cd src-tauri && cargo test` | Rust tests (backend and helper) |
 | `npm audit --audit-level=high` and `cd src-tauri && cargo audit` | Known advisories: a high or critical one in any npm package, development tools included, or any RustSec vulnerability, fails the check (`brew install cargo-audit`) |
 | `ci/linux/run.sh` | the Linux build and the checks above, in Docker, then installs the built `.deb` on a clean Ubuntu and starts it (waits while another Linux or end-to-end run is going) |
+| `ci/macos/release.sh <out-dir>` | builds the macOS release files (disk image, app zip, helper) from a committed revision, signs them with a Developer ID, has Apple notarize them, checks each with Gatekeeper and prints their SHA-256 sums; needs the certificate and the notary key named in its header |
 | `ci/linux/release.sh <out-dir>` | builds the Linux release files (`.deb` and AppImage, x86_64) from a committed revision in Docker, starts each on a clean Ubuntu, and prints their SHA-256 sums |
 | `ci/e2e/run.sh` | the end-to-end workflows in `tests/e2e-app`, in Docker, including the visual baselines ([how to approve a visual change](architecture/visual.md#approving-a-change)); waits while another Linux or end-to-end run is going |
 | `ci/macos/run.sh` | builds `PromptPro.app` and runs `tests/macos` (needs a Mac with Accessibility permission for the terminal; a second run waits for the first) |
@@ -80,6 +81,7 @@ Tests in `tests/unit/` keep these honest:
 - `userManual.test.ts`: the manual cites every verified workflow and no other, every page is linked from the manual's home page and carries the navigation line, and every relative link resolves.
 - `honestClaims.test.ts`, `plainLanguage.test.ts`, `noEmoji.test.ts`: the interface source makes no false security claims and uses plain words.
 - `debStartsClean.test.ts`: the Linux package asks for the library the app loads at start, and the Linux gate starts the installed package on a clean system.
+- `macRelease.test.ts`: the macOS release build refuses to start without a Developer ID and a notary key, and checks every file with Gatekeeper before it prints their sums.
 - `linuxRelease.test.ts`: the Linux release build uses the committed revision, starts both files before it prints their sums, and every file that names the version agrees.
 - `windowsGate.test.ts`: the Windows gate tests the revision it was given and runs every test binary it built under its memory limits, and the release checklist says it runs under Wine.
 - `releaseChecklist.test.ts`: every `manual` workflow is on the [release checklist](RELEASE_CHECKLIST.md), which also lists the gates and the checks in real browsers to run before a release.

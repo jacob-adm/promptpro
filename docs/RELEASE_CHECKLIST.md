@@ -6,7 +6,7 @@ The automated gates cover most workflows ([workflows](workflows.md)). This list 
 
 ## 1. Build and gates, on the release commit
 
-Build the release files with `npm run build:macos` on a Mac, and the Linux files with `ci/linux/release.sh <out-dir> . <commit>`, which runs on any machine with Docker: it builds the `.deb` and the AppImage for x86_64 from that commit, starts each on a clean Ubuntu 22.04 (the AppImage unpacked, next to a desktop's font and graphics libraries), and prints their SHA-256 sums. On a Mac, do not use `npm run tauri build`: its disk image step copies the new app over the one in `/Applications`.
+Build the macOS files with `ci/macos/release.sh <out-dir> . <commit>` on a Mac that has the Developer ID certificate and the notary key its header names: it builds that commit with `npm run build:macos`, signs every program and the disk image with the Developer ID, has Apple notarize them, checks each with Gatekeeper and prints their SHA-256 sums. Build the Linux files with `ci/linux/release.sh <out-dir> . <commit>`, which runs on any machine with Docker: it builds the `.deb` and the AppImage for x86_64 from that commit, starts each on a clean Ubuntu 22.04 (the AppImage unpacked, next to a desktop's font and graphics libraries), and prints their SHA-256 sums. On a Mac, do not use `npm run tauri build`: its disk image step copies the new app over the one in `/Applications`.
 
 | Gate | Command | Passes when |
 | :--- | :--- | :--- |
@@ -26,7 +26,7 @@ Use the release build, installed in Applications, on a Mac with Chrome.
 3. **A prompt hotkey with blanks.** Give a prompt containing `{{topic}}` a hotkey (open it, click its hotkey field, press **Ctrl+Option+J**). In TextEdit, press that hotkey. The Deck opens on **Fill in the blanks**. Type a topic and press **Enter**. The filled text appears in TextEdit. On Linux this is checked by the gate (W-62, W-112).
 4. **The menu bar menu (W-84).** Click the PromptPro icon in the menu bar. **Open PromptPro** shows the main window. **Command Deck…** opens the Deck. With TextEdit in front, a prompt under **Favorite prompts** is inserted into it. **Pause clipboard capture** changes to **Resume clipboard capture**, and text you copy then does not appear in the Inbox.
 5. **Open a prompt in an external editor (W-12).** Open a prompt and click **Open in external editor**. Its Markdown file opens in your default editor. Change a word and save. Within a few seconds the change appears in PromptPro.
-6. **Install from a download.** Download the release's `.dmg` with a browser and follow [Install](manual/install.md) from the downloads folder: macOS asks for **Open Anyway** for the disk image and then for the app. Afterwards `promptpro-cli --version` in Terminal prints the release's version.
+6. **Install from a download.** Download the release's `.dmg` with a browser and follow [Install](manual/install.md) from the downloads folder: the disk image opens without a warning, and macOS asks once whether to open the app, with no **Open Anyway**. Afterwards `promptpro-cli --version` in Terminal prints the release's version.
 
 ## 3. By hand on Linux
 

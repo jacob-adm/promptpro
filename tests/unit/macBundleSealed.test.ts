@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 
-// macOS reports a downloaded app as "damaged" when only its binary is signed. The bundle is signed
-// ad hoc as a whole, the macOS gate refuses a bundle that does not verify, and the install text
-// names the way past the warning that macOS still offers.
+// macOS reports a downloaded app as "damaged" when only its binary is signed. Development and gate
+// builds sign the bundle ad hoc as a whole, and the macOS gate refuses a bundle that does not verify.
+// Release builds are signed with a Developer ID and notarized (ci/macos/release.sh), and the install
+// text says so.
 describe('the macOS app bundle is sealed', () => {
   it('is signed ad hoc as a whole bundle by the build', () => {
     expect(JSON.parse(readFileSync('src-tauri/tauri.conf.json', 'utf8')).tauri.bundle.macOS.signingIdentity).toBe('-')
@@ -16,9 +17,10 @@ describe('the macOS app bundle is sealed', () => {
     expect(gate.indexOf('step checks')).toBeGreaterThan(verify)
   })
 
-  it.each(['README.md', 'docs/manual/install.md'])('%s sends a first launch through Open Anyway', file => {
+  it.each(['README.md', 'docs/manual/install.md'])('%s says the release is notarized, with no Open Anyway for it', file => {
     const text = readFileSync(file, 'utf8')
-    expect(text).toContain('**Open Anyway**')
+    expect(text).toContain('notarized by Apple')
+    expect(text).not.toContain('is not signed by a registered developer')
     expect(text).not.toMatch(/right-click PromptPro and choose \*\*Open\*\*/)
   })
 })

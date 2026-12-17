@@ -16,13 +16,15 @@ The release notes list a SHA-256 sum for each file.
 
 ## macOS
 
-The build is not signed by a registered developer or notarized, so macOS asks you to allow it twice: once for the disk image and once for the app.
+The app and the disk image are signed with a Developer ID certificate and notarized by Apple.
 
-1. Open the downloaded `.dmg`. macOS says Apple could not verify it. Choose **Done**, not **Move to Trash**. Open System Settings › Privacy & Security, scroll to the message about the `.dmg` and choose **Open Anyway**, then confirm. The disk image opens.
+1. Open the downloaded `.dmg`.
 2. If an older PromptPro is running, quit it. Drag PromptPro to Applications, replacing the old copy.
-3. Open PromptPro from Applications. If macOS says Apple could not verify the app, choose **Done** and **Open Anyway** again, this time for PromptPro.
+3. Open PromptPro from Applications. macOS says PromptPro was downloaded from the internet and asks whether to open it. Choose **Open**.
 
 The `.app.zip` skips step 1: unzip it, move PromptPro to Applications and do step 3.
+
+Releases 1.1.9 and earlier are not notarized. For those, macOS says Apple could not verify the file: choose **Done**, then **Open Anyway** in System Settings › Privacy & Security, once for the disk image and once for the app.
 
 ## Linux
 
