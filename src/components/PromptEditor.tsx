@@ -136,17 +136,14 @@ export const PromptEditor: React.FC<PromptEditorProps> = ({
   };
   const samples = [resolved?.sampleSelection && 'test selection', resolved?.sampleClipboard && 'test clipboard'].filter(Boolean);
 
-  // Sync test variable fields when template variables change
+  // Give each blank of the template a test value field. The state is kept as it is when every blank has one:
+  // a new object would change the preview, whose blanks then run this again, and the preview would never settle.
   useEffect(() => {
-    if (preview.variables.length > 0) {
-      setTestVariables(prev => {
-        const next = { ...prev };
-        for (const v of preview.variables) {
-          if (next[v] === undefined) next[v] = '';
-        }
-        return next;
-      });
-    }
+    setTestVariables(prev => {
+      const missing = preview.variables.filter(v => prev[v] === undefined);
+      if (!missing.length) return prev;
+      return { ...prev, ...Object.fromEntries(missing.map(v => [v, ''])) };
+    });
   }, [preview.variables]);
 
   const handleInsertToken = (token: string) => {

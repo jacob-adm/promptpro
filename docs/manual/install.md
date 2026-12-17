@@ -24,6 +24,8 @@ The app and the disk image are signed with a Developer ID certificate and notari
 
 The `.app.zip` skips step 1: unzip it, move PromptPro to Applications and do step 3.
 
+After an update from 1.1.9 or earlier, the Command Deck may say PromptPro needs keyboard control although its switch is on under System Settings › Privacy & Security › Accessibility. macOS ties that permission to how the app is signed, and the signature changed in 1.1.10, so turning the switch on is not enough. Remove PromptPro from the list with **−**, or run `tccutil reset Accessibility com.promptpro.dev` in Terminal, then add it again with **+** and choose PromptPro in Applications. This is needed once.
+
 Releases 1.1.9 and earlier are not notarized. For those, macOS says Apple could not verify the file: choose **Done**, then **Open Anyway** in System Settings › Privacy & Security, once for the disk image and once for the app.
 
 ## Linux
