@@ -13,6 +13,9 @@ use tauri::{AppHandle, GlobalShortcutManager, Manager, PhysicalPosition, WindowB
 
 pub const DECK_LABEL: &str = "deck";
 pub const DECK_SHORTCUT: &str = "CmdOrCtrl+Shift+Space";
+/// Time between one key event and the next, as enigo leaves on macOS.
+#[cfg(target_os = "macos")]
+const KEY_GAP: Duration = Duration::from_millis(20);
 const DECK_SIZE: (f64, f64) = (560.0, 400.0);
 /// Time for the OS to hand focus back to the previous app before keystrokes are sent.
 const FOCUS_RETURN: Duration = Duration::from_millis(180);
@@ -273,6 +276,52 @@ fn keyboard() -> Result<Enigo, String> {
     Enigo::new(&Settings::default()).map_err(|_| ACCESSIBILITY_HINT.to_string())
 }
 
+/// A key going down or up that says itself which modifiers are held. Left to macOS, the event takes
+/// them from what it has registered so far, which can miss a Command pressed a moment earlier: the
+/// app in front then gets the letter v instead of a paste.
+#[cfg(target_os = "macos")]
+fn key_event(keycode: u16, down: bool, held: core_graphics::event::CGEventFlags) -> Result<core_graphics::event::CGEvent, String> {
+    use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
+    let event = CGEventSource::new(CGEventSourceStateID::CombinedSessionState)
+        .and_then(|source| core_graphics::event::CGEvent::new_keyboard_event(source, keycode, down))
+        .map_err(|_| ACCESSIBILITY_HINT.to_string())?;
+    event.set_flags(held);
+    Ok(event)
+}
+
+/// Presses and releases one key, with ⌘ (Ctrl elsewhere) or with no modifier.
+#[cfg(target_os = "macos")]
+fn tap_key(kb: &mut Enigo, key: Key, with_modifier: bool) -> Result<(), String> {
+    use core_graphics::event::{CGEventFlags, CGEventTapLocation};
+    let tap = |held| {
+        let keycode = u16::try_from(key).map_err(|_| "this keyboard layout has no such key".to_string())?;
+        for down in [true, false] {
+            thread::sleep(KEY_GAP);
+            key_event(keycode, down, held)?.post(CGEventTapLocation::HID);
+        }
+        Ok(())
+    };
+    if !with_modifier {
+        return tap(CGEventFlags::CGEventFlagNull);
+    }
+    kb.key(Key::Meta, Direction::Press).map_err(|_| ACCESSIBILITY_HINT.to_string())?;
+    let tapped = tap(CGEventFlags::CGEventFlagCommand);
+    kb.key(Key::Meta, Direction::Release).map_err(|_| ACCESSIBILITY_HINT.to_string())?;
+    tapped
+}
+
+#[cfg(not(target_os = "macos"))]
+fn tap_key(kb: &mut Enigo, key: Key, with_modifier: bool) -> Result<(), String> {
+    if with_modifier {
+        kb.key(Key::Control, Direction::Press).map_err(|_| ACCESSIBILITY_HINT.to_string())?;
+    }
+    let tapped = kb.key(key, Direction::Click);
+    if with_modifier {
+        kb.key(Key::Control, Direction::Release).map_err(|_| ACCESSIBILITY_HINT.to_string())?;
+    }
+    tapped.map_err(|_| ACCESSIBILITY_HINT.to_string())
+}
+
 /// The running app, so key presses can be sent from its main thread.
 static APP: std::sync::OnceLock<AppHandle> = std::sync::OnceLock::new();
 
@@ -332,7 +381,7 @@ fn deliver(res: &TemplateResolution, method: InjectMethod) -> Result<(), String>
             InjectMethod::Clipboard => {}
         }
         if submit {
-            keyboard()?.key(Key::Return, Direction::Click).map_err(|_| ACCESSIBILITY_HINT.to_string())?;
+            tap_key(&mut keyboard()?, Key::Return, false)?;
         }
         Ok(())
     })
@@ -623,12 +672,8 @@ pub async fn read_text() -> Result<String, String> {
 /// Presses ⌘V (Ctrl+V elsewhere) in the frontmost app.
 fn send_paste_keys() -> Result<(), String> {
     let mut kb = keyboard()?;
-    let modifier = if cfg!(target_os = "macos") { Key::Meta } else { Key::Control };
     thread::sleep(Duration::from_millis(40));
-    kb.key(modifier, Direction::Press).map_err(|_| ACCESSIBILITY_HINT.to_string())?;
-    let pressed = kb.key(Key::Unicode('v'), Direction::Click);
-    kb.key(modifier, Direction::Release).map_err(|_| ACCESSIBILITY_HINT.to_string())?;
-    pressed.map_err(|_| ACCESSIBILITY_HINT.to_string())
+    tap_key(&mut kb, Key::Unicode('v'), true)
 }
 
 /// Puts a picture on the clipboard and, for Paste, pastes it. Pictures cannot be typed out.
@@ -670,6 +715,7 @@ pub fn deliver_raw(text: &str, method: InjectMethod) -> Result<(), String> {
         mimic: false,
         mimic_delay_ms: None,
         file_reads: Vec::new(),
+        bad_dates: Vec::new(),
         file_writes: Vec::new(),
     };
     deliver(&res, method)
@@ -855,6 +901,19 @@ pub async fn set_prompt_hotkey(app_handle: AppHandle, prompt_id: String, acceler
 mod tests {
     use super::*;
 
+    // Built, never sent. Without its own flags the event takes whatever macOS has registered: here, no Command.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_key_event_carries_its_modifiers_itself() {
+        use core_graphics::event::CGEventFlags;
+        for down in [true, false] {
+            let paste = key_event(9, down, CGEventFlags::CGEventFlagCommand).unwrap();
+            assert!(paste.get_flags().contains(CGEventFlags::CGEventFlagCommand), "down {down}");
+            let enter = key_event(36, down, CGEventFlags::CGEventFlagNull).unwrap();
+            assert!(enter.get_flags().is_empty(), "down {down}: {:?}", enter.get_flags());
+        }
+    }
+
     #[test]
     fn hotkeys_of_deleted_or_moved_prompts_are_released_and_new_ones_bound() {
         let registered = HashMap::from([
@@ -898,6 +957,7 @@ mod tests {
             mimic: false,
             mimic_delay_ms: None,
             file_reads: Vec::new(),
+            bad_dates: Vec::new(),
             file_writes: Vec::new(),
         };
         assert_eq!(effective_method(&base, InjectMethod::Paste), InjectMethod::Paste);

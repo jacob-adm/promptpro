@@ -322,6 +322,14 @@ pub fn unescape_filter_arg(s: &str) -> String {
         .replace("\\\\", "\\")
 }
 
+/// A formatted date as text, or None when the format does not exist or does not fit the value.
+/// `to_string()` panics on those.
+fn date_text(date: impl std::fmt::Display) -> Option<String> {
+    use std::fmt::Write;
+    let mut text = String::new();
+    write!(text, "{date}").ok().map(|_| text)
+}
+
 pub fn translate_date_spec(spec: &str) -> String {
     spec.replace("YYYY", "%Y")
         .replace("yyyy", "%Y")
@@ -625,15 +633,16 @@ pub fn apply_filter(text: &str, filter: &str) -> String {
         "format" | "date_format" => {
             if let Some(spec) = filter_arg {
                 let chrono_spec = translate_date_spec(spec);
-                if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(text) {
-                    return dt.format(&chrono_spec).to_string();
+                let formatted = if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(text) {
+                    date_text(dt.format(&chrono_spec))
                 } else if let Ok(naive_dt) = chrono::NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M:%S") {
-                    return naive_dt.format(&chrono_spec).to_string();
+                    date_text(naive_dt.format(&chrono_spec))
                 } else if let Ok(naive_d) = chrono::NaiveDate::parse_from_str(text, "%Y-%m-%d") {
-                    return naive_d.format(&chrono_spec).to_string();
+                    date_text(naive_d.format(&chrono_spec))
                 } else {
-                    return Local::now().format(&chrono_spec).to_string();
-                }
+                    date_text(Local::now().format(&chrono_spec))
+                };
+                return formatted.unwrap_or_else(|| text.to_string());
             }
             text.to_string()
         }
@@ -818,6 +827,8 @@ pub struct TemplateResolution {
     pub mimic_delay_ms: Option<u64>,
     /// Files the prompt reads ({{file:...}}, [CLIPBOARDFROMFILE]) and writes ([TOTEXTFILE]).
     pub file_reads: Vec<String>,
+    /// Date tokens left as written because their format does not exist.
+    pub bad_dates: Vec<String>,
     pub file_writes: Vec<String>,
 }
 
@@ -872,6 +883,7 @@ fn resolve_with(
     files: FileAccess,
 ) -> TemplateResolution {
     let mut file_reads: Vec<String> = Vec::new();
+    let mut bad_dates: Vec<String> = Vec::new();
     let now = Local::now();
     let date_str = now.format("%Y-%m-%d").to_string();
     let time_str = now.format("%H:%M:%S").to_string();
@@ -1473,7 +1485,10 @@ fn resolve_with(
     if let Ok(re_date) = Regex::new(r#"\[DATE(?:\s+FORMAT="([^"]*)"|="([^"]*)"|:([A-Za-z0-9_\-/: ]+))?\]"#) {
         current_text = re_date.replace_all(&current_text, |caps: &regex::Captures| {
             if let Some(fmt) = caps.get(1).or_else(|| caps.get(2)).or_else(|| caps.get(3)) {
-                now.format(&translate_date_spec(fmt.as_str())).to_string()
+                date_text(now.format(&translate_date_spec(fmt.as_str()))).unwrap_or_else(|| {
+                    bad_dates.push(caps[0].to_string());
+                    caps[0].to_string()
+                })
             } else {
                 date_str.clone()
             }
@@ -1482,7 +1497,10 @@ fn resolve_with(
     if let Ok(re_datetime) = Regex::new(r#"\[DATETIME(?:\s+FORMAT="([^"]*)")?\]"#) {
         current_text = re_datetime.replace_all(&current_text, |caps: &regex::Captures| {
             if let Some(fmt) = caps.get(1) {
-                now.format(&translate_date_spec(fmt.as_str())).to_string()
+                date_text(now.format(&translate_date_spec(fmt.as_str()))).unwrap_or_else(|| {
+                    bad_dates.push(caps[0].to_string());
+                    caps[0].to_string()
+                })
             } else {
                 datetime_str.clone()
             }
@@ -1633,6 +1651,7 @@ fn resolve_with(
         mimic,
         mimic_delay_ms,
         file_reads,
+        bad_dates,
         file_writes: to_text_files,
     }
 }
@@ -1807,5 +1826,18 @@ mod needs_clipboard_tests {
         ] {
             assert!(needs_clipboard(&format!("Use this: {t}")), "does not read the clipboard for: {t}");
         }
+    }
+
+    #[test]
+    fn a_date_format_that_does_not_exist_stays_as_written_and_does_not_crash() {
+        let fill = |t: &str| crate::resolver::preview_template_context(t, &std::collections::HashMap::new(), None, None, None, None, None, None);
+        for bad in [r#"[DATE FORMAT="%"]"#, r#"[DATE FORMAT="%Q"]"#, r#"[DATE FORMAT="%Y %"]"#, r#"[DATE FORMAT="100%"]"#, r#"[DATE="%"]"#, r#"[DATETIME FORMAT="%Q"]"#] {
+            assert_eq!(fill(&format!("On {bad} we ship")).text, format!("On {bad} we ship"));
+        }
+        for bad in ["{{date | format:%Q}}", "{{date | format:%H}}", "{{datetime | format:%}}"] {
+            assert!(!fill(bad).text.is_empty(), "{bad}");
+        }
+        let year = chrono::Local::now().format("%Y").to_string();
+        assert_eq!(fill(r#"[DATE FORMAT="YYYY"] {{date | format:%Y}} [DATE FORMAT="%Y%%"]"#).text, format!("{year} {year} {year}%"));
     }
 }

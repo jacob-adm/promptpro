@@ -9,6 +9,7 @@ import { Clipboard, Folder, Star, Timer, X, Zap } from 'lucide-react';
 import { Icon } from './Icon';
 import { ask } from '../utils/ask';
 import { Tooltip } from './Tooltip';
+import { DeletedPrompts } from './DeletedPrompts';
 
 interface Prompt {
   id: string;
@@ -180,7 +181,7 @@ export const PromptList: React.FC<PromptListProps> = ({
 
   const handleDelete = async (e: React.MouseEvent, id: string) => {
     e.stopPropagation();
-    if (!(await ask('Delete this prompt?'))) return;
+    if (!(await ask('Delete this prompt? You can restore it from Recently deleted for 30 days.'))) return;
     try {
       await deletePrompt(id);
       toast.success('Prompt deleted');
@@ -525,6 +526,8 @@ export const PromptList: React.FC<PromptListProps> = ({
           })
         )}
       </div>
+
+      <DeletedPrompts />
 
       {/* Quick Move Category Modal */}
       {moveModalPrompt && (

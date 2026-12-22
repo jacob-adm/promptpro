@@ -64,6 +64,29 @@ pub enum Upsert {
     Unchanged,
 }
 
+/// How long a deleted prompt can be restored.
+pub const KEEP_DELETED_DAYS: i64 = 30;
+
+/// Everything a deleted prompt needs to come back as it was; stored as JSON in `deleted_prompts`.
+#[derive(Debug, Serialize, Deserialize)]
+struct DeletedRecord {
+    prompt: Prompt,
+    versions: Vec<PromptVersion>,
+    libraries: Vec<String>,
+    hotkey: Option<String>,
+}
+
+/// A deleted prompt as the "Recently deleted" list shows it.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct DeletedPrompt {
+    pub id: String,
+    pub text: String,
+    pub category: String,
+    pub is_favorite: bool,
+    pub versions: usize,
+    pub deleted_at: DateTime<Utc>,
+}
+
 /// Switches context and inject method while `app` is the frontmost application.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -239,6 +262,24 @@ impl Database {
         )?;
 
         conn.execute(
+            // The app, the extension helper, file sync and import all overwrite prompts, so the database itself
+            // keeps the text they replace: up to 50 per prompt, besides the checkpoints made by hand.
+            "CREATE TRIGGER IF NOT EXISTS keep_replaced_text BEFORE UPDATE OF text ON prompts
+             WHEN OLD.text IS NOT NEW.text AND OLD.text IS NOT (
+                SELECT content FROM prompt_versions WHERE prompt_id = OLD.id ORDER BY version_number DESC LIMIT 1)
+             BEGIN
+                INSERT INTO prompt_versions (id, prompt_id, version_number, content, notes, timestamp)
+                VALUES ('auto-' || lower(hex(randomblob(16))), OLD.id,
+                    (SELECT COALESCE(MAX(version_number), 0) + 1 FROM prompt_versions WHERE prompt_id = OLD.id),
+                    OLD.text, 'Saved automatically', strftime('%Y-%m-%d %H:%M:%f+00:00', 'now'));
+                DELETE FROM prompt_versions WHERE prompt_id = OLD.id AND id LIKE 'auto-%' AND id NOT IN (
+                    SELECT id FROM prompt_versions WHERE prompt_id = OLD.id AND id LIKE 'auto-%'
+                    ORDER BY version_number DESC LIMIT 50);
+             END",
+            [],
+        )?;
+
+        conn.execute(
             "CREATE TABLE IF NOT EXISTS libraries (
                 id TEXT PRIMARY KEY,
                 name TEXT NOT NULL,
@@ -329,6 +370,11 @@ impl Database {
                 accelerator TEXT NOT NULL UNIQUE,
                 FOREIGN KEY (prompt_id) REFERENCES prompts(id)
             )",
+            [],
+        )?;
+
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS deleted_prompts (id TEXT PRIMARY KEY, deleted_at TEXT NOT NULL, data TEXT NOT NULL)",
             [],
         )?;
 
@@ -665,12 +711,94 @@ impl Database {
         prompts.collect::<Result<Vec<_>, _>>().map_err(Into::into)
     }
 
+    /// Deletes a prompt, keeping a copy that can be restored for `KEEP_DELETED_DAYS`.
     pub fn delete_prompt(&self, prompt_id: &str) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        if let Some(prompt) = self.get_prompts()?.into_iter().find(|p| p.id == prompt_id) {
+            let libraries = self
+                .conn
+                .prepare("SELECT library_id FROM library_prompts WHERE prompt_id = ?1")?
+                .query_map(params![prompt_id], |r| r.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            let hotkey = self.get_prompt_hotkeys()?.into_iter().find(|(id, _)| id == prompt_id).map(|(_, key)| key);
+            let record = DeletedRecord { versions: self.get_prompt_versions(prompt_id)?, prompt, libraries, hotkey };
+            self.conn.execute(
+                "INSERT OR REPLACE INTO deleted_prompts (id, deleted_at, data) VALUES (?1, ?2, ?3)",
+                params![prompt_id, Utc::now(), serde_json::to_string(&record)?],
+            )?;
+        }
+        self.remove_rows(prompt_id)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Deletes a prompt for good, with no copy to restore (an unpinned clip).
+    pub fn remove_prompt(&self, prompt_id: &str) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        self.remove_rows(prompt_id)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn remove_rows(&self, prompt_id: &str) -> Result<()> {
         self.conn.execute("DELETE FROM prompt_versions WHERE prompt_id = ?", params![prompt_id])?;
         self.conn.execute("DELETE FROM library_prompts WHERE prompt_id = ?", params![prompt_id])?;
         self.conn.execute("DELETE FROM prompt_hotkeys WHERE prompt_id = ?", params![prompt_id])?;
         self.conn.execute("DELETE FROM prompts WHERE id = ?", params![prompt_id])?;
         Ok(())
+    }
+
+    /// Deleted prompts that can be restored, the newest deletion first.
+    pub fn list_deleted(&self) -> Result<Vec<DeletedPrompt>> {
+        let mut stmt = self.conn.prepare("SELECT deleted_at, data FROM deleted_prompts ORDER BY deleted_at DESC")?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, DateTime<Utc>>(0)?, r.get::<_, String>(1)?)))?;
+        rows.map(|row| {
+            let (deleted_at, data) = row?;
+            let DeletedRecord { prompt: p, versions, .. } = serde_json::from_str(&data)?;
+            Ok(DeletedPrompt { id: p.id, text: p.text, category: p.category, is_favorite: p.is_favorite, versions: versions.len(), deleted_at })
+        })
+        .collect()
+    }
+
+    /// Puts a deleted prompt back with its versions, libraries and hotkey. What no longer exists is
+    /// left out: a deleted context becomes the default one, and a hotkey in use stays where it is.
+    pub fn restore_deleted(&self, id: &str) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        let data: Option<String> =
+            self.conn.query_row("SELECT data FROM deleted_prompts WHERE id = ?1", params![id], |r| r.get(0)).optional()?;
+        let data = data.ok_or_else(|| anyhow::anyhow!("This prompt can no longer be restored"))?;
+        let DeletedRecord { mut prompt, versions, libraries, hotkey } = serde_json::from_str(&data)?;
+        if self.get_prompts()?.iter().any(|p| p.id == id) {
+            return Err(anyhow::anyhow!("This prompt is already in your library"));
+        }
+        if !self.get_contexts()?.iter().any(|c| c.id == prompt.context_id) {
+            prompt.context_id = "default".into();
+        }
+        self.create_prompt(&prompt)?;
+        for version in &versions {
+            self.create_prompt_version(version)?;
+        }
+        let known: Vec<String> = self.get_libraries()?.into_iter().map(|l| l.id).collect();
+        for library in libraries.iter().filter(|l| known.contains(l)) {
+            self.add_prompt_to_library(library, id)?;
+        }
+        if let Some(key) = hotkey {
+            self.conn.execute("INSERT OR IGNORE INTO prompt_hotkeys (prompt_id, accelerator) VALUES (?1, ?2)", params![id, key])?;
+        }
+        self.conn.execute("DELETE FROM deleted_prompts WHERE id = ?1", params![id])?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Removes one deleted prompt for good, or all of them. Returns how many were removed.
+    pub fn purge_deleted(&self, id: Option<&str>) -> Result<usize> {
+        Ok(self.conn.execute("DELETE FROM deleted_prompts WHERE ?1 IS NULL OR id = ?1", params![id])?)
+    }
+
+    /// Removes prompts deleted more than `KEEP_DELETED_DAYS` before `now`.
+    pub fn purge_expired(&self, now: DateTime<Utc>) -> Result<usize> {
+        let limit = now - chrono::Duration::days(KEEP_DELETED_DAYS);
+        Ok(self.conn.execute("DELETE FROM deleted_prompts WHERE deleted_at < ?1", params![limit])?)
     }
 
     pub fn create_prompt(&self, prompt: &Prompt) -> Result<()> {
@@ -1552,6 +1680,221 @@ mod version_tests {
         let dir = tempfile::tempdir().unwrap();
         let db = Database::from_path(dir.path().join("t.db")).unwrap();
         assert_eq!(db.get_latest_version_number("no-checkpoints-yet").unwrap(), 0);
+    }
+}
+
+#[cfg(test)]
+mod kept_text_tests {
+    use super::*;
+
+    fn db_with(text: &str) -> (tempfile::TempDir, Database, Prompt) {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::from_path(dir.path().join("t.db")).unwrap();
+        let now = Utc::now();
+        let prompt = Prompt { id: "p".into(), user_id: "local".into(), text: text.into(), category: "General".into(),
+            context_id: "default".into(), created_at: now, updated_at: now, is_favorite: false, last_used: None };
+        db.create_prompt(&prompt).unwrap();
+        (dir, db, prompt)
+    }
+
+    fn edit(db: &Database, prompt: &Prompt, text: &str) {
+        db.update_prompt(&Prompt { text: text.into(), updated_at: Utc::now(), ..prompt.clone() }).unwrap();
+    }
+
+    fn kept(db: &Database) -> Vec<(i32, String)> {
+        db.get_prompt_versions("p").unwrap().into_iter().map(|v| (v.version_number, v.content)).collect()
+    }
+
+    fn checkpoint(db: &Database, content: &str) {
+        db.create_prompt_version(&PromptVersion { id: Uuid::new_v4().to_string(), prompt_id: "p".into(),
+            version_number: db.get_latest_version_number("p").unwrap() + 1, content: content.into(),
+            notes: Some("mine".into()), timestamp: Utc::now() }).unwrap();
+    }
+
+    #[test]
+    fn an_edit_keeps_the_text_it_replaces() {
+        let (_dir, db, p) = db_with("A");
+        edit(&db, &p, "B");
+        edit(&db, &p, "C");
+        assert_eq!(kept(&db), [(2, "B".to_string()), (1, "A".to_string())]);
+        let newest = &db.get_prompt_versions("p").unwrap()[0];
+        assert_eq!(newest.notes.as_deref(), Some("Saved automatically"));
+        assert!((Utc::now() - newest.timestamp).num_seconds().abs() < 60, "dated when it was replaced: {}", newest.timestamp);
+    }
+
+    #[test]
+    fn file_sync_and_import_keep_the_text_they_replace() {
+        let (_dir, db, p) = db_with("A");
+        let newer = Prompt { text: "B".into(), updated_at: p.updated_at + chrono::Duration::seconds(1), ..p.clone() };
+        assert!(matches!(db.upsert_prompt_if_newer(&newer).unwrap(), Upsert::Updated));
+        assert_eq!(kept(&db), [(1, "A".to_string())]);
+    }
+
+    #[test]
+    fn a_change_that_leaves_the_text_alone_adds_no_version() {
+        let (_dir, db, p) = db_with("A");
+        db.update_prompt(&Prompt { category: "Writing".into(), ..p }).unwrap();
+        db.toggle_favorite("p").unwrap();
+        db.update_last_used("p").unwrap();
+        assert_eq!(kept(&db), []);
+    }
+
+    #[test]
+    fn text_already_in_the_newest_version_is_not_saved_again() {
+        let (_dir, db, p) = db_with("A");
+        checkpoint(&db, "A");
+        edit(&db, &p, "B");
+        assert_eq!(kept(&db), [(1, "A".to_string())]);
+    }
+
+    #[test]
+    fn only_the_oldest_automatic_versions_are_dropped() {
+        let (_dir, db, p) = db_with("text 0");
+        checkpoint(&db, "by hand");
+        for n in 1..=60 {
+            edit(&db, &p, &format!("text {n}"));
+        }
+        let all = kept(&db);
+        assert_eq!(all.len(), 51, "50 automatic versions and the checkpoint");
+        assert_eq!(all[0].1, "text 59");
+        assert_eq!(all[49].1, "text 10");
+        assert_eq!(all[50], (1, "by hand".to_string()));
+    }
+
+    #[test]
+    fn deleting_an_edited_prompt_still_works() {
+        let (_dir, db, p) = db_with("A");
+        edit(&db, &p, "B");
+        db.delete_prompt("p").unwrap();
+        assert_eq!(kept(&db), []);
+    }
+}
+
+#[cfg(test)]
+mod deleted_tests {
+    use super::*;
+
+    fn db() -> (tempfile::TempDir, Database) {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::from_path(dir.path().join("t.db")).unwrap();
+        (dir, db)
+    }
+
+    fn add(db: &Database, id: &str, context: &str) -> Prompt {
+        let now = Utc::now();
+        let p = Prompt { id: id.into(), user_id: "local".into(), text: format!("text of {id}"), category: "Writing/Email".into(),
+            context_id: context.into(), created_at: now, updated_at: now, is_favorite: true, last_used: Some(now) };
+        db.create_prompt(&p).unwrap();
+        p
+    }
+
+    fn context(db: &Database, id: &str) {
+        db.create_context(&Context { id: id.into(), name: id.into(), user_id: "local".into() }).unwrap();
+    }
+
+    #[test]
+    fn a_deleted_prompt_comes_back_with_everything_it_had() {
+        let (_dir, db) = db();
+        context(&db, "work");
+        let before = add(&db, "p", "work");
+        db.update_prompt(&Prompt { text: "second text".into(), ..before.clone() }).unwrap();
+        db.create_library(&Library { id: "lib".into(), name: "L".into(), owner_id: "default".into(), description: None }).unwrap();
+        db.add_prompt_to_library("lib", "p").unwrap();
+        db.set_prompt_hotkey("p", Some("Ctrl+Alt+J")).unwrap();
+        let versions = |db: &Database| -> Vec<_> {
+            db.get_prompt_versions("p").unwrap().into_iter().map(|v| (v.id, v.version_number, v.content, v.notes, v.timestamp)).collect()
+        };
+        let (stored, history) = (db.get_prompts().unwrap(), versions(&db));
+        assert_eq!(history.len(), 1);
+
+        db.delete_prompt("p").unwrap();
+        assert!(db.get_prompts().unwrap().is_empty());
+        assert!(db.get_library_prompts("lib").unwrap().is_empty());
+        assert!(db.get_prompt_hotkeys().unwrap().is_empty());
+        let deleted = db.list_deleted().unwrap();
+        assert_eq!(deleted.len(), 1);
+        assert_eq!((deleted[0].id.as_str(), deleted[0].text.as_str(), deleted[0].versions), ("p", "second text", 1));
+
+        db.restore_deleted("p").unwrap();
+        assert_eq!(db.get_prompts().unwrap(), stored);
+        assert_eq!(versions(&db), history);
+        assert_eq!(db.get_library_prompts("lib").unwrap().len(), 1);
+        assert_eq!(db.get_prompt_hotkeys().unwrap(), [("p".to_string(), "Ctrl+Alt+J".to_string())]);
+        assert!(db.list_deleted().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_prompt_comes_back_when_its_context_library_and_hotkey_are_gone() {
+        let (_dir, mut db) = db();
+        context(&db, "work");
+        add(&db, "p", "work");
+        db.set_prompt_hotkey("p", Some("Ctrl+Alt+J")).unwrap();
+        db.delete_prompt("p").unwrap();
+        db.delete_context("work").unwrap();
+        add(&db, "other", "default");
+        db.set_prompt_hotkey("other", Some("Ctrl+Alt+J")).unwrap();
+
+        db.restore_deleted("p").unwrap();
+        let back = db.get_prompts().unwrap().into_iter().find(|p| p.id == "p").unwrap();
+        assert_eq!(back.context_id, "default");
+        assert_eq!(db.get_prompt_hotkeys().unwrap(), [("other".to_string(), "Ctrl+Alt+J".to_string())], "the hotkey stays with its new prompt");
+    }
+
+    #[test]
+    fn restoring_never_overwrites_a_prompt_in_the_library() {
+        let (_dir, db) = db();
+        let p = add(&db, "p", "default");
+        db.delete_prompt("p").unwrap();
+        db.create_prompt(&Prompt { text: "imported again".into(), ..p }).unwrap();
+        let err = db.restore_deleted("p").unwrap_err().to_string();
+        assert!(err.contains("already in your library"), "{err}");
+        assert_eq!(db.get_prompts().unwrap()[0].text, "imported again");
+        assert_eq!(db.list_deleted().unwrap().len(), 1, "the deleted copy is still there");
+        assert!(db.restore_deleted("unknown").is_err());
+    }
+
+    #[test]
+    fn the_newest_deletion_is_listed_first_and_deleting_nothing_lists_nothing() {
+        let (_dir, db) = db();
+        add(&db, "a", "default");
+        add(&db, "b", "default");
+        db.delete_prompt("a").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        db.delete_prompt("b").unwrap();
+        db.delete_prompt("not there").unwrap();
+        assert_eq!(db.list_deleted().unwrap().into_iter().map(|d| d.id).collect::<Vec<_>>(), ["b", "a"]);
+    }
+
+    #[test]
+    fn deleted_prompts_can_be_removed_for_good_one_or_all() {
+        let (_dir, db) = db();
+        for id in ["a", "b", "c"] {
+            add(&db, id, "default");
+            db.delete_prompt(id).unwrap();
+        }
+        assert_eq!(db.purge_deleted(Some("b")).unwrap(), 1);
+        assert!(db.restore_deleted("b").is_err());
+        assert_eq!(db.purge_deleted(None).unwrap(), 2);
+        assert!(db.list_deleted().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_deleted_prompt_is_kept_for_thirty_days() {
+        let (_dir, db) = db();
+        add(&db, "p", "default");
+        db.delete_prompt("p").unwrap();
+        assert_eq!(db.purge_expired(Utc::now() + chrono::Duration::days(29)).unwrap(), 0);
+        assert_eq!(db.purge_expired(Utc::now() + chrono::Duration::days(31)).unwrap(), 1);
+        assert!(db.list_deleted().unwrap().is_empty());
+    }
+
+    #[test]
+    fn removing_a_pin_keeps_no_copy() {
+        let (_dir, db) = db();
+        add(&db, "pin", "default");
+        db.remove_prompt("pin").unwrap();
+        assert!(db.get_prompts().unwrap().is_empty());
+        assert!(db.list_deleted().unwrap().is_empty());
     }
 }
 

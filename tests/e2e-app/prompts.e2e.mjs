@@ -335,3 +335,69 @@ test('W-10 See a prompt\'s version history and restore a checkpoint', async () =
     await app.quit()
   }
 })
+
+test('W-131 Change a prompt without a checkpoint and restore the text it had', async () => {
+  resetData()
+  const first = `The wording worth keeping ${Date.now()}`
+  const second = `A careless rewrite ${Date.now()}`
+  const app = await launch()
+  try {
+    await createPrompt(app, first)
+    await app.clickText(first)
+    await app.seeValue('#prompt-main-textarea', first)
+    await app.clickText('History (0)')
+    await app.seeText('No earlier versions yet')
+    await app.replace('#prompt-main-textarea', second)
+    await app.clickCss('form button[type="submit"]')
+    await seeCard(app, second)
+
+    await app.clickText(second)
+    await app.clickText('History (1)')
+    await app.seeText('Saved automatically')
+    await app.clickButton('Restore')
+    await app.seeValue('#prompt-main-textarea', first)
+    await app.clickCss('form button[type="submit"]')
+    await seeCard(app, first)
+    await noCard(app, second)
+  } finally {
+    await app.quit()
+  }
+})
+
+test('W-132 Restore a deleted prompt with its history, or delete it permanently', async () => {
+  resetData()
+  const first = `The first wording ${Date.now()}`
+  const second = `The second wording ${Date.now()}`
+  let app = await launch()
+  try {
+    await createPrompt(app, first)
+    await app.clickText(first)
+    await app.seeValue('#prompt-main-textarea', first)
+    await app.replace('#prompt-main-textarea', second)
+    await app.clickCss('form button[type="submit"]')
+    await seeCard(app, second)
+    await answerDialog('OK', () => app.clickInCard(second, 'Delete this prompt'))
+    await noCard(app, second)
+  } finally {
+    await app.quit()
+  }
+  app = await launch() // a deleted prompt can still be restored after a restart
+  try {
+    await app.clickText('Recently deleted (1)')
+    await app.clickButton('Restore')
+    await seeCard(app, second)
+    await app.clickText(second)
+    await app.clickText('History (1)')
+    await app.seeText(first)
+
+    await answerDialog('OK', () => app.clickInCard(second, 'Delete this prompt'))
+    await noCard(app, second)
+    await app.clickText('Recently deleted (1)')
+    await answerDialog('Cancel', () => app.clickButton('Delete permanently'))
+    await app.seeText('Kept for 30 days') // the heading is shown in capitals
+    await answerDialog('OK', () => app.clickButton('Delete permanently'))
+    await app.waitFor('the list is gone', `return !document.body.innerText.toLowerCase().includes('recently deleted')`)
+  } finally {
+    await app.quit()
+  }
+})

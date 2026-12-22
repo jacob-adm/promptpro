@@ -50,7 +50,7 @@ fn hash(path: &Path) -> Vec<u8> {
 struct Lib {
     _dir: tempfile::TempDir,
     path: PathBuf,
-    before: Vec<u8>,
+    before: Option<Vec<u8>>,
 }
 
 impl Lib {
@@ -58,7 +58,14 @@ impl Lib {
         let dir = tempfile::tempdir().unwrap();
         let path = make_library(dir.path());
         let before = hash(&path);
-        Lib { _dir: dir, path, before }
+        Lib { _dir: dir, path, before: Some(before) }
+    }
+
+    /// A library the test means to change.
+    fn to_write() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let path = make_library(dir.path());
+        Lib { _dir: dir, path, before: None }
     }
 
     fn run(&self, args: &[&str], stdin: Option<&str>) -> Output {
@@ -68,8 +75,8 @@ impl Lib {
 
 impl Drop for Lib {
     fn drop(&mut self) {
-        if !std::thread::panicking() {
-            assert_eq!(hash(&self.path), self.before, "the library file changed");
+        if let (false, Some(before)) = (std::thread::panicking(), &self.before) {
+            assert_eq!(&hash(&self.path), before, "the library file changed");
             let names: Vec<String> = std::fs::read_dir(self._dir.path()).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
             assert_eq!(names, vec!["promptpro.db".to_string()], "files were added next to the library");
         }
@@ -459,8 +466,12 @@ fn help_version_and_unknown_commands() {
 // ---------- mcp ----------
 
 fn mcp(lib: &Lib, messages: &[Value]) -> Vec<Value> {
+    mcp_with(lib, &["mcp"], messages)
+}
+
+fn mcp_with(lib: &Lib, args: &[&str], messages: &[Value]) -> Vec<Value> {
     let input: String = messages.iter().map(|m| format!("{}\n", m)).collect();
-    let o = lib.run(&["mcp"], Some(&input));
+    let o = lib.run(args, Some(&input));
     assert_eq!(code(&o), 0, "{}", errs(&o));
     out(&o).lines().map(|l| serde_json::from_str(l).unwrap()).collect()
 }
@@ -605,6 +616,66 @@ fn mcp_answers_a_malformed_and_an_oversized_message_and_keeps_going() {
     assert_eq!(replies[1]["error"]["code"], -32600);
     assert_eq!(replies[2]["id"], 7);
     assert_eq!(replies[2]["result"], json!({}));
+}
+
+fn tool_names(reply: &Value) -> Vec<&str> {
+    reply["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect()
+}
+
+const LIST_TOOLS: &str = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#;
+
+#[test]
+fn mcp_offers_no_write_tool_unless_started_with_allow_write() {
+    let lib = Lib::new();
+    let before = lib.run(&["list", "--json"], None).stdout;
+    let replies = mcp(&lib, &[
+        serde_json::from_str(LIST_TOOLS).unwrap(),
+        call(2, "add_prompt", json!({"text": "Sneaked in"})),
+        call(3, "edit_prompt", json!({"prompt": "reply to", "text": "Changed"})),
+    ]);
+    assert_eq!(tool_names(&replies[0]), ["list_prompts", "show_prompt", "use_prompt", "inspect_text"]);
+    assert_eq!((&replies[1]["error"]["code"], &replies[2]["error"]["code"]), (&json!(-32602), &json!(-32602)));
+    assert_eq!(lib.run(&["list", "--json"], None).stdout, before, "the library changed");
+    assert_eq!(code(&lib.run(&["mcp", "--write"], Some(""))), 2);
+}
+
+#[test]
+fn mcp_with_allow_write_adds_and_edits_and_has_no_delete_tool() {
+    let lib = Lib::to_write();
+    let replies = mcp_with(&lib, &["mcp", "--allow-write"], &[
+        serde_json::from_str(LIST_TOOLS).unwrap(),
+        call(2, "add_prompt", json!({"text": "Plan the week", "category": "Work"})),
+        call(3, "edit_prompt", json!({"prompt": "plan the week", "text": "Plan the month"})),
+        call(4, "show_prompt", json!({"prompt": "plan the month"})),
+        call(5, "delete_prompt", json!({"prompt": "plan the month"})),
+        call(6, "edit_prompt", json!({"prompt": "plan the month"})),
+        call(7, "add_prompt", json!({"text": "  "})),
+        call(8, "add_prompt", json!({"text": 5})),
+    ]);
+    assert_eq!(tool_names(&replies[0]), ["list_prompts", "show_prompt", "use_prompt", "inspect_text", "add_prompt", "edit_prompt"]);
+    let id = &replies[1]["result"]["structuredContent"]["id"];
+    assert_eq!(&replies[2]["result"]["structuredContent"]["id"], id);
+    assert_eq!(replies[3]["result"]["structuredContent"]["text"], "Plan the month");
+    assert_eq!(replies[3]["result"]["structuredContent"]["category"], "Work");
+    assert_eq!(replies[4]["error"]["code"], -32602);
+    assert!(replies[5]["result"]["content"][0]["text"].as_str().unwrap().contains("text or category"), "{}", replies[5]);
+    assert_eq!(replies[6]["result"]["isError"], true);
+    assert_eq!(replies[7]["error"]["code"], -32602);
+    let db = Database::from_path(lib.path.clone()).unwrap();
+    let kept: Vec<String> = db.get_prompt_versions(id.as_str().unwrap()).unwrap().into_iter().map(|v| v.content).collect();
+    assert_eq!(kept, ["Plan the week"]);
+}
+
+#[test]
+fn a_text_the_agent_did_not_write_stays_in_history_however_often_it_edits() {
+    let lib = Lib::to_write();
+    let original = Database::from_path(lib.path.clone()).unwrap().get_prompts().unwrap().into_iter().find(|p| p.id == "2b9a5c07-email").unwrap().text;
+    let edits: Vec<Value> = (0..60).map(|i| call(i, "edit_prompt", json!({"prompt": "2b9a5c07-email", "text": format!("Agent text {i}")}))).collect();
+    let replies = mcp_with(&lib, &["mcp", "--allow-write"], &edits);
+    assert!(replies.iter().all(|r| r["result"]["isError"] == false), "{replies:?}");
+    let versions = Database::from_path(lib.path.clone()).unwrap().get_prompt_versions("2b9a5c07-email").unwrap();
+    assert_eq!(versions.iter().filter(|v| v.content == original).count(), 1, "the user's text left the history");
+    assert!(versions.len() <= 52, "{} versions", versions.len());
 }
 
 #[test]

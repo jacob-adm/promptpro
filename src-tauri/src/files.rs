@@ -655,6 +655,28 @@ mod tests {
     }
 
     #[test]
+    fn a_prompt_deleted_by_removing_its_file_can_be_restored_and_stays() {
+        let tmp = tempfile::tempdir().unwrap();
+        let folder = tmp.path().join("prompts");
+        let db = real_db(tmp.path());
+        db.create_prompt(&prompt("a", "hello", T1)).unwrap();
+        turn_on(&db, &folder);
+        sync_once(&db).unwrap();
+        let path = folder.join("hello-a.md");
+        std::fs::remove_file(&path).unwrap();
+        sync_once(&db).unwrap();
+        sync_once(&db).unwrap();
+        assert!(db.get_prompts().unwrap().is_empty());
+
+        db.restore_deleted("a").unwrap();
+        for _ in 0..3 {
+            sync_once(&db).unwrap();
+        }
+        assert_eq!(db.get_prompts().unwrap()[0].text, "hello");
+        assert!(path.exists(), "its file is written again");
+    }
+
+    #[test]
     fn a_synced_file_with_hidden_characters_is_reported_by_its_label() {
         let tmp = tempfile::tempdir().unwrap();
         let folder = tmp.path().join("prompts");

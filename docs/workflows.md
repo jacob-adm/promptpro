@@ -112,6 +112,10 @@ Both runs also check the Privacy page's two facts on the running app (`privacy.e
 | W-128 | Command line | An MCP client lists and fills prompts through `promptpro-cli mcp` | verified | tests/macos/cli.macos.mjs |
 | W-129 | Prompt editor | Every tooltip in the prompt editor appears on hover and on keyboard focus, with its text and inside the window | verified | tests/e2e-app/tooltips.e2e.mjs |
 | W-130 | Settings | With Show tooltips on hover off, hovering shows no tooltip while keyboard focus still does | verified | tests/e2e-app/tooltips.e2e.mjs |
+| W-131 | Prompts | Change a prompt without a checkpoint and restore the text it had | verified | tests/e2e-app/prompts.e2e.mjs |
+| W-132 | Prompts | Restore a deleted prompt with its history, or delete it permanently | verified | tests/e2e-app/prompts.e2e.mjs |
+| W-133 | Command line | From a terminal, add, edit, favourite and delete a prompt; the open app shows each change and can undo it | verified | tests/e2e-app/cli.e2e.mjs |
+| W-134 | Command line | An agent given write access adds and edits a prompt; the open app shows it, keeps the text it replaced, and without that access refuses both | verified | tests/e2e-app/cli.e2e.mjs |
 
 W-64: the real-app test sets the folder through the same command the folder dialog calls. Picking the folder in GTK's Select Folder dialog is checked by hand, because that dialog takes no input under Xvfb.
 

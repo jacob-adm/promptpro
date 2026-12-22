@@ -1,6 +1,6 @@
 # PromptPro roadmap
 
-This page lists what is planned for PromptPro after version 1.1.12, in the order the work is expected to happen. It has no dates. Items can change, move or be dropped as they are tested, and a feature is available only when the [release notes](RELEASE_NOTES.md) say so.
+This page lists what is planned for PromptPro after version 1.1.13, in the order the work is expected to happen. It has no dates. Items can change, move or be dropped as they are tested, and a feature is available only when the [release notes](RELEASE_NOTES.md) say so.
 
 ## What will not change
 
@@ -11,24 +11,13 @@ This page lists what is planned for PromptPro after version 1.1.12, in the order
 
 ## Next
 
-### Safer edits and deletes
-
-- Keep the previous text automatically whenever a prompt is overwritten, whether the change comes from the app, the browser extension, a synced file or the command line.
-- Restore a deleted prompt together with its history.
-
-### Writing from the command line
-
-- Add, edit, favorite and delete prompts with `promptpro-cli`, with text from a file or a pipe.
-- Let AI agents connected over MCP add and edit prompts, only when you start the server with write access. Agents will not be able to delete prompts.
-- A prompt written this way still needs your approval in the app before it can read or write files or press Enter.
-
-## Later
-
 ### More command line tools
 
 - View and restore earlier versions of a prompt.
 - Export and import the library.
 - Complete prompt names in the shell.
+
+## Later
 
 ### Comparing prompts on real models
 

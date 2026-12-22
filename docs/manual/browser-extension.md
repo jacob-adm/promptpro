@@ -7,7 +7,7 @@ The extension lists the prompts in your desktop library, inserts them into web p
 - Each time it starts, PromptPro registers the helper that its browser extension uses to reach your library, for Chrome, Chromium, Brave, Edge and Firefox. No setup script is needed (W-91; for Firefox, W-122).
 - The Chrome extension lists the prompts in your PromptPro library and saves new ones into it, with no setup (W-90). On macOS this is also checked in Google Chrome itself: the picker and a side panel card insert your app's prompts into a page, and Save Selection saves into the app (W-117).
 - Prompts the extension saves through that helper appear in the app when you switch back to its window (W-92).
-- Deleting a prompt in the extension deletes it from your library (W-93). The side panel asks first, and **Cancel** or **Esc** keeps the prompt (W-102). If the extension cannot reach your library, it says so and keeps the change; see [Without the desktop app](#without-the-desktop-app).
+- Deleting a prompt in the extension deletes it from your library (W-93); the app can [restore it](prompts.md#restore-a-deleted-prompt) for 30 days. The side panel asks first, and **Cancel** or **Esc** keeps the prompt (W-102). If the extension cannot reach your library, it says so and keeps the change; see [Without the desktop app](#without-the-desktop-app).
 - Marking a prompt as a favourite in the extension puts it under **Favorites** in the app (W-94).
 - Before the extension inserts a prompt, it fills the prompt's variables and any prompt it includes from your library (W-95).
 - The extension's **Insert** types the prompt into the text box you last clicked on the page, even after you click elsewhere on the page (W-96).

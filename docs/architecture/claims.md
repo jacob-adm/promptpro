@@ -18,7 +18,7 @@ The manual is not listed claim by claim: `tests/unit/userManual.test.ts` already
 | Claim | Rating | Evidence |
 | --- | --- | --- |
 | Create prompts, sort them into categories and contexts, mark favorites, search by text | Verified | W-01, W-06, W-07, W-04, W-05 |
-| Keep a version history you can restore from | Verified | W-10 |
+| Keep a version history you can restore from | Verified | W-10, W-131 |
 | Prompts can contain placeholders such as `{{clipboard}}` | Verified | W-08 |
 | Text and images you copy land in an Inbox; pause capture; restore from the trash; turn any item into a prompt | Verified | W-20, W-25, W-21, W-22, W-24 |
 | Clip queue: copy clips out one at a time, pin them, clean them up, keep notes in the Scratchpad | Verified | W-30, W-32, W-35, W-34 |

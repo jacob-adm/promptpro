@@ -419,6 +419,9 @@ mod tests {
         assert_eq!(prompts.len(), 1, "an edit must not add a second prompt");
         assert_eq!(prompts[0].text, "Draft the release notes in three bullets");
         assert!(prompts[0].is_favorite, "an edit keeps the favourite");
+        let versions = db.get_prompt_versions(&id).unwrap();
+        assert_eq!(versions.len(), 1, "the replaced text is kept");
+        assert_eq!(versions[0].content, "Draft the release notes");
 
         save(Some("not-in-the-library"), "A new one with its own id");
         assert_eq!(db.get_prompts().unwrap().len(), 2);

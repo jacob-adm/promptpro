@@ -24,7 +24,7 @@ use anyhow::Result;
 use std::collections::HashMap;
 
 use promptpro_lib::db::{
-    self, Database, Prompt, PromptVersion, Context, Library,
+    self, Database, DeletedPrompt, Prompt, PromptVersion, Context, Library,
     Experiment, ExperimentVariant, ExperimentLog,
 };
 #[allow(unused_imports)]
@@ -168,6 +168,29 @@ async fn delete_prompt(app_handle: tauri::AppHandle, id: String) -> Result<(), S
     db.delete_prompt(&id).map_err(|e| e.to_string())?;
     deck::prompts_deleted(&app_handle);
     Ok(())
+}
+
+/// Prompts that can still be restored, the newest deletion first.
+#[tauri::command]
+async fn get_deleted_prompts(app_handle: tauri::AppHandle) -> Result<Vec<DeletedPrompt>, String> {
+    let db = Database::new(&app_handle).map_err(|e| e.to_string())?;
+    db.purge_expired(Utc::now()).map_err(|e| e.to_string())?;
+    db.list_deleted().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn restore_deleted_prompt(app_handle: tauri::AppHandle, id: String) -> Result<(), String> {
+    let db = Database::new(&app_handle).map_err(|e| e.to_string())?;
+    db.restore_deleted(&id).map_err(|e| e.to_string())?;
+    deck::prompts_deleted(&app_handle); // its hotkey and menu entry come back too
+    Ok(())
+}
+
+/// Removes one deleted prompt for good, or all of them when no id is given.
+#[tauri::command]
+async fn purge_deleted_prompts(app_handle: tauri::AppHandle, id: Option<String>) -> Result<usize, String> {
+    let db = Database::new(&app_handle).map_err(|e| e.to_string())?;
+    db.purge_deleted(id.as_deref()).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -688,6 +711,9 @@ fn main() {
             create_prompt,
             update_prompt,
             delete_prompt,
+            get_deleted_prompts,
+            restore_deleted_prompt,
+            purge_deleted_prompts,
             search_prompts,
             deck::preview_prompt,
             deck::preview_template,

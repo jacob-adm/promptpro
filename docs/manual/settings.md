@@ -7,7 +7,7 @@
 - **Your data**: Settings shows where your data is stored. **Back up now** adds a backup to the **Backups** list (W-63). PromptPro also makes a backup once a day while it runs. It keeps the newest 14 backups, counting both kinds, and deletes older ones. Each backup is a copy of the whole database. To use one, see [Restore a backup](#restore-a-backup).
 - **Prompts as files**: click **Choose folder…** to keep prompts in a folder you pick, and **Turn off** to stop using it (W-64). Every prompt becomes a Markdown file there, and an edit on either side reaches the other within seconds.
 
-  **Deleting works both ways.** Delete a file and PromptPro deletes its prompt; delete a prompt and its file goes too. This includes files that a synced drive or git removes. PromptPro refuses a sync that would delete more than three prompts and more than half of your library; smaller deletions go through. Click **Turn off** before you move or clear the folder.
+  **Deleting works both ways.** Delete a file and PromptPro deletes its prompt; delete a prompt and its file goes too. This includes files that a synced drive or git removes. PromptPro refuses a sync that would delete more than three prompts and more than half of your library; smaller deletions go through. A prompt deleted this way can be [restored](prompts.md#restore-a-deleted-prompt) for 30 days. Click **Turn off** before you move or clear the folder.
 
 ## Restore a backup
 

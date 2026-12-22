@@ -40,10 +40,10 @@ flowchart TB
   Mods --> OS
   BG -- "length-prefixed JSON over stdio" --> Host
   Host --> DB
-  Cli -- "read-only" --> DB
+  Cli -- "read-only, except<br/>add, edit, favorite, delete<br/>and mcp --allow-write" --> DB
 ```
 
-The app, the helper and the command line program are separate processes that share one database file; the command line program opens it read-only. The extension never reaches the app directly.
+The app, the helper and the command line program are separate processes that share one database file; the command line program opens it read-only, except for `add`, `edit`, `favorite`, `delete` and `mcp --allow-write`. The extension never reaches the app directly.
 
 ## Rust modules
 
@@ -64,7 +64,7 @@ The app, the helper and the command line program are separate processes that sha
 
 ## Data
 
-`promptpro.db` lives in `~/Library/Application Support/com.promptpro.dev/` on macOS and `~/.local/share/com.promptpro.dev/` on Linux. It has 13 tables: `prompts`, `prompt_versions`, `prompt_hotkeys`, `contexts`, `app_contexts`, `libraries`, `library_prompts`, `shared_libraries`, `experiments`, `experiment_variants`, `experiment_logs`, `inbox` and `settings`. `shared_libraries` comes from an unshipped sharing design; no screen shares a library with another person.
+`promptpro.db` lives in `~/Library/Application Support/com.promptpro.dev/` on macOS and `~/.local/share/com.promptpro.dev/` on Linux. It has 14 tables: `prompts`, `prompt_versions`, `deleted_prompts`, `prompt_hotkeys`, `contexts`, `app_contexts`, `libraries`, `library_prompts`, `shared_libraries`, `experiments`, `experiment_variants`, `experiment_logs`, `inbox` and `settings`. `shared_libraries` comes from an unshipped sharing design; no screen shares a library with another person.
 
 ## How the evidence is organised
 

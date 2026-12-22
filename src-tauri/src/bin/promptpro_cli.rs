@@ -1,8 +1,11 @@
 //! promptpro-cli: lists, shows and fills PromptPro prompts from a terminal, a script or an agent,
-//! and checks text for secrets with the app's own rules. It opens the library read-only and never
-//! writes to it. The same operations are offered as MCP tools by `promptpro-cli mcp`.
+//! and checks text for secrets with the app's own rules. Those commands open the library read-only.
+//! `add`, `edit`, `favorite` and `delete` change it, and the app can undo what they replace or delete.
+//! `promptpro-cli mcp` offers the read-only operations as MCP tools, and with --allow-write also
+//! adding and editing.
 
-use promptpro_lib::db::{Database, Prompt};
+use promptpro_lib::db::{Database, Prompt, PromptVersion, KEEP_DELETED_DAYS};
+use promptpro_lib::permissions;
 use promptpro_lib::resolver::{
     extract_variable_specs, is_sensitive_clipboard, needs_clipboard, parse_variable_spec, preview_template_context, secret_findings, VariableSpec,
 };
@@ -31,15 +34,26 @@ Commands:
                          Text piped in is used as the clipboard and selection.
   inspect [FILE | -]     Check text for secrets with PromptPro's rules.
                          Exits 1 when something looks like a secret.
-  mcp                    Offer these operations as MCP tools on stdin and stdout
+  add [FILE | -] [--category NAME] [--favorite]
+                         Add a prompt. Its text comes from a file or is piped in.
+                         Prints the new prompt's id.
+  edit <prompt> [FILE | -] [--category NAME]
+                         Replace a prompt's text, its category, or both.
+                         With only --category the text stays as it is.
+                         The app keeps the old text in the prompt's history.
+  favorite <prompt> [--off]
+                         Mark a prompt as a favourite, or unmark it with --off
+  delete <prompt>        Delete a prompt. The app can restore it for 30 days.
+  mcp [--allow-write]    Offer list, show, use and inspect as MCP tools on stdin and stdout
+                         --allow-write adds tools that add and edit prompts; none deletes
 
 Every command except mcp takes --json for one JSON object on stdout.
 
 <prompt> is a prompt's id, the start of its id (4 or more characters),
 or words from its first line.
 
-The library is read-only here: nothing is ever written to it. Set
-PROMPTPRO_DB_PATH to read a library other than the app's.
+Only add, edit, favorite and delete change the library. Set
+PROMPTPRO_DB_PATH to use a library other than the app's.
 
 Exit status: 0 success, 1 a secret was found (inspect), 2 an error.
 ";
@@ -86,6 +100,13 @@ fn open_library() -> Result<Database, CliError> {
             CliError(format!("cannot read the library at {}: {}. Open PromptPro once to create it.", path.display(), why))
         }
     })
+}
+
+/// Opens the library to change it. Unlike the app, it never creates one.
+fn open_library_to_write() -> Result<Database, CliError> {
+    open_library()?; // says what to do when there is none
+    let path = library_path()?;
+    Database::from_path(path.clone()).map_err(|e| CliError(format!("cannot write to the library at {}: {}", path.display(), e)))
 }
 
 fn title(p: &Prompt) -> String {
@@ -277,6 +298,9 @@ fn op_use(
     let clip = clipboard.unwrap_or_default();
     let queue = [clip.clone()];
     let res = preview_template_context(&p.text, &values, Some(&clip), Some(&queue), Some(db), None, None, None);
+    if let Some(token) = res.bad_dates.first() {
+        return err(format!("{} has a date format that does not exist; correct it in the prompt, for example [DATE FORMAT=\"YYYY-MM-DD\"]", token));
+    }
     // Each kind once, in the order first found: two passwords are still one kind of secret.
     let mut kinds: Vec<String> = Vec::new();
     for f in secret_findings(&res.text) {
@@ -295,6 +319,98 @@ fn op_use(
     }))
 }
 
+/// A prompt's text as it will be stored: one final line break dropped, and never blank.
+fn checked_text(text: String) -> Result<String, CliError> {
+    let text = drop_final_line_break(text);
+    if text.trim().is_empty() {
+        return err("the text is empty: nothing was changed");
+    }
+    if text.contains('\0') {
+        return err("the text holds a NUL character, so it is not plain text: nothing was changed");
+    }
+    Ok(text)
+}
+
+fn checked_category(name: &str) -> Result<String, CliError> {
+    let name = name.trim();
+    if name.is_empty() || name.chars().any(char::is_control) {
+        return err("the category needs a name on one line");
+    }
+    Ok(name.to_string())
+}
+
+/// What a write reports: the prompt, and what its text would do or holds.
+fn written(db: &Database, p: &Prompt) -> Value {
+    let mut kinds: Vec<String> = Vec::new();
+    for f in secret_findings(&p.text) {
+        if !kinds.contains(&f.kind) {
+            kinds.push(f.kind);
+        }
+    }
+    json!({
+        "id": p.id,
+        "title": title(p),
+        "category": p.category,
+        "favorite": p.is_favorite,
+        "asks_before_use": !permissions::is_allowed(db, &p.text),
+        "secret_kinds": kinds,
+    })
+}
+
+fn op_add(db: &Database, text: String, category: Option<&str>, favorite: bool) -> Result<Value, CliError> {
+    let now = chrono::Utc::now();
+    let p = Prompt {
+        id: uuid::Uuid::new_v4().to_string(),
+        user_id: "default".into(),
+        text: checked_text(text)?,
+        category: checked_category(category.unwrap_or("General"))?,
+        context_id: "default".into(),
+        created_at: now,
+        updated_at: now,
+        is_favorite: favorite,
+        last_used: None,
+    };
+    db.create_prompt(&p)?;
+    Ok(written(db, &p))
+}
+
+/// Changes a prompt's text, category, or both. `changed` is false when it already was that way.
+fn op_edit(db: &Database, reference: &str, text: Option<String>, category: Option<&str>) -> Result<Value, CliError> {
+    let prompts = db.get_prompts()?;
+    let old = find_prompt(&prompts, reference)?;
+    let mut p = old.clone();
+    if let Some(t) = text {
+        p.text = checked_text(t)?;
+    }
+    if let Some(c) = category {
+        p.category = checked_category(c)?;
+    }
+    let changed = p != *old;
+    if changed {
+        p.updated_at = chrono::Utc::now();
+        db.update_prompt(&p)?;
+    }
+    let mut v = written(db, &p);
+    v["changed"] = json!(changed);
+    Ok(v)
+}
+
+fn op_favorite(db: &Database, reference: &str, on: bool) -> Result<Value, CliError> {
+    let prompts = db.get_prompts()?;
+    let p = find_prompt(&prompts, reference)?;
+    if p.is_favorite != on {
+        db.toggle_favorite(&p.id)?;
+    }
+    Ok(json!({ "id": p.id, "title": title(p), "favorite": on, "changed": p.is_favorite != on }))
+}
+
+fn op_delete(db: &Database, reference: &str) -> Result<Value, CliError> {
+    let prompts = db.get_prompts()?;
+    let p = find_prompt(&prompts, reference)?;
+    db.delete_prompt(&p.id)?;
+    Ok(json!({ "id": p.id, "title": title(p), "deleted": true, "restorable_days": KEEP_DELETED_DAYS }))
+}
+
 fn op_inspect(text: &str) -> Value {
     let findings = secret_findings(text);
     json!({ "secrets_found": !findings.is_empty(), "findings": findings })
@@ -309,6 +425,22 @@ fn read_limited(mut r: impl Read, what: &str) -> Result<String, CliError> {
         return err(format!("{} is larger than {}", what, size(MAX_INPUT)));
     }
     Ok(String::from_utf8_lossy(&buf).into_owned())
+}
+
+/// Text to store, from a file or stdin. Unlike `read_limited` it refuses bytes that are not UTF-8,
+/// so a prompt is never saved with characters replaced.
+fn read_to_store(file: Option<&str>) -> Result<String, CliError> {
+    let (r, what): (Box<dyn Read>, &str) = match file {
+        None if io::stdin().is_terminal() => return err("give the text: name a file, or pipe it in"),
+        None | Some("-") => (Box::new(io::stdin().lock()), "the input"),
+        Some(path) => (Box::new(std::fs::File::open(path).map_err(|e| CliError(format!("cannot read {}: {}", path, e)))?), path),
+    };
+    let mut buf = Vec::new();
+    r.take(MAX_INPUT as u64 + 1).read_to_end(&mut buf).map_err(|e| CliError(format!("cannot read {}: {}", what, e)))?;
+    if buf.len() > MAX_INPUT {
+        return err(format!("{} is larger than {}", what, size(MAX_INPUT)));
+    }
+    String::from_utf8(buf).map_err(|_| CliError(format!("{} is not UTF-8 text: nothing was changed", what)))
 }
 
 fn read_stdin() -> Result<String, CliError> {
@@ -591,6 +723,107 @@ fn cmd_use(args: &[String]) -> Result<i32, CliError> {
     Ok(0)
 }
 
+/// What add and edit take: names and files in order, and their options.
+#[derive(Debug, Default, PartialEq)]
+struct WriteArgs {
+    names: Vec<String>,
+    category: Option<String>,
+    favorite: bool,
+}
+
+fn write_args(cmd: &str, rest: &[String], max_names: usize) -> Result<WriteArgs, CliError> {
+    let mut w = WriteArgs::default();
+    let mut i = 0;
+    while i < rest.len() {
+        match rest[i].as_str() {
+            "--category" => w.category = Some(take_value(rest, &mut i, "--category")?),
+            "--favorite" | "--favourite" if cmd == "add" => w.favorite = true,
+            other if other.starts_with("--") => return err(format!("{} does not take {}", cmd, other)),
+            _ if w.names.len() == max_names => {
+                return err(format!("{} does not take {}; put words with spaces in quotes", cmd, rest[i]));
+            }
+            other => w.names.push(other.to_string()),
+        }
+        i += 1;
+    }
+    Ok(w)
+}
+
+/// Notes on the error output about text just stored.
+fn note_written(v: &Value) {
+    if v["asks_before_use"].as_bool() == Some(true) {
+        eprintln!("promptpro: note: this prompt uses files or presses Enter by itself; the app asks before it does so");
+    }
+    let kinds: Vec<&str> = v["secret_kinds"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    if !kinds.is_empty() {
+        eprintln!("promptpro: warning: the text looks like it contains a secret ({}), and the library is not encrypted", kinds.join(", "));
+    }
+}
+
+fn cmd_add(args: &[String]) -> Result<i32, CliError> {
+    let a = split_json_flag(args);
+    let w = write_args("add", &a.rest, 1)?;
+    let db = open_library_to_write()?;
+    let v = op_add(&db, read_to_store(w.names.first().map(String::as_str))?, w.category.as_deref(), w.favorite)?;
+    if a.json { emit(&v)? } else { println!("{}", v["id"].as_str().unwrap_or("")) }
+    note_written(&v);
+    Ok(0)
+}
+
+fn cmd_edit(args: &[String]) -> Result<i32, CliError> {
+    let a = split_json_flag(args);
+    let reference = one_reference(&a.rest, "edit")?;
+    let w = write_args("edit", &a.rest[1..], 1)?;
+    let db = open_library_to_write()?;
+    find_prompt(&db.get_prompts()?, &reference)?; // a wrong name is reported before text is waited for
+    // --category alone changes only the category: stdin is not read, so a script's open stdin cannot hang it.
+    let text = if w.names.is_empty() && w.category.is_some() { None } else { Some(read_to_store(w.names.first().map(String::as_str))?) };
+    let v = op_edit(&db, &reference, text, w.category.as_deref())?;
+    let name = v["title"].as_str().unwrap_or("");
+    if a.json {
+        emit(&v)?;
+    } else if v["changed"].as_bool() == Some(true) {
+        println!("Changed: {}", truncate(name, 60));
+    } else {
+        println!("Nothing to change: {}", truncate(name, 60));
+    }
+    note_written(&v);
+    Ok(0)
+}
+
+fn cmd_favorite(args: &[String]) -> Result<i32, CliError> {
+    let a = split_json_flag(args);
+    let reference = one_reference(&a.rest, "favorite")?;
+    let on = match &a.rest[1..] {
+        [] => true,
+        [off] if off == "--off" => false,
+        more => return err(format!("favorite does not take {}; put words with spaces in quotes", more.join(" "))),
+    };
+    let v = op_favorite(&open_library_to_write()?, &reference, on)?;
+    if a.json {
+        emit(&v)?;
+    } else {
+        println!("{}: {}", if on { "Favourite" } else { "Not a favourite" }, truncate(v["title"].as_str().unwrap_or(""), 60));
+    }
+    Ok(0)
+}
+
+fn cmd_delete(args: &[String]) -> Result<i32, CliError> {
+    let a = split_json_flag(args);
+    let reference = one_reference(&a.rest, "delete")?;
+    if a.rest.len() > 1 {
+        return err(format!("delete takes one prompt; put words with spaces in quotes (got {})", a.rest[1..].join(" ")));
+    }
+    let v = op_delete(&open_library_to_write()?, &reference)?;
+    if a.json {
+        emit(&v)?;
+    } else {
+        println!("Deleted: {}", truncate(v["title"].as_str().unwrap_or(""), 60));
+        println!("The app can restore it for {} days: Prompts, Recently deleted.", KEEP_DELETED_DAYS);
+    }
+    Ok(0)
+}
+
 fn cmd_inspect(args: &[String]) -> Result<i32, CliError> {
     let a = split_json_flag(args);
     if a.rest.len() > 1 {
@@ -623,8 +856,60 @@ fn cmd_inspect(args: &[String]) -> Result<i32, CliError> {
 
 const MCP_VERSIONS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
 
-fn mcp_tools() -> Value {
-    json!([
+/// One run of the MCP server.
+#[derive(Default)]
+struct Session {
+    /// Started with --allow-write: the tools that add and edit are offered.
+    allow_write: bool,
+    /// The text this run last gave each prompt, by id.
+    wrote: HashMap<String, String>,
+}
+
+impl Session {
+    fn add(&mut self, db: &Database, text: String, category: Option<&str>) -> Result<Value, CliError> {
+        let added = op_add(db, text, category, false)?;
+        self.remember(db, &added)?;
+        Ok(added)
+    }
+
+    /// Edits a prompt. A text this run did not write is first saved as a version of its own: the
+    /// automatic history keeps a limited number, which repeated edits would use up.
+    fn edit(&mut self, db: &Database, reference: &str, text: Option<String>, category: Option<&str>) -> Result<Value, CliError> {
+        let text = text.map(checked_text).transpose()?;
+        let category = category.map(checked_category).transpose()?;
+        if text.is_none() && category.is_none() {
+            return err("give the new text or category");
+        }
+        let prompts = db.get_prompts()?;
+        let old = find_prompt(&prompts, reference)?;
+        if text.as_ref().is_some_and(|t| *t != old.text) && self.wrote.get(&old.id) != Some(&old.text) {
+            let kept = db.get_prompt_versions(&old.id)?.iter().any(|v| v.content == old.text && !v.id.starts_with("auto-"));
+            if !kept {
+                db.create_prompt_version(&PromptVersion {
+                    id: uuid::Uuid::new_v4().to_string(),
+                    prompt_id: old.id.clone(),
+                    version_number: db.get_latest_version_number(&old.id)? + 1,
+                    content: old.text.clone(),
+                    notes: Some("Before an agent changed it".into()),
+                    timestamp: chrono::Utc::now(),
+                })?;
+            }
+        }
+        let edited = op_edit(db, &old.id, text, category.as_deref())?;
+        self.remember(db, &edited)?;
+        Ok(edited)
+    }
+
+    fn remember(&mut self, db: &Database, written: &Value) -> Result<(), CliError> {
+        if let Some(p) = db.get_prompts()?.into_iter().find(|p| written["id"] == p.id) {
+            self.wrote.insert(p.id, p.text);
+        }
+        Ok(())
+    }
+}
+
+fn mcp_tools(allow_write: bool) -> Value {
+    let mut tools = json!([
         {
             "name": "list_prompts",
             "description": "List the prompts in the user's PromptPro library: id, first line, category, favourite and the names of the blanks to fill.",
@@ -657,15 +942,43 @@ fn mcp_tools() -> Value {
                 "text": { "type": "string" }
             }, "required": ["text"], "additionalProperties": false }
         }
-    ])
+    ]);
+    if let (true, Some(list)) = (allow_write, tools.as_array_mut()) {
+        list.push(json!({
+            "name": "add_prompt",
+            "description": "Save a new prompt in the user's PromptPro library. Returns its id.",
+            "inputSchema": { "type": "object", "properties": {
+                "text": { "type": "string", "description": "The prompt's full text" },
+                "category": { "type": "string", "description": "Its category; General if left out" }
+            }, "required": ["text"], "additionalProperties": false }
+        }));
+        list.push(json!({
+            "name": "edit_prompt",
+            "description": "Replace one prompt's text, its category, or both. The old text stays in the prompt's history, where the user can restore it.",
+            "inputSchema": { "type": "object", "properties": {
+                "prompt": { "type": "string", "description": "The prompt's id, the start of its id, or words from its first line" },
+                "text": { "type": "string", "description": "The new full text; it replaces the old text" },
+                "category": { "type": "string", "description": "The new category" }
+            }, "required": ["prompt"], "additionalProperties": false }
+        }));
+    }
+    tools
 }
 
 fn str_arg(args: &Value, key: &str) -> Option<String> {
     args.get(key).and_then(Value::as_str).map(str::to_string)
 }
 
-fn mcp_call(name: &str, args: &Value) -> Result<Value, CliError> {
+fn mcp_call(name: &str, args: &Value, session: &mut Session) -> Result<Value, CliError> {
     match name {
+        "add_prompt" => {
+            let text = str_arg(args, "text").ok_or_else(|| CliError("text is required".into()))?;
+            session.add(&open_library_to_write()?, text, str_arg(args, "category").as_deref())
+        }
+        "edit_prompt" => {
+            let reference = str_arg(args, "prompt").ok_or_else(|| CliError("prompt is required".into()))?;
+            session.edit(&open_library_to_write()?, &reference, str_arg(args, "text"), str_arg(args, "category").as_deref())
+        }
         "list_prompts" => op_list(
             &open_library()?,
             &ListFilter {
@@ -810,13 +1123,46 @@ fn op_get_prompt(db: &Database, name: &str, args: &Value) -> Result<Value, CliEr
     }))
 }
 
+/// Checks a tool call's arguments against the tool's own inputSchema, so a mistyped one is refused
+/// instead of ignored. An optional argument sent as null counts as not given.
+fn check_arguments(tool: &str, args: &Value) -> Result<(), String> {
+    let tools = mcp_tools(true);
+    let schema = tools.as_array().into_iter().flatten().find(|t| t["name"] == tool).map(|t| t["inputSchema"].clone()).unwrap_or_default();
+    let given = args.as_object().ok_or("arguments must be an object")?;
+    for name in schema["required"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+        if given.get(name).map_or(true, Value::is_null) {
+            return Err(format!("{name} is required"));
+        }
+    }
+    for (name, value) in given.iter().filter(|(_, v)| !v.is_null()) {
+        match schema["properties"][name]["type"].as_str() {
+            None => return Err(format!("{tool} does not take {name}")),
+            Some("string") if !value.is_string() => return Err(format!("{name} must be text")),
+            Some("boolean") if !value.is_boolean() => return Err(format!("{name} must be true or false")),
+            Some("object") => {
+                let members = value.as_object().ok_or(format!("{name} must be an object"))?;
+                if let Some((key, _)) = members.iter().find(|(_, v)| !v.is_string()) {
+                    return Err(format!("{name}.{key} must be text"));
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 /// Answers one JSON-RPC message; None for a notification.
-fn mcp_handle(line: &str) -> Option<Value> {
+fn mcp_handle(line: &str, session: &mut Session) -> Option<Value> {
     let msg: Value = match serde_json::from_str(line) {
         Ok(v) => v,
         Err(e) => return Some(json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": format!("parse error: {}", e)}})),
     };
+    if !msg.is_object() || (msg.get("id").is_some() && ["method", "result", "error"].iter().all(|k| msg.get(k).is_none())) {
+        let id = msg.get("id").cloned().unwrap_or(Value::Null);
+        return Some(json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32600, "message": "not a JSON-RPC request"}}));
+    }
     let id = msg.get("id").cloned()?; // no id: a notification, never answered
+    msg.get("method")?; // a response to a request this server never makes
     let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
     let params = msg.get("params").cloned().unwrap_or(Value::Null);
     let result = match method {
@@ -827,11 +1173,15 @@ fn mcp_handle(line: &str) -> Option<Value> {
                 "protocolVersion": version,
                 "capabilities": { "tools": {}, "prompts": {} },
                 "serverInfo": { "name": "promptpro", "version": env!("CARGO_PKG_VERSION") },
-                "instructions": "Read-only access to the user's PromptPro prompt library. Nothing is written to the library, no file is read or written, and the clipboard is never read."
+                "instructions": if session.allow_write {
+                    "The user's PromptPro prompt library. You can read it, add prompts and edit them; you cannot delete any. Change a prompt only when the user asks for it. No file is read or written, and the clipboard is never read."
+                } else {
+                    "Read-only access to the user's PromptPro prompt library. Nothing is written to the library, no file is read or written, and the clipboard is never read."
+                }
             })
         }
         "ping" => json!({}),
-        "tools/list" => json!({ "tools": mcp_tools() }),
+        "tools/list" => json!({ "tools": mcp_tools(session.allow_write) }),
         "prompts/list" | "prompts/get" => {
             let answer = open_library().and_then(|db| {
                 if method == "prompts/list" {
@@ -853,11 +1203,14 @@ fn mcp_handle(line: &str) -> Option<Value> {
         }
         "tools/call" => {
             let name = params.get("name").and_then(Value::as_str).unwrap_or("");
-            let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
-            if !mcp_tools().as_array().into_iter().flatten().any(|t| t["name"] == name) {
+            let args = params.get("arguments").filter(|a| !a.is_null()).cloned().unwrap_or_else(|| json!({}));
+            if !mcp_tools(session.allow_write).as_array().into_iter().flatten().any(|t| t["name"] == name) {
                 return Some(json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32602, "message": format!("unknown tool: {}", name)}}));
             }
-            match mcp_call(name, &args) {
+            if let Err(m) = check_arguments(name, &args) {
+                return Some(json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32602, "message": m}}));
+            }
+            match mcp_call(name, &args, session) {
                 Ok(v) => json!({ "content": [{ "type": "text", "text": v.to_string() }], "structuredContent": v, "isError": false }),
                 Err(CliError(m)) => {
                     let m = m.replace(LIST_HINT, "Call list_prompts to see the prompts.");
@@ -871,9 +1224,12 @@ fn mcp_handle(line: &str) -> Option<Value> {
 }
 
 fn cmd_mcp(args: &[String]) -> Result<i32, CliError> {
-    if !args.is_empty() {
-        return err("mcp takes no options");
-    }
+    let allow_write = match args {
+        [] => false,
+        [a] if a == "--allow-write" => true,
+        _ => return err("mcp takes only --allow-write"),
+    };
+    let mut session = Session { allow_write, ..Default::default() };
     let stdin = io::stdin().lock();
     let mut out = io::stdout().lock();
     let mut reader = stdin.take(u64::MAX);
@@ -895,7 +1251,7 @@ fn cmd_mcp(args: &[String]) -> Result<i32, CliError> {
             if text.trim().is_empty() {
                 continue;
             }
-            mcp_handle(text.trim())
+            mcp_handle(text.trim(), &mut session)
         };
         if let Some(r) = reply {
             writeln!(out, "{}", r)?;
@@ -906,7 +1262,7 @@ fn cmd_mcp(args: &[String]) -> Result<i32, CliError> {
 
 // ---------- main ----------
 
-const HELP_COMMANDS: [&str; 5] = ["list", "show", "use", "inspect", "mcp"];
+const HELP_COMMANDS: [&str; 9] = ["list", "show", "use", "inspect", "add", "edit", "favorite", "delete", "mcp"];
 
 /// Whether -h or --help is one of the arguments, and not the value of an option such as --set.
 fn asks_for_help(rest: &[String]) -> bool {
@@ -954,6 +1310,10 @@ fn run(args: &[String]) -> Result<i32, CliError> {
         "show" => cmd_show(rest),
         "use" => cmd_use(rest),
         "inspect" => cmd_inspect(rest),
+        "add" => cmd_add(rest),
+        "edit" => cmd_edit(rest),
+        "favorite" | "favourite" => cmd_favorite(rest),
+        "delete" => cmd_delete(rest),
         "mcp" => cmd_mcp(rest),
         other => err(format!("unknown command {}. Run `promptpro --help`.", other)),
     }
@@ -988,6 +1348,10 @@ mod tests {
             is_favorite: false,
             last_used: None,
         }
+    }
+
+    fn mcp_handle(line: &str) -> Option<Value> {
+        super::mcp_handle(line, &mut Session::default())
     }
 
     #[test]
@@ -1090,6 +1454,54 @@ mod tests {
     }
 
     #[test]
+    fn a_bad_date_format_fails_that_use_and_names_the_format() {
+        let (_d, db) = library();
+        op_add(&db, r#"Report for [DATE FORMAT="%Q"]"#.into(), None, false).unwrap();
+        let e = op_use(&db, "report", &HashMap::new(), None).unwrap_err().0;
+        assert!(e.contains(r#"[DATE FORMAT="%Q"]"#), "{e}");
+        let name = prompt_names(&db.get_prompts().unwrap()).remove(0);
+        assert!(op_get_prompt(&db, &name, &json!({})).unwrap_err().0.contains("%Q"));
+    }
+
+    #[test]
+    fn tool_arguments_must_match_the_tools_schema() {
+        let call = |name: &str, args: Value| {
+            mcp_handle(&json!({"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":name,"arguments":args}}).to_string()).unwrap()
+        };
+        for (name, args, said) in [
+            ("list_prompts", json!({"favorites": "yes"}), "favorites must be true or false"),
+            ("list_prompts", json!("x"), "arguments must be an object"),
+            ("list_prompts", json!([]), "arguments must be an object"),
+            ("list_prompts", json!({"category": 3}), "category must be text"),
+            ("list_prompts", json!({"favourite": true}), "list_prompts does not take favourite"),
+            ("show_prompt", json!({}), "prompt is required"),
+            ("use_prompt", json!({"prompt": "x", "values": ["a"]}), "values must be an object"),
+            ("use_prompt", json!({"prompt": "x", "values": {"n": 5}}), "values.n must be text"),
+            ("inspect_text", json!({"text": null}), "text is required"),
+        ] {
+            let r = call(name, args.clone());
+            assert_eq!(r["error"]["code"], -32602, "{name} {args}: {r}");
+            assert!(r["error"]["message"].as_str().unwrap().contains(said), "{name} {args}: {r}");
+        }
+        assert_eq!(call("inspect_text", json!({"text": "plain"}))["result"]["isError"], false);
+    }
+
+    #[test]
+    fn an_optional_argument_sent_as_null_counts_as_not_given() {
+        assert_eq!(check_arguments("list_prompts", &json!({"category": null, "favorites": null})), Ok(()));
+        assert_eq!(check_arguments("use_prompt", &json!({"prompt": "x", "values": {"a": "b"}, "clipboard": ""})), Ok(()));
+    }
+
+    #[test]
+    fn a_response_gets_no_reply_and_a_message_that_is_no_request_gets_an_error() {
+        assert!(mcp_handle(r#"{"jsonrpc":"2.0","id":1,"result":{}}"#).is_none());
+        assert!(mcp_handle(r#"{"jsonrpc":"2.0","id":1,"error":{"code":1,"message":"x"}}"#).is_none());
+        for bad in [r#"{"jsonrpc":"2.0","id":1}"#, "[]", "3"] {
+            assert_eq!(mcp_handle(bad).unwrap()["error"]["code"], -32600, "{bad}");
+        }
+    }
+
+    #[test]
     fn read_limited_refuses_input_over_the_limit() {
         let ok = vec![b'a'; MAX_INPUT];
         assert_eq!(read_limited(&ok[..], "x").unwrap().len(), MAX_INPUT);
@@ -1108,8 +1520,105 @@ mod tests {
         );
         assert_eq!(command_usage("show"), "Usage: promptpro show <prompt>\n\nPrint a prompt and its blanks\n\nAdd --json for one JSON object on stdout.\n");
         assert!(command_usage("list").starts_with("Usage: promptpro list [--category NAME] [--search TEXT] [--favorites]\n\nList the prompts"));
-        assert!(command_usage("mcp").starts_with("Usage: promptpro mcp\n\nOffer these operations") && !command_usage("mcp").contains("--json"));
+        assert!(command_usage("mcp").starts_with("Usage: promptpro mcp [--allow-write]\n\nOffer list, show, use and inspect") && !command_usage("mcp").contains("--json"));
         assert!(command_usage("inspect").contains("Exits 1 when something looks like a secret."));
+    }
+
+    fn library() -> (tempfile::TempDir, Database) {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::from_path(dir.path().join("t.db")).unwrap();
+        (dir, db)
+    }
+
+    #[test]
+    fn a_prompt_is_added_as_typed_without_its_final_line_break() {
+        let (_d, db) = library();
+        let v = op_add(&db, "Review {{topic}}\n\nin detail\n".into(), Some(" Coding "), true).unwrap();
+        let p = db.get_prompts().unwrap().remove(0);
+        assert_eq!((v["id"].as_str().unwrap(), v["title"].as_str().unwrap()), (p.id.as_str(), "Review {{topic}}"));
+        assert_eq!((p.text.as_str(), p.category.as_str(), p.is_favorite), ("Review {{topic}}\n\nin detail", "Coding", true));
+        assert_eq!(op_add(&db, "plain".into(), None, false).unwrap()["category"], "General");
+    }
+
+    #[test]
+    fn blank_or_binary_text_and_bad_categories_change_nothing() {
+        let (_d, db) = library();
+        for bad in ["", "\n", "  \n ", "a\0b"] {
+            assert!(op_add(&db, bad.into(), None, false).unwrap_err().0.contains("nothing was changed"), "{bad:?}");
+        }
+        assert!(op_add(&db, "ok".into(), Some("two\nlines"), false).is_err());
+        assert!(op_add(&db, "ok".into(), Some("  "), false).is_err());
+        assert!(db.get_prompts().unwrap().is_empty());
+        op_add(&db, "keep me".into(), None, false).unwrap();
+        assert!(op_edit(&db, "keep me", Some("\n".into()), None).is_err());
+        assert_eq!(db.get_prompts().unwrap()[0].text, "keep me");
+    }
+
+    #[test]
+    fn an_edit_keeps_the_old_text_and_says_when_nothing_changed() {
+        let (_d, db) = library();
+        let id = op_add(&db, "first".into(), Some("Writing"), true).unwrap()["id"].as_str().unwrap().to_string();
+        assert_eq!(op_edit(&db, "first", Some("second\n".into()), None).unwrap()["changed"], true);
+        let p = db.get_prompts().unwrap().remove(0);
+        assert_eq!((p.text.as_str(), p.category.as_str(), p.is_favorite), ("second", "Writing", true));
+        assert_eq!(db.get_prompt_versions(&id).unwrap()[0].content, "first");
+
+        assert_eq!(op_edit(&db, "second", Some("second".into()), None).unwrap()["changed"], false);
+        assert_eq!(db.get_prompts().unwrap()[0].updated_at, p.updated_at, "an unchanged prompt is not touched");
+        op_edit(&db, "second", None, Some("Coding")).unwrap();
+        let p = db.get_prompts().unwrap().remove(0);
+        assert_eq!((p.text.as_str(), p.category.as_str()), ("second", "Coding"));
+        assert!(op_edit(&db, "no such prompt", Some("x".into()), None).is_err());
+    }
+
+    #[test]
+    fn favorite_sets_the_mark_and_repeating_it_changes_nothing() {
+        let (_d, db) = library();
+        op_add(&db, "a prompt".into(), None, false).unwrap();
+        assert_eq!(op_favorite(&db, "a prompt", true).unwrap()["changed"], true);
+        assert_eq!(op_favorite(&db, "a prompt", true).unwrap()["changed"], false);
+        assert!(db.get_prompts().unwrap()[0].is_favorite);
+        op_favorite(&db, "a prompt", false).unwrap();
+        assert!(!db.get_prompts().unwrap()[0].is_favorite);
+    }
+
+    #[test]
+    fn delete_takes_one_clear_match_and_can_be_undone() {
+        let (_d, db) = library();
+        op_add(&db, "Review a".into(), None, false).unwrap();
+        op_add(&db, "Review b".into(), None, false).unwrap();
+        assert!(op_delete(&db, "review").unwrap_err().0.contains("matches 2 prompts"));
+        assert_eq!(db.get_prompts().unwrap().len(), 2, "an unclear name deletes nothing");
+        let id = op_delete(&db, "review a").unwrap()["id"].as_str().unwrap().to_string();
+        assert_eq!(db.get_prompts().unwrap().len(), 1);
+        db.restore_deleted(&id).unwrap();
+        assert_eq!(db.get_prompts().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn stored_text_that_uses_files_or_presses_enter_still_asks() {
+        let (_d, db) = library();
+        let v = op_add(&db, "send this [AUTOSUBMIT]".into(), None, false).unwrap();
+        assert_eq!(v["asks_before_use"], true);
+        assert!(!permissions::is_allowed(&db, "send this [AUTOSUBMIT]"));
+        assert_eq!(op_edit(&db, "send this", Some("read {{file:/tmp/x}}".into()), None).unwrap()["asks_before_use"], true);
+        let key = format!("ghp_{}", "a".repeat(36));
+        let v = op_add(&db, format!("use {key}"), None, false).unwrap();
+        assert_eq!(v["secret_kinds"].as_array().unwrap().len(), 1);
+        assert_eq!(op_add(&db, "plain".into(), None, false).unwrap()["asks_before_use"], false);
+    }
+
+    #[test]
+    fn write_options_are_checked() {
+        let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let w = write_args("add", &args(&["-", "--category", "Coding", "--favorite"]), 1).unwrap();
+        assert_eq!(w, WriteArgs { names: vec!["-".into()], category: Some("Coding".into()), favorite: true });
+        assert!(write_args("edit", &args(&["--favorite"]), 1).unwrap_err().0.contains("edit does not take --favorite"));
+        assert!(write_args("add", &args(&["a.md", "b.md"]), 1).unwrap_err().0.contains("does not take b.md"));
+        assert!(write_args("add", &args(&["--category"]), 1).unwrap_err().0.contains("needs a value"));
+        for cmd in ["add", "edit", "favorite", "delete"] {
+            assert!(command_usage(cmd).starts_with(&format!("Usage: promptpro {cmd} ")), "{}", command_usage(cmd));
+        }
     }
 
     fn given(s: &str) -> impl FnOnce() -> Result<String, CliError> + '_ {

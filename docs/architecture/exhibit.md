@@ -6,8 +6,8 @@ A tour of how PromptPro is built and what is proven about it. Every figure and i
 
 | Measure | Figure | Source |
 | --- | --- | --- |
-| Workflows a person can do | 90: 86 verified by an end-to-end test, 4 checked by hand | [workflows](../workflows.md) |
-| Backend commands | 84 registered, 16 with no caller in the loaded interface | [commands](commands.md) |
+| Workflows a person can do | 94: 90 verified by an end-to-end test, 4 checked by hand | [workflows](../workflows.md) |
+| Backend commands | 87 registered, 16 with no caller in the loaded interface | [commands](commands.md) |
 | Browser extension | 16 actions in the background worker, 11 requests the helper answers | [extension](extension.md) |
 | Screens under pixel comparison | 63 | [visual baselines](visual.md) |
 | Visual audit findings | 17: 1 High, 4 Medium, 9 Low, 3 notes | [audit](audit.md) |
@@ -41,7 +41,7 @@ One capture per surface, from the real, built app (Linux, 1280 × 800 or 390 × 
 
 | Surface | Screen | Workflows | Findings |
 | --- | --- | --- | --- |
-| `page-prompts`, `editor-new`, `editor-live-preview` | <img src="../../tests/e2e-app/visual/editor-live-preview--filled--dark.png" width="360" alt="Prompts page with the editor and Live Preview"> | W-01, W-02, W-03, W-04, W-05, W-06, W-07, W-08, W-09, W-10, W-11, W-12 (manual), W-115, W-129 | A-02, A-05, A-10 |
+| `page-prompts`, `editor-new`, `editor-live-preview` | <img src="../../tests/e2e-app/visual/editor-live-preview--filled--dark.png" width="360" alt="Prompts page with the editor and Live Preview"> | W-01, W-02, W-03, W-04, W-05, W-06, W-07, W-08, W-09, W-10, W-11, W-12 (manual), W-115, W-129, W-131, W-132 | A-02, A-05, A-10 |
 | `page-inbox` | <img src="../../tests/e2e-app/visual/page-inbox--filled--dark.png" width="360" alt="Inbox with captured items"> | W-20, W-21, W-22, W-23, W-24, W-25, W-98, W-99 | A-12 |
 | `page-clip-queue` | <img src="../../tests/e2e-app/visual/page-clip-queue--filled--dark.png" width="360" alt="Clip queue with three clips"> | W-30, W-31, W-32, W-33, W-34, W-35, W-36, W-37, W-118 | A-01, A-02, A-06 |
 | `palette` | <img src="../../tests/e2e-app/visual/palette--filled--dark.png" width="360" alt="Command palette"> | W-54 | A-06, A-07 |
@@ -65,7 +65,7 @@ The Privacy page has no workflow of its own: its secret check uses the same stor
 | W-85 | The macOS Dock menu |
 | W-100 | Dragging the Command Deck and clicking away from it (macOS) |
 | W-90, W-91, W-92, W-93, W-94, W-95, W-96, W-97, W-101, W-102, W-103, W-104, W-105, W-106, W-107 (manual), W-108, W-109, W-110, W-113, W-116, W-117, W-120, W-122, W-124 | The browser extension and its helper; the side panel is not captured |
-| W-125, W-126, W-127, W-128 | The command line program, in a terminal or an MCP client; see the [manual](../manual/command-line.md) |
+| W-125, W-126, W-127, W-128, W-133, W-134 | The command line program, in a terminal or an MCP client; see the [manual](../manual/command-line.md) |
 
 ### Findings not tied to one screen
 

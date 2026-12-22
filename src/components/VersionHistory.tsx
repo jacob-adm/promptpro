@@ -7,7 +7,7 @@ interface VersionHistoryProps {
   onRestore: (content: string, versionNumber: number) => void
 }
 
-/** The saved checkpoints of a prompt, folded under the editor, newest first. */
+/** The checkpoints and automatically kept texts of a prompt, folded under the editor, newest first. */
 export const VersionHistory: React.FC<VersionHistoryProps> = ({ promptId, onRestore }) => {
   const { versions, fetchVersions } = useVersionStore()
   useEffect(() => {
@@ -21,7 +21,7 @@ export const VersionHistory: React.FC<VersionHistoryProps> = ({ promptId, onRest
         History ({mine.length})
       </summary>
       {mine.length === 0 ? (
-        <p className="mt-2 text-xs text-muted">No checkpoints yet. Checkpoint Version saves the text as it is now.</p>
+        <p className="mt-2 text-xs text-muted">No earlier versions yet. Saving a change keeps the text it replaces; Checkpoint Version saves the text as it is now.</p>
       ) : (
         <ul className="mt-2 space-y-1.5">
           {mine.map(v => (

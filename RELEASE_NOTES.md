@@ -2,6 +2,92 @@
 
 PromptPro is an offline-first macOS and Linux prompt manager. Its browser extension, for Chrome and other Chromium browsers and for Firefox, reads and writes the same prompt library.
 
+## v1.1.13 (2026-12-22)
+
+1.1.13 lets you undo edits and deletes, and lets you change your library from the command line. On macOS it also fixes a fault where inserting a prompt could type the letter "v" instead. The browser extension has a new version number and no other change. Use it instead of 1.1.12.
+
+### What's new since v1.1.12
+
+- **Fix, macOS: an inserted prompt no longer arrives as the letter "v".** On a busy Mac, pasting from the Command Deck, a hotkey or the menu bar could type a plain "v" into the app in front, in place of any text selected there. The prompt was still on the clipboard. The paste key now carries Command itself instead of relying on macOS to have registered it in time.
+- **Edits can be undone.** When a prompt's text is replaced, by the app, the extension, a synced file, an import or the command line, the old text is kept in its [history](docs/manual/prompts.md#version-history) as "Saved automatically", up to 50 per prompt. Checkpoints you make yourself are not counted and not removed.
+- **Deleted prompts can be restored** for 30 days, with their history, from [Recently deleted](docs/manual/prompts.md#restore-a-deleted-prompt) under the prompt list. You can also delete them there for good.
+- **Write from the command line.** [`promptpro-cli`](docs/manual/command-line.md#add-edit-and-delete-prompts) can `add`, `edit`, `favorite` and `delete` prompts, with text from a file or a pipe.
+- **Let an agent write, if you choose.** `promptpro-cli mcp --allow-write` lets an agent [add and edit prompts](docs/manual/command-line.md#let-an-agent-add-and-edit-prompts), never delete them. It is off by default. A text the agent did not write is kept as a permanent version before it is replaced.
+- **Fix: a date format that does not exist** in a prompt, such as `[DATE FORMAT="%Q"]`, stopped `promptpro-cli` and its MCP server. It now stays in the text as written, and the command line and MCP report it.
+- **Fix: MCP calls with a wrong argument** are refused with a message that names it. Before, `list_prompts` with `"favorites": "yes"` listed the whole library.
+- **SECURITY.md** said that no release file is signed. It now says which files are.
+
+### Files
+
+| Platform | Files |
+| --- | --- |
+| macOS (Apple Silicon) | `PromptPro_1.1.13_aarch64.dmg`, `PromptPro_1.1.13_aarch64.app.zip`, `promptpro-host-1.1.13-macos-aarch64` |
+| Linux (x86_64) | `prompt-pro_1.1.13_amd64.deb`, `prompt-pro_1.1.13_amd64.AppImage` |
+| Browser extension | `promptpro-extension-1.1.13.zip` (Chrome: **Load unpacked**; Firefox: temporary add-on) |
+
+`promptpro-cli` is inside the app zip, the disk image and the Linux files; it is not a separate download. No Windows files are attached to this release (see Known gaps). The [install page](docs/manual/install.md) has the steps for each file.
+
+### How the files are built
+
+The v1.1.13 files were built by hand on 2026-12-22 on an Apple Silicon Mac running macOS 26.7.3, from commit `28897a0` of the development history. That history is not published: this repository's 1.1.13 commit is the tree of that commit with these release notes, the test that checks them and a correction to a macOS check added; none changes app code or what goes into a file. No hosted build exists for this release.
+
+- macOS: `ci/macos/release.sh`, which runs `npm ci` and `npm run build:macos` (Tauri CLI 1.6.3) in a clean copy of the commit, with the Developer ID Application certificate of team `74P86QE43S` and an App Store Connect API key. Tauri signs every program and the bundle with the hardened runtime and a secure timestamp, has Apple notarize the app and staples the ticket to it before it makes the disk image; the script then signs, notarizes and staples the disk image and notarizes the helper.
+- Linux: `ci/linux/release.sh`, which builds both files from the commit in a `linux/amd64` Ubuntu 22.04 container (Docker 29.10.1, emulated on the Mac) and starts each on a clean Ubuntu 22.04 before it prints their sums.
+- The extension zip is the `chrome-extension` folder of the commit.
+
+To check the files:
+
+```bash
+gh release download v1.1.13 --repo jacob-adm/promptpro && shasum -a 256 -c SHA256SUMS.txt
+```
+
+On a Mac, `spctl -a -vv -t open --context context:primary-signature PromptPro_1.1.13_aarch64.dmg` also shows that Apple notarized the disk image.
+
+| File | SHA-256 |
+| --- | --- |
+| `PromptPro_1.1.13_aarch64.dmg` | `44da2fb38ae73b8870bca4bf85251b402f33980bc778bec36c1fd093c905ac1e` |
+| `PromptPro_1.1.13_aarch64.app.zip` | `cf4c0b79cb6b004aef61a1621bdd25bb9777bc2614d15554d88e38ca13911d4c` |
+| `promptpro-host-1.1.13-macos-aarch64` | `b8a5d9373e06b4f1251d00189439491e79199ddd426e1dc00f79825c68dfc40d` |
+| `prompt-pro_1.1.13_amd64.deb` | `2723cad052d240684282fc9a12a38dd78e5e9634199c3756075fce9515ca5f78` |
+| `prompt-pro_1.1.13_amd64.AppImage` | `00d120e16f624f50a5b65251af11204098b59525d3d2cf7519095bc7955bdb9c` |
+| `promptpro-extension-1.1.13.zip` | `b28bc83646de7582b2d4ac1fb30b30e4f2e5ea2b13b4bcaa82baadf6030dccd7` |
+
+### Verification
+
+On 2026-12-22, by the gates in [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md). On commit `28897a0`: `ci/e2e/run.sh` passed 91 of 91 workflow checks on the real Linux app, none retried; `ci/linux/run.sh` passed (231 Rust and 474 frontend tests, and the `.deb` installed and started on a clean Ubuntu 22.04); and `ci/windows/run.sh` passed (the Windows build compiles and its Rust tests pass under Wine; the app is not started).
+
+`ci/macos/run.sh` passed 29 of 29 checks on the real macOS app, on `28897a0` plus the correction to its check of unsaved drafts. Three earlier runs with the same app code each had one or two failures:
+
+- The Dock menu did not open for W-85 and W-100, once. The Mac may have been in use. Both passed in the three runs after it.
+- The unsaved-draft check failed twice on its own leftover text: it did not empty the editor at its end. It is corrected.
+- Chromium did not load the extension in time for W-108, once, while the Linux files were being built on the same Mac. The run that passed had the Mac to itself.
+
+W-121, pasting into the Ladybird browser, got a plain "v" in the run before the paste fix and in one run for 1.1.12. It passed in all four runs with the fix. The fault came and went, so those passes alone do not prove the fix; a unit test also checks that the paste key carries Command, and fails without the change.
+
+New workflow checks drive the real app: text replaced without a checkpoint is restored (W-131); a deleted prompt is restored with its history or deleted for good (W-132); prompts added, edited, marked and deleted from a terminal show in the open app (W-133); an agent's write is refused without `--allow-write` and saved with it (W-134). Claude Code, connected to a made-up library with a build of the same command line code, edited and added prompts with the option and could not delete one; without the option it changed nothing.
+
+Gatekeeper (`spctl`) accepts the app unpacked from the release zip and the release disk image, each as `source=Notarized Developer ID`, and `xcrun stapler validate` passes on both. Apple's notary service accepted the app, the disk image and the helper. `promptpro-cli` inside the zipped app reports 1.1.13.
+
+### Checked on
+
+- macOS 26.7.3, Apple Silicon, 2026-12-22: the automated gates and the signature checks above.
+- Ubuntu 22.04 (in a container with a virtual display), 2026-12-22: the automated gates above. The x86_64 release files, emulated: the `.deb` installed with `apt` and started; the AppImage's contents, unpacked from the release file, started next to a desktop's font and graphics libraries.
+- The hand checks in sections 2 to 4 of the release checklist were not run for 1.1.13, and the release's download had not been opened by hand when these notes were written.
+
+### Known gaps
+
+- **Signing, checked by hand:** whether `promptpro-cli` started from a terminal runs before the downloaded app has been opened once was not checked; the manual still says to open the app first.
+- **The command line program** has not been run on Linux outside a container, and not on Windows. Over MCP, the prompts were checked with test clients and in Claude Code; not in each app the manual names.
+- **Hand checks not run for 1.1.13:** on macOS, inserting with Accessibility allowed in an installed copy (W-52), the Deck's shortcut over another app, a prompt hotkey with blanks, the rest of the menu bar menu (W-84) and opening a prompt in an external editor (W-12); on Linux, inserting into another app (W-52), the tray menu (W-84) and the external editor (W-12); the extension's keyboard commands (W-107); Brave and Edge.
+- **Tooltips** outside the prompt editor were checked by unit tests and the end-to-end workflows, not looked at by hand.
+- **Pausing at the moment a filter is saved:** a pause from the menu in the instant the Inbox is saving a filter can still be undone by that save.
+- **Restoring a backup** was not tried on macOS, and undoing a restore has no test.
+- **Menu bar icon on a light menu bar** was not looked at; a template image follows the menu bar's colour.
+- **Linux:** the files have not been run on a real x86_64 computer or in a desktop session (X11 or Wayland), only emulated in containers. The `.AppImage` was not executed as a file: its contents were unpacked from it and started. An AppImage relies on the font and graphics libraries of a desktop system, and on FUSE to run directly. The Linux files are not signed; check them against the sums above.
+- **Windows:** no Windows files. The app compiles for Windows and its Rust tests pass under Wine, but it has never been started on Windows.
+- **Firefox:** temporary add-on only until a signed listing exists. Chrome: not on the Chrome Web Store.
+- No auto-update, and no Intel macOS build.
+
 ## v1.1.12 (2026-12-17)
 
 1.1.12 fixes three things in the browser extension: the in-page picker's layout, the side panel header's **New** button in a narrow panel, and "used just now" on prompts nobody had used. The desktop app does the same as in 1.1.11. Like 1.1.10 and 1.1.11, the macOS files are signed with a Developer ID and notarized by Apple. Use it instead of 1.1.11, and load the new extension zip in place of the old one.

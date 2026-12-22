@@ -4,7 +4,7 @@ The desktop interface talks to the Rust backend through Tauri commands. This pag
 
 `tests/unit/architectureMap.test.ts` recomputes these tables from the source and fails if a command is missing, extra, or listed with the wrong callers.
 
-**84 commands are registered. 16 of them are not called by the interface**, marked **none** below. A caller counts only if the app actually loads it: a file reached through imports from `src/main.tsx`. The uncalled commands are still compiled in and can be invoked from the webview, but no screen uses them.
+**87 commands are registered. 16 of them are not called by the interface**, marked **none** below. A caller counts only if the app actually loads it: a file reached through imports from `src/main.tsx`. The uncalled commands are still compiled in and can be invoked from the webview, but no screen uses them.
 
 Five of them are library encryption commands that no screen calls. The database itself is plain SQLite, and the interface makes no encryption claim.
 
@@ -125,6 +125,9 @@ Five of them are library encryption commands that no screen calls. The database 
 | `create_prompt` | `src-tauri/src/main.rs` | `src/state/promptStore.ts` |
 | `deck_fill` | `src-tauri/src/deck.rs` | `src/deck/DeckWindow.tsx` |
 | `delete_prompt` | `src-tauri/src/main.rs` | `src/state/promptStore.ts` |
+| `get_deleted_prompts` | `src-tauri/src/main.rs` | `src/components/DeletedPrompts.tsx` |
+| `restore_deleted_prompt` | `src-tauri/src/main.rs` | `src/components/DeletedPrompts.tsx` |
+| `purge_deleted_prompts` | `src-tauri/src/main.rs` | `src/components/DeletedPrompts.tsx` |
 | `get_categories` | `src-tauri/src/main.rs` | **none** |
 | `get_favorite_prompts` | `src-tauri/src/main.rs` | **none** |
 | `get_last_used_prompt` | `src-tauri/src/main.rs` | **none** |

@@ -50,7 +50,7 @@ pub fn unpin(db: &Database, text: &str) -> Result<usize, String> {
         .map(|p| p.id)
         .collect();
     for id in &doomed {
-        db.delete_prompt(id).map_err(|e| e.to_string())?;
+        db.remove_prompt(id).map_err(|e| e.to_string())?;
     }
     Ok(doomed.len())
 }
@@ -116,6 +116,7 @@ mod tests {
         pin(&db, "keep").unwrap();
         pin(&db, "drop").unwrap();
         assert_eq!(unpin(&db, "drop").unwrap(), 1);
+        assert!(db.list_deleted().unwrap().is_empty(), "an unpinned clip is not kept");
         assert_eq!(unpin(&db, "drop").unwrap(), 0);
         assert_eq!(pins(&db).unwrap(), vec!["keep"]);
     }

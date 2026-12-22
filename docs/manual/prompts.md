@@ -8,6 +8,14 @@
    In the editor, rest the pointer on a control or move to it with Tab to see what it does. The token buttons, each with its own tooltip, are in the **Insert a variable or code** list (W-129).
 4. To delete a prompt, click its **Delete prompt** button and confirm. Cancel keeps the prompt (W-03).
 
+## Restore a deleted prompt
+
+Prompts you delete are kept for 30 days in **Recently deleted**, under the prompt list. It appears once there is something in it. Click **Restore** to put a prompt back with its category, favorite mark, version history, libraries and hotkey (W-132). This also works for prompts deleted in the browser extension or by removing a synced file.
+
+- If the prompt's context was deleted, it comes back in **Default Context**. If another prompt uses its hotkey now, it comes back without one.
+- **Delete permanently** removes one prompt for good, and **Empty** removes all of them. Backups made earlier still hold them.
+- Clips you unpin in the clip queue are not kept.
+
 ## Find prompts
 
 - Click a prompt's **Mark as favorite** button, then click **Favorites** to list only your favourites (W-04).
@@ -29,7 +37,11 @@ To rename a context, click its pencil button or double-click its name, type the 
 
 ## Version history
 
-Click **Checkpoint Version** to save a version, with an optional note. Open **History** to see the saved versions and click **Restore** to put one back in the editor. Click **Update Prompt** to keep the restored version (W-10).
+When a prompt's text is changed, PromptPro keeps the text it replaces as a version marked **Saved automatically** (W-131). This covers changes made in the app, in the browser extension, in a synced file and by an import. PromptPro keeps the newest 50 automatic versions of each prompt.
+
+Click **Checkpoint Version** to save a version yourself, with an optional note. Checkpoints are never dropped. Open **History** to see the saved versions and click **Restore** to put one back in the editor. Click **Update Prompt** to keep the restored version (W-10).
+
+Text you remove from a prompt therefore stays in its history. Deleting the prompt permanently deletes its history too.
 
 ---
 

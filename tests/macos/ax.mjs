@@ -76,6 +76,21 @@ export const typeInEditor = (pid, text) => jxa(`
   se.keystroke(arg)
   return true`, pid, text)
 
+/** Empties the prompt editor. It is focused first: without that, Command+A selects nothing in it. */
+export const clearEditor = pid => jxa(`
+  let area
+  proc().windows().forEach(w => walk(w, e => { try { if (!area && e.role() === 'AXTextArea') area = e } catch (x) {} }))
+  if (!area) throw new Error('no text area in the window')
+  const p = proc()
+  p.frontmost = true
+  area.focused = true
+  delay(0.3)
+  if (!p.frontmost()) throw new Error('PromptPro is not frontmost; not typing into another app')
+  se.keystroke('a', { using: 'command down' })
+  delay(0.3)
+  se.keyCode(51) // Backspace
+  return true`, pid)
+
 /** The value of the first text area in the app's windows (the prompt editor), or null. */
 export const editorText = pid => jxa(`
   let v = null

@@ -87,6 +87,7 @@ pub fn start_daily_backups(app: AppHandle) {
     thread::spawn(move || loop {
         let outcome = data_dir(&app).and_then(|dir| {
             let db = Database::new(&app).map_err(|e| e.to_string())?;
+            db.purge_expired(Utc::now()).map_err(|e| e.to_string())?;
             daily_backup(&db, &dir.join("backups"), Local::now().date_naive(), KEEP_BACKUPS)
         });
         if let Err(e) = outcome {
