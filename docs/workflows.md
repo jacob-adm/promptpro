@@ -116,6 +116,11 @@ Both runs also check the Privacy page's two facts on the running app (`privacy.e
 | W-132 | Prompts | Restore a deleted prompt with its history, or delete it permanently | verified | tests/e2e-app/prompts.e2e.mjs |
 | W-133 | Command line | From a terminal, add, edit, favourite and delete a prompt; the open app shows each change and can undo it | verified | tests/e2e-app/cli.e2e.mjs |
 | W-134 | Command line | An agent given write access adds and edits a prompt; the open app shows it, keeps the text it replaced, and without that access refuses both | verified | tests/e2e-app/cli.e2e.mjs |
+| W-135 | Command line | From a terminal, compare and restore an earlier version, and bring back a deleted prompt; the open app shows each | verified | tests/e2e-app/cli.e2e.mjs |
+| W-136 | Command line | From a terminal, export the library to a file and import it again; the open app shows the prompt that comes back | verified | tests/e2e-app/cli.e2e.mjs |
+| W-137 | Command line | Press Tab in a terminal to finish a command, a prompt name, a blank or one of its choices | verified | tests/e2e-app/cli.e2e.mjs |
+| W-138 | Command line | Compare two prompts on a model in a terminal: pick answers without being told which prompt wrote them, and get a result | verified | tests/e2e-app/cli.e2e.mjs |
+| W-139 | A/B testing | Pick the answers of a saved comparison without being told which prompt wrote them, across a restart, and get a result | verified | tests/e2e-app/abtest.e2e.mjs |
 
 W-64: the real-app test sets the folder through the same command the folder dialog calls. Picking the folder in GTK's Select Folder dialog is checked by hand, because that dialog takes no input under Xvfb.
 

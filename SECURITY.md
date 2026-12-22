@@ -9,6 +9,11 @@ native messaging helper, `promptpro-host`, over standard input and output. A com
 
 - **No network use.** The app opens no network ports and holds no connection to another machine;
   the end-to-end tests check this on the running app. There is no auto-updater.
+  One command of the command line program, `promptpro-cli compare`, gives the prompts you name to
+  the model you name. It refuses text that looks like a secret, and it refuses other computers and
+  Ollama's cloud models unless you add `--allow-remote`. It can ask a paid service you name, with your
+  key from the system keychain, and only after you agree. It can also start a program you name, and
+  what that program does with the text is up to the program.
 - **The database is private to your account, and not encrypted.** The file and its folder are
   readable only by your account. Anyone who can read your files as you can read it.
 - **Private clipboard content is not captured.** Capture is off until you turn it on. It skips
@@ -18,9 +23,10 @@ native messaging helper, `promptpro-host`, over standard input and output. A com
   frame, so a page receives only the text you insert. A page cannot message the extension, and the
   helper accepts only the PromptPro extension.
 - **The command line program writes only when told to.** `promptpro-cli` changes the library only
-  when you run `add`, `edit`, `favorite` or `delete`, or start its MCP server with `--allow-write`;
-  otherwise it opens the database read-only. It writes no file and presses no keys, reads a file only
-  when you name it on the command line, and reads the clipboard only when given `--clipboard`.
+  when you run `add`, `edit`, `favorite`, `delete`, `restore`, `import` or `compare --save`, or
+  start its MCP server with `--allow-write`; otherwise it opens the database read-only. The only file
+  it writes is the one you name for `export`. It presses no keys, reads a file only when you name it on
+  the command line, and reads the clipboard only when given `--clipboard`.
 - **Agents read; writing is off by default.** The MCP server never reads the clipboard. An agent
   connected to it can read every prompt in the library. With `--allow-write` it can also add and edit
   prompts, not delete them, and the text it replaces is kept in the prompt's history. An agent that

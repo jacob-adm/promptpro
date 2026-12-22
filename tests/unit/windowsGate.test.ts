@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { readFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 // The Windows gate compiles a committed revision for Windows and runs its Rust tests under Wine. It must test
 // the revision it was given, run every test binary cargo built, and never be described as a run on Windows.
@@ -38,10 +41,68 @@ describe('ci/windows/run.sh', () => {
     expect(text).toContain('grep -o "target/[^)]*\\.exe" /tmp/tests.log >target/windows-tests.txt')
     expect(text).toContain('done <target/windows-tests.txt')
     // One test at a time: parallel CLI tests crash Wine under Docker's x86 emulation on Apple Silicon.
-    expect(text).toMatch(/rc=0; wine "\$exe" --test-threads=1 <\/dev\/null >\/tmp\/out\.log 2>&1 \|\| rc=\$\?/)
+    expect(text).toMatch(/rc=0; wine "\$exe" --test-threads=1 "\$@" <\/dev\/null >\/tmp\/out\.log 2>&1 \|\| rc=\$\?/)
     expect(text).toContain('echo "no test result from $exe" >&2; exit 1')
     expect(text).toContain('[[ $rc -eq 0 ]] || { echo "$exe failed (exit $rc)" >&2; exit 1; }')
     expect(text.indexOf('ALL PASSED')).toBeGreaterThan(text.indexOf('done <target/windows-tests.txt'))
+  })
+})
+
+// The loop is cut out of the script and run with a stand-in for wine that plays back prepared runs.
+describe.skipIf(process.platform === 'win32')('the repeat rule of ci/windows/run.sh', () => {
+  const crash = 'rosetta error: invalid gdt selector index 5\n'
+  const passed: Run = ['test a ... ok\n\ntest result: ok. 1 passed\n', 0]
+  const died: Run = [`test a ... ${crash}`, 5]
+  const failed = (lines: string, ...names: string[]): Run => [
+    `${lines}\nfailures:\n\n---- a stdout ----\nx\n\nfailures:\n${names.map(n => `    ${n}\n`).join('')}\ntest result: FAILED. 1 passed\n`,
+    101,
+  ]
+  type Run = [output: string, exitCode: number]
+
+  const play = (runs: Run[]) => {
+    const dir = mkdtempSync(join(tmpdir(), 'windows-gate-'))
+    try {
+      const loop = text.slice(text.indexOf('      crash="'), text.indexOf('    done <target/windows-tests.txt'))
+      runs.forEach(([output, code], i) => {
+        writeFileSync(join(dir, `run${i}`), output)
+        writeFileSync(join(dir, `code${i}`), String(code))
+      })
+      writeFileSync(join(dir, 'n'), '0')
+      writeFileSync(join(dir, 'calls'), '')
+      const wine = 'wine() { n=$(cat "$D/n"); echo $((n+1)) >"$D/n"; echo "$*" >>"$D/calls"; cat "$D/run$n"; return "$(cat "$D/code$n")"; }'
+      const script = `set -euo pipefail\nexe=x.exe\n${wine}\n${loop.replaceAll('/tmp/out.log', '"$D/out.log"')}\necho "=== ALL PASSED"\n`
+      const { status, stdout } = spawnSync('bash', ['-c', script], { env: { ...process.env, D: dir }, encoding: 'utf8' })
+      const calls = readFileSync(join(dir, 'calls'), 'utf8').trim().split('\n').map(c => c.replace('x.exe --test-threads=1', '').trim())
+      return { ok: status === 0 && stdout.includes('ALL PASSED'), calls, stdout }
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+
+  it('repeats only the test that crashed, and says so', () => {
+    const { ok, calls, stdout } = play([failed(`test b ... ok\ntest a ... ${crash} FAILED\n`, 'a'), passed])
+    expect({ ok, calls }).toEqual({ ok: true, calls: ['', '--exact a'] })
+    expect(stdout).toContain('retried: the emulator crashed; again: --exact a')
+  })
+
+  it('runs a program again from the start when it died with no result', () => {
+    expect(play([died, passed])).toMatchObject({ ok: true, calls: ['', ''] })
+    expect(play([died, failed('test a ... FAILED\n', 'a')])).toMatchObject({ ok: false, calls: ['', ''] })
+  })
+
+  it('never repeats a test that failed without the crash message, even next to a crash', () => {
+    for (const run of [
+      failed('test a ... FAILED\n', 'a'),
+      failed(`test a ... ${crash} FAILED\ntest z ... FAILED\n`, 'a', 'z'),
+      failed(`test a ... ${crash}ok\ntest z ... FAILED\n`, 'z'),
+    ]) {
+      expect(play([run, passed])).toMatchObject({ ok: false, calls: [''] })
+    }
+  })
+
+  it('gives up after five repeats', () => {
+    const { ok, calls } = play(Array(7).fill(failed(`test a ... ${crash} FAILED\n`, 'a')))
+    expect({ ok, runs: calls.length }).toEqual({ ok: false, runs: 6 })
   })
 })
 

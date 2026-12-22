@@ -40,10 +40,10 @@ flowchart TB
   Mods --> OS
   BG -- "length-prefixed JSON over stdio" --> Host
   Host --> DB
-  Cli -- "read-only, except<br/>add, edit, favorite, delete<br/>and mcp --allow-write" --> DB
+  Cli -- "read-only, except<br/>add, edit, favorite, delete,<br/>restore, import and mcp --allow-write" --> DB
 ```
 
-The app, the helper and the command line program are separate processes that share one database file; the command line program opens it read-only, except for `add`, `edit`, `favorite`, `delete` and `mcp --allow-write`. The extension never reaches the app directly.
+The app, the helper and the command line program are separate processes that share one database file; the command line program opens it read-only, except for `add`, `edit`, `favorite`, `delete`, `restore`, `import`, `compare --save` and `mcp --allow-write`. The extension never reaches the app directly. Only `promptpro-cli compare` (`src-tauri/src/cli/compare.rs`) opens a network connection, to Ollama on the same computer.
 
 ## Rust modules
 
@@ -53,7 +53,8 @@ The app, the helper and the command line program are separate processes that sha
 | `capture.rs` | Clipboard capture into the Inbox. |
 | `resolver.rs` | Template resolution: `{{clipboard}}`, variables, directives. |
 | `files.rs` | Prompts as a folder of Markdown files, kept in sync with the database both ways. |
-| `data.rs` | Daily rolling database backups, and JSON export and import. |
+| `data.rs` | Daily rolling database backups, and the dialogs for export and import. `transfer.rs` reads and writes the export file, for the app and the command line. |
+| `completion.rs` | Shell completion for the command line: the zsh, bash and fish scripts, and the quoting of what bash is given. |
 | `workspace.rs` | Scratchpad and pins, stored in the database. |
 | `app_contexts.rs` | Per-app rules: while an app is frontmost, the Command Deck lists that rule's context. |
 | `instance.rs` | Command-line flags (`--deck`, `--new-prompt`, `--toggle-capture`) and the single running instance. |

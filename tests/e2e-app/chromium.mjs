@@ -144,14 +144,15 @@ export async function openExtension(profile, { port = 9333, args = ['--no-sandbo
   const openTab = async url => {
     const conn = await targets.open(url)
     await conn.call('Runtime.enable') // reports each script world, including the extension's page script
+    // Painted too: a click sent before the first paint can hit nothing.
     for (let i = 0; i < 40; i++) {
-      const loaded = (await conn.evaluate(`location.href === ${JSON.stringify(url)} && document.readyState === 'complete'`)).result?.result?.value === true
+      const loaded = (await conn.evaluate(`location.href === ${JSON.stringify(url)} && document.readyState === 'complete' && performance.getEntriesByType('paint').length > 0`)).result?.result?.value === true
       const pageScript = conn.events.some(e => e.method === 'Runtime.executionContextCreated'
         && e.params.context.auxData?.type === 'isolated' && e.params.context.name.startsWith('PromptPro'))
       if (loaded && pageScript) return conn
       await sleep(250)
     }
-    assert.fail(`${url} did not load with the extension's page script`)
+    assert.fail(`${url} was not loaded and painted with the extension's page script`)
   }
   /** Connects to the extension's background service worker. */
   const worker = async () => {

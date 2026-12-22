@@ -6,10 +6,10 @@ A tour of how PromptPro is built and what is proven about it. Every figure and i
 
 | Measure | Figure | Source |
 | --- | --- | --- |
-| Workflows a person can do | 94: 90 verified by an end-to-end test, 4 checked by hand | [workflows](../workflows.md) |
-| Backend commands | 87 registered, 16 with no caller in the loaded interface | [commands](commands.md) |
+| Workflows a person can do | 99: 95 verified by an end-to-end test, 4 checked by hand | [workflows](../workflows.md) |
+| Backend commands | 90 registered, 16 with no caller in the loaded interface | [commands](commands.md) |
 | Browser extension | 16 actions in the background worker, 11 requests the helper answers | [extension](extension.md) |
-| Screens under pixel comparison | 63 | [visual baselines](visual.md) |
+| Screens under pixel comparison | 64 | [visual baselines](visual.md) |
 | Visual audit findings | 17: 1 High, 4 Medium, 9 Low, 3 notes | [audit](audit.md) |
 | Claims PromptPro makes about itself | 55: 35 verified, 16 partial, 0 unproven, 4 false | [claims ledger](claims.md) |
 
@@ -48,7 +48,7 @@ One capture per surface, from the real, built app (Linux, 1280 × 800 or 390 × 
 | `deck` | <img src="../../tests/e2e-app/visual/deck--filled--dark.png" width="360" alt="Command Deck window"> | W-50, W-51, W-52 (manual), W-53, W-111, W-112, W-114, W-121 | A-03 |
 | `page-text-inspector` | <img src="../../tests/e2e-app/visual/page-text-inspector--filled--dark.png" width="360" alt="Text inspector"> | W-40, W-41, W-42, W-119 | A-02 |
 | `page-libraries` | <img src="../../tests/e2e-app/visual/page-libraries--filled--dark.png" width="360" alt="Libraries"> | W-70, W-71 | none |
-| `page-a-b-testing` | <img src="../../tests/e2e-app/visual/page-a-b-testing--filled--dark.png" width="360" alt="A/B testing"> | W-75 | none |
+| `page-a-b-testing` | <img src="../../tests/e2e-app/visual/page-a-b-testing--filled--dark.png" width="360" alt="A/B testing"> | W-75, W-139 | none |
 | `page-settings` | <img src="../../tests/e2e-app/visual/page-settings--filled--dark.png" width="360" alt="Settings"> | W-60, W-61, W-62, W-63, W-64, W-123, W-130 | A-02, A-09 |
 | `page-privacy` | <img src="../../tests/e2e-app/visual/page-privacy--filled--dark.png" width="360" alt="Privacy"> | none | A-02 |
 | `phone-menu`, `phone-prompts`, `phone-inbox`, `phone-clip-queue`, `phone-settings`, `phone-text-inspector`, `phone-libraries`, `phone-a-b-testing`, `phone-privacy` | <img src="../../tests/e2e-app/visual/phone-prompts--filled--dark.png" width="180" alt="Prompts at phone width"> | W-86 | A-01, A-11, A-13 |
@@ -65,7 +65,7 @@ The Privacy page has no workflow of its own: its secret check uses the same stor
 | W-85 | The macOS Dock menu |
 | W-100 | Dragging the Command Deck and clicking away from it (macOS) |
 | W-90, W-91, W-92, W-93, W-94, W-95, W-96, W-97, W-101, W-102, W-103, W-104, W-105, W-106, W-107 (manual), W-108, W-109, W-110, W-113, W-116, W-117, W-120, W-122, W-124 | The browser extension and its helper; the side panel is not captured |
-| W-125, W-126, W-127, W-128, W-133, W-134 | The command line program, in a terminal or an MCP client; see the [manual](../manual/command-line.md) |
+| W-125, W-126, W-127, W-128, W-133, W-134, W-135, W-136, W-137, W-138 | The command line program, in a terminal or an MCP client; see the [manual](../manual/command-line.md) |
 
 ### Findings not tied to one screen
 
@@ -78,7 +78,7 @@ A-04 (names, labels and target size: fixed, and now checked on every captured sc
 | Unit tests | `npm test` (Vitest) and `cargo test` | Components, the template resolver, file sync, backups, message framing |
 | End-to-end tests, Linux | `ci/e2e/run.sh`: the built app in Docker under Xvfb, driven through WebDriver with an empty home folder | Each `verified` workflow, through the real interface, backend and database |
 | End-to-end tests, macOS | `ci/macos/run.sh`: the built `PromptPro.app`, driven through accessibility | The Dock menu, focus refresh, helper registration and the extension round trip |
-| Visual baselines | The 63 captures, compared pixel by pixel on every Linux run | That no screen changes without an approved new image |
+| Visual baselines | The 64 captures, compared pixel by pixel on every Linux run | That no screen changes without an approved new image |
 | Visual audit | Measurements taken from the live page at capture time, and a full-resolution review | Contrast, names, target sizes, wording and consistency |
 | Claims ledger | Each statement rated against the evidence above | What the README, release notes, website and app may say |
 | Guard tests | `architectureMap.test.ts`, `workflowInventory.test.ts`, `userManual.test.ts` | That these pages, the workflow list and the manual match the code |

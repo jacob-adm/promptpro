@@ -4,7 +4,8 @@
 //! `promptpro-cli mcp` offers the read-only operations as MCP tools, and with --allow-write also
 //! adding and editing.
 
-use promptpro_lib::db::{Database, Prompt, PromptVersion, KEEP_DELETED_DAYS};
+use promptpro_lib::db::{compute_diff, Database, DeletedPrompt, DiffLineType, Prompt, PromptVersion, Upsert, KEEP_DELETED_DAYS};
+use promptpro_lib::{comparison, completion, transfer};
 use promptpro_lib::permissions;
 use promptpro_lib::resolver::{
     extract_variable_specs, is_sensitive_clipboard, needs_clipboard, parse_variable_spec, preview_template_context, secret_findings, VariableSpec,
@@ -13,8 +14,15 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::{self, BufRead, IsTerminal, Read, Write};
 
+#[path = "../cli/compare.rs"]
+mod compare;
+#[path = "../cli/keys.rs"]
+mod keys;
+
 /// Largest input read from stdin or a file, and largest MCP message.
 const MAX_INPUT: usize = 1024 * 1024;
+/// Largest export file `import` reads: a whole library, not one prompt.
+const MAX_EXPORT: usize = 256 * 1024 * 1024;
 /// Largest value given for one blank.
 const MAX_VALUE: usize = 64 * 1024;
 /// Exit status when `inspect` finds a secret.
@@ -43,17 +51,60 @@ Commands:
                          The app keeps the old text in the prompt's history.
   favorite <prompt> [--off]
                          Mark a prompt as a favourite, or unmark it with --off
-  delete <prompt>        Delete a prompt. The app can restore it for 30 days.
+  delete <prompt>        Delete a prompt. It can be restored for 30 days.
+  history <prompt> [--show N | --diff N]
+                         List the earlier versions kept of a prompt, print
+                         version N, or compare it with the text as it is now
+  history --deleted      List the deleted prompts that can be restored
+  restore <prompt> N     Bring back version N. The text it replaces is kept too.
+  restore --deleted <prompt>
+                         Bring back a deleted prompt with its history
+  export [FILE | -] [--force]
+                         Write every prompt and context as the app's export file,
+                         to FILE or standard output. --force replaces a file.
+  import [FILE | -] [--dry-run]
+                         Add the prompts of an export file, and update those it
+                         has a newer edit of. Nothing is deleted.
+                         --dry-run says what would change and changes nothing.
+  compare <prompt> [<other prompt>] [--version N] --model MODEL [--url URL]
+          [--input FILE]... [--inputs FILE | -] [--set NAME=VALUE]... [--save]
+          [--allow-remote] [--yes]
+                         Give two prompts the same inputs on one model, pick
+                         the better answers without being told which prompt wrote
+                         them, and see whether the result could be chance.
+                         Each --input FILE is one input, used as the clipboard.
+                         --inputs FILE holds many, one on each line, or longer
+                         ones with a line of --- between them; - reads them
+                         from standard input.
+                         --version compares a prompt with its earlier version N.
+                         --save keeps the answers for picking in the app.
+                         MODEL is ollama:NAME, lmstudio:NAME, llamacpp:NAME,
+                         jan:NAME, vllm:NAME, api:NAME with --url for any other
+                         server with the OpenAI-style chat API, or
+                         'program:COMMAND' for a program that reads a prompt on
+                         standard input and prints an answer.
+                         Another computer gets the text only with --allow-remote.
+                         Paid services, with your own key: claude, openai, gemini,
+                         mistral, xai, groq, deepseek, openrouter, together,
+                         fireworks, cerebras, perplexity, cohere, huggingface;
+                         for example openai:NAME. It asks before sending; --yes
+                         answers yes.
+  key set|remove <service or host> | key list
+                         Keep a key for compare in the system keychain. set asks
+                         for it without showing it, or reads it from stdin.
+  completion zsh|bash|fish
+                         Print a script that lets Tab finish commands, prompts,
+                         blanks and their choices. Its first lines say how to use it.
   mcp [--allow-write]    Offer list, show, use and inspect as MCP tools on stdin and stdout
                          --allow-write adds tools that add and edit prompts; none deletes
 
-Every command except mcp takes --json for one JSON object on stdout.
+Every command except completion and mcp takes --json for one JSON object on stdout.
 
 <prompt> is a prompt's id, the start of its id (4 or more characters),
 or words from its first line.
 
-Only add, edit, favorite and delete change the library. Set
-PROMPTPRO_DB_PATH to use a library other than the app's.
+Only add, edit, favorite, delete, restore, import, compare --save and
+mcp --allow-write change the library. Set PROMPTPRO_DB_PATH to use a library other than the app's.
 
 Exit status: 0 success, 1 a secret was found (inspect), 2 an error.
 ";
@@ -255,7 +306,10 @@ fn op_use(
     clipboard: Option<String>,
 ) -> Result<Value, CliError> {
     let prompts = db.get_prompts()?;
-    let p = find_prompt(&prompts, reference)?;
+    fill(db, find_prompt(&prompts, reference)?, values, clipboard)
+}
+
+fn fill(db: &Database, p: &Prompt, values: &HashMap<String, String>, clipboard: Option<String>) -> Result<Value, CliError> {
     let specs = blanks(&p.text);
     let names: Vec<&str> = specs.iter().map(|s| s.name.as_str()).collect();
     let mut unknown: Vec<&String> = values.keys().filter(|k| !names.contains(&k.as_str())).collect();
@@ -430,15 +484,19 @@ fn read_limited(mut r: impl Read, what: &str) -> Result<String, CliError> {
 /// Text to store, from a file or stdin. Unlike `read_limited` it refuses bytes that are not UTF-8,
 /// so a prompt is never saved with characters replaced.
 fn read_to_store(file: Option<&str>) -> Result<String, CliError> {
+    read_text(file, MAX_INPUT)
+}
+
+fn read_text(file: Option<&str>, limit: usize) -> Result<String, CliError> {
     let (r, what): (Box<dyn Read>, &str) = match file {
         None if io::stdin().is_terminal() => return err("give the text: name a file, or pipe it in"),
         None | Some("-") => (Box::new(io::stdin().lock()), "the input"),
         Some(path) => (Box::new(std::fs::File::open(path).map_err(|e| CliError(format!("cannot read {}: {}", path, e)))?), path),
     };
     let mut buf = Vec::new();
-    r.take(MAX_INPUT as u64 + 1).read_to_end(&mut buf).map_err(|e| CliError(format!("cannot read {}: {}", what, e)))?;
-    if buf.len() > MAX_INPUT {
-        return err(format!("{} is larger than {}", what, size(MAX_INPUT)));
+    r.take(limit as u64 + 1).read_to_end(&mut buf).map_err(|e| CliError(format!("cannot read {}: {}", what, e)))?;
+    if buf.len() > limit {
+        return err(format!("{} is larger than {}", what, size(limit)));
     }
     String::from_utf8(buf).map_err(|_| CliError(format!("{} is not UTF-8 text: nothing was changed", what)))
 }
@@ -464,10 +522,26 @@ fn take_value(rest: &[String], i: &mut usize, flag: &str) -> Result<String, CliE
 }
 
 fn emit(v: &Value) -> Result<(), CliError> {
-    let mut out = io::stdout().lock();
-    serde_json::to_writer_pretty(&mut out, v)?;
-    writeln!(out)?;
+    println!("{}", serde_json::to_string_pretty(v)?);
     Ok(())
+}
+
+/// The program that reads the output may stop early, as `head` does. That is no fault, so it ends this
+/// program without a word; the exit code is the one shells give for it. Any other failure is still told.
+fn end_quietly_when_nobody_reads() {
+    let usual = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let said = info.payload().downcast_ref::<String>().map(String::as_str).unwrap_or("");
+        if closed_pipe(said) {
+            std::process::exit(141);
+        }
+        usual(info);
+    }));
+}
+
+fn closed_pipe(said: &str) -> bool {
+    let codes: &[&str] = if cfg!(windows) { &["(os error 109)", "(os error 232)"] } else { &["(os error 32)"] };
+    said.starts_with("failed printing to stdout") && codes.iter().any(|c| said.ends_with(c))
 }
 
 fn cmd_list(args: &[String]) -> Result<i32, CliError> {
@@ -819,9 +893,736 @@ fn cmd_delete(args: &[String]) -> Result<i32, CliError> {
         emit(&v)?;
     } else {
         println!("Deleted: {}", truncate(v["title"].as_str().unwrap_or(""), 60));
-        println!("The app can restore it for {} days: Prompts, Recently deleted.", KEEP_DELETED_DAYS);
+        let id: String = v["id"].as_str().unwrap_or("").chars().take(8).collect();
+        println!("To bring it back within {} days: promptpro restore --deleted {}", KEEP_DELETED_DAYS, id);
     }
     Ok(0)
+}
+
+/// A version number as given on the command line.
+fn version_number(given: &str) -> Result<i32, CliError> {
+    match given.parse::<i32>() {
+        Ok(n) if n > 0 => Ok(n),
+        _ => err(format!("'{}' is not a version number; `promptpro history <prompt>` lists them", given)),
+    }
+}
+
+fn find_version(versions: Vec<PromptVersion>, n: i32) -> Result<PromptVersion, CliError> {
+    let kept: Vec<String> = versions.iter().map(|v| v.version_number.to_string()).collect();
+    match versions.into_iter().find(|v| v.version_number == n) {
+        Some(v) => Ok(v),
+        None if kept.is_empty() => err("no earlier versions are kept for this prompt"),
+        None => err(format!("version {} is not kept; this prompt has {}", n, kept.join(", "))),
+    }
+}
+
+/// The prompts that can be restored; none in a library no version with Recently deleted has opened.
+fn deleted_prompts(db: &Database) -> Result<Vec<DeletedPrompt>, CliError> {
+    match db.list_deleted() {
+        Err(e) if e.to_string().contains("no such table") => Ok(Vec::new()),
+        other => Ok(other?),
+    }
+}
+
+/// Deleted prompts as prompts, so that they are named the way the others are.
+fn as_prompts(deleted: Vec<DeletedPrompt>) -> Vec<Prompt> {
+    deleted
+        .into_iter()
+        .map(|d| Prompt {
+            id: d.id,
+            user_id: String::new(),
+            text: d.text,
+            category: d.category,
+            context_id: String::new(),
+            created_at: d.deleted_at,
+            updated_at: d.deleted_at,
+            is_favorite: d.is_favorite,
+            last_used: None,
+        })
+        .collect()
+}
+
+fn local_time(at: chrono::DateTime<chrono::Utc>) -> String {
+    at.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string()
+}
+
+fn first_line(text: &str) -> &str {
+    text.lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim()
+}
+
+fn cmd_history(args: &[String]) -> Result<i32, CliError> {
+    let a = split_json_flag(args);
+    if a.rest.first().is_some_and(|x| x == "--deleted") {
+        if a.rest.len() > 1 {
+            return err("history --deleted takes nothing else");
+        }
+        let deleted = deleted_prompts(&open_library()?)?;
+        if a.json {
+            emit(&json!({ "count": deleted.len(), "deleted": deleted }))?;
+        } else if deleted.is_empty() {
+            println!("No deleted prompts are kept.");
+        } else {
+            println!("{:<8}  {:<16}  PROMPT", "ID", "DELETED");
+            for d in &deleted {
+                println!("{:<8}  {}  {}", d.id.chars().take(8).collect::<String>(), local_time(d.deleted_at), truncate(first_line(&d.text), 60));
+            }
+            println!("\nEach is kept for {} days. To bring one back: promptpro restore --deleted <prompt>", KEEP_DELETED_DAYS);
+        }
+        return Ok(0);
+    }
+    let reference = one_reference(&a.rest, "history")?;
+    let (show, diff) = match &a.rest[1..] {
+        [] => (None, None),
+        [o, n] if o == "--show" => (Some(version_number(n)?), None),
+        [o, n] if o == "--diff" => (None, Some(version_number(n)?)),
+        _ => return err("history takes one prompt, then --show N or --diff N; put words with spaces in quotes"),
+    };
+    let db = open_library()?;
+    let prompts = db.get_prompts()?;
+    let p = find_prompt(&prompts, &reference)?;
+    let versions = db.get_prompt_versions(&p.id)?;
+    let as_json = |v: &PromptVersion| json!({ "version": v.version_number, "saved": v.timestamp, "note": v.notes, "text": v.content });
+    if let Some(n) = show {
+        let v = find_version(versions, n)?;
+        if a.json {
+            emit(&as_json(&v))?;
+        } else {
+            println!("{}", v.content);
+        }
+    } else if let Some(n) = diff {
+        let v = find_version(versions, n)?;
+        let lines = compute_diff(&v.content, &p.text);
+        let mark = |t: &DiffLineType| match t {
+            DiffLineType::Added => "+",
+            DiffLineType::Removed => "-",
+            DiffLineType::Unchanged => " ",
+        };
+        if a.json {
+            let lines: Vec<Value> = lines.iter().map(|l| json!({ "mark": mark(&l.line_type), "line": l.content })).collect();
+            emit(&json!({ "id": p.id, "version": n, "lines": lines }))?;
+        } else {
+            for l in &lines {
+                println!("{} {}", mark(&l.line_type), l.content);
+            }
+        }
+    } else if a.json {
+        emit(&json!({ "id": p.id, "title": title(p), "versions": versions.iter().map(as_json).collect::<Vec<_>>() }))?;
+    } else if versions.is_empty() {
+        println!("No earlier versions are kept for this prompt.");
+    } else {
+        println!("{:>7}  {:<16}  {:<24}  TEXT", "VERSION", "SAVED", "NOTE");
+        for v in &versions {
+            println!("{:>7}  {}  {:<24}  {}", v.version_number, local_time(v.timestamp), truncate(v.notes.as_deref().unwrap_or(""), 24), truncate(first_line(&v.content), 50));
+        }
+        println!("\nTo compare: promptpro history {0} --diff N. To bring one back: promptpro restore {0} N", short_id(p));
+    }
+    Ok(0)
+}
+
+fn cmd_restore(args: &[String]) -> Result<i32, CliError> {
+    let a = split_json_flag(args);
+    if a.rest.first().is_some_and(|x| x == "--deleted") {
+        let reference = one_reference(&a.rest[1..], "restore --deleted")?;
+        if a.rest.len() > 2 {
+            return err("restore --deleted takes one prompt; put words with spaces in quotes");
+        }
+        let db = open_library_to_write()?;
+        let kept = as_prompts(deleted_prompts(&db)?);
+        let p = find_prompt(&kept, &reference).map_err(|CliError(m)| {
+            CliError(m.replace("no prompt matches", "no deleted prompt matches").replace(LIST_HINT, "Run `promptpro history --deleted` to see them."))
+        })?;
+        db.restore_deleted(&p.id)?;
+        if a.json {
+            emit(&json!({ "id": p.id, "title": title(p), "restored": true }))?;
+        } else {
+            println!("Restored: {}", truncate(&title(p), 60));
+        }
+        return Ok(0);
+    }
+    let reference = one_reference(&a.rest, "restore")?;
+    let n = match &a.rest[1..] {
+        [n] => version_number(n)?,
+        [] => return err("restore needs a version number; `promptpro history <prompt>` lists them"),
+        _ => return err("restore takes one prompt and one version number; put words with spaces in quotes"),
+    };
+    let db = open_library_to_write()?;
+    let prompts = db.get_prompts()?;
+    let p = find_prompt(&prompts, &reference)?;
+    let version = find_version(db.get_prompt_versions(&p.id)?, n)?;
+    let mut back = p.clone();
+    back.text = version.content;
+    back.updated_at = chrono::Utc::now();
+    let changed = back.text != p.text;
+    if changed {
+        db.update_prompt(&back)?;
+    }
+    let mut v = written(&db, &back);
+    v["changed"] = json!(changed);
+    v["version"] = json!(n);
+    if a.json {
+        emit(&v)?;
+    } else if changed {
+        println!("Restored version {}: {}", n, truncate(&title(&back), 60));
+    } else {
+        println!("Version {} is already the prompt's text.", n);
+    }
+    note_written(&v);
+    Ok(0)
+}
+
+/// The one file name a command may take, and whether `flag` was given.
+fn file_and_flag(cmd: &str, rest: &[String], flag: &str) -> Result<(Option<String>, bool), CliError> {
+    let (flags, names): (Vec<&String>, Vec<&String>) = rest.iter().partition(|a| a.starts_with("--"));
+    if let Some(other) = flags.iter().find(|f| **f != flag) {
+        return err(format!("{} does not take {}", cmd, other));
+    }
+    if names.len() > 1 {
+        return err(format!("{} takes one file, or -", cmd));
+    }
+    Ok((names.first().map(|n| n.to_string()), !flags.is_empty()))
+}
+
+fn count_of(n: usize, what: &str) -> String {
+    format!("{} {}{}", n, what, if n == 1 { "" } else { "s" })
+}
+
+/// Writes `text` to `path`, readable by the user alone, as the library is. The file appears whole or
+/// not at all, so a failed export never costs the previous one.
+fn write_private(path: &std::path::Path, text: &str, replace: bool) -> Result<(), CliError> {
+    let cannot = |e: io::Error| CliError(format!("cannot write {}: {}", path.display(), e));
+    let exists = std::fs::symlink_metadata(path).is_ok();
+    if exists && !replace {
+        return err(format!("{} already exists; --force replaces it", path.display()));
+    }
+    // A link keeps pointing where it did: the file it names is the one replaced.
+    let target = if exists { path.canonicalize().map_err(cannot)? } else { path.to_path_buf() };
+    if exists && library_path()?.canonicalize().is_ok_and(|library| library == target) {
+        return err("that file is the library itself; choose another name");
+    }
+    if exists && !target.is_file() {
+        return err(format!("{} is not a file", path.display()));
+    }
+    let mut name = target.file_name().ok_or_else(|| CliError(format!("{} is not a file name", path.display())))?.to_os_string();
+    name.push(format!(".{}.part", std::process::id()));
+    let part = target.with_file_name(name);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options.open(&part).map_err(cannot)?;
+    let done = file.write_all(text.as_bytes()).and_then(|_| file.sync_all());
+    drop(file);
+    done.and_then(|_| std::fs::rename(&part, &target)).map_err(|e| {
+        let _ = std::fs::remove_file(&part);
+        cannot(e)
+    })
+}
+
+fn cmd_export(args: &[String]) -> Result<i32, CliError> {
+    let a = split_json_flag(args);
+    let (file, force) = file_and_flag("export", &a.rest, "--force")?;
+    let data = transfer::export(&open_library()?).map_err(CliError)?;
+    let Some(file) = file.filter(|f| f != "-") else {
+        emit(&serde_json::to_value(&data)?)?;
+        return Ok(0);
+    };
+    write_private(std::path::Path::new(&file), &serde_json::to_string_pretty(&data)?, force)?;
+    if a.json {
+        emit(&json!({ "file": file, "prompts": data.prompts.len(), "contexts": data.contexts.len() }))?;
+    } else {
+        println!("Exported {} and {} to {}", count_of(data.prompts.len(), "prompt"), count_of(data.contexts.len(), "context"), file);
+    }
+    Ok(0)
+}
+
+fn cmd_import(args: &[String]) -> Result<i32, CliError> {
+    let a = split_json_flag(args);
+    let (file, dry_run) = file_and_flag("import", &a.rest, "--dry-run")?;
+    let db = open_library_to_write()?;
+    let text = read_text(file.as_deref(), MAX_EXPORT)?;
+    let (report, changes) = transfer::import_changes(&db, &text, dry_run).map_err(CliError)?;
+    if a.json {
+        let changes: Vec<Value> = changes
+            .iter()
+            .map(|c| json!({ "id": c.id, "title": c.label, "change": if c.outcome == Upsert::Added { "added" } else { "updated" } }))
+            .collect();
+        emit(&json!({
+            "dry_run": dry_run,
+            "added": report.added,
+            "updated": report.updated,
+            "unchanged": report.unchanged,
+            "contexts_added": report.contexts_added,
+            "needs_permission": report.needs_permission,
+            "hidden_characters": report.hidden,
+            "changes": changes,
+        }))?;
+        return Ok(0);
+    }
+    let (add, update) = if dry_run { ("Would add", "Would update") } else { ("Added", "Updated") };
+    for c in &changes {
+        println!("{:<12}  {}  {}", if c.outcome == Upsert::Added { add } else { update }, c.id.chars().take(8).collect::<String>(), c.label);
+    }
+    if report.contexts_added > 0 {
+        println!("{:<12}  {}", add, count_of(report.contexts_added, "context"));
+    }
+    if changes.is_empty() && report.contexts_added == 0 {
+        println!("Nothing to change: {} already up to date.", count_of(report.unchanged, "prompt"));
+    } else if report.unchanged > 0 {
+        println!("{:<12}  {}", "Left alone", count_of(report.unchanged, "prompt"));
+    }
+    if report.needs_permission > 0 {
+        eprintln!("promptpro: note: {} files or press Enter by themselves; the app asks before the first use", if report.needs_permission == 1 { "1 of these prompts may use".into() } else { format!("{} of these prompts may use", report.needs_permission) });
+    }
+    if !report.hidden.is_empty() {
+        eprintln!("promptpro: warning: hidden characters in: {}", report.hidden.join("; "));
+    }
+    Ok(0)
+}
+
+/// The inputs in one text: the parts between lines of `---`, or else one on each line that is not blank.
+fn several_inputs(from: &str, text: &str) -> Result<Vec<(String, String)>, CliError> {
+    let text = text.trim_start_matches('\u{feff}');
+    let from = if from == "-" { "standard input" } else { from };
+    let mut found = Vec::new();
+    if text.lines().any(|l| l.trim_end() == "---") {
+        let mut parts = vec![String::new()];
+        for l in text.lines() {
+            match parts.last_mut() {
+                Some(part) if l.trim_end() != "---" => *part += &format!("{}\n", l),
+                _ => parts.push(String::new()),
+            }
+        }
+        for (n, part) in parts.iter().enumerate() {
+            if part.trim().is_empty() {
+                return err(format!("nothing was sent: input {} in {} is empty", n + 1, from));
+            }
+            found.push((format!("{}, input {}", from, n + 1), part.trim_end().to_string()));
+        }
+    } else {
+        found.extend(text.lines().enumerate().filter(|(_, l)| !l.trim().is_empty()).map(|(n, l)| (format!("{}, line {}", from, n + 1), l.to_string())));
+    }
+    if found.is_empty() {
+        return err(format!("{} holds no input", from));
+    }
+    Ok(found)
+}
+
+fn cmd_compare(args: &[String]) -> Result<i32, CliError> {
+    let a = split_json_flag(args);
+    let (mut names, mut files, mut values) = (Vec::new(), Vec::new(), HashMap::new());
+    let (mut model, mut url, mut version) = (None, None, None);
+    let (mut save, mut allow_remote, mut yes) = (false, false, false);
+    let mut i = 0;
+    while i < a.rest.len() {
+        match a.rest[i].as_str() {
+            "--save" => save = true,
+            "--allow-remote" => allow_remote = true,
+            "--yes" => yes = true,
+            "--url" => url = Some(take_value(&a.rest, &mut i, "--url")?),
+            "--model" => model = Some(take_value(&a.rest, &mut i, "--model")?),
+            "--version" => version = Some(version_number(&take_value(&a.rest, &mut i, "--version")?)?),
+            "--input" => files.push((take_value(&a.rest, &mut i, "--input")?, false)),
+            "--inputs" => files.push((take_value(&a.rest, &mut i, "--inputs")?, true)),
+            "--set" => {
+                let pair = take_value(&a.rest, &mut i, "--set")?;
+                let (k, v) = pair.split_once('=').ok_or_else(|| CliError(format!("--set needs NAME=VALUE, got {}", pair)))?;
+                values.insert(k.trim().to_string(), v.to_string());
+            }
+            other if other.starts_with("--") => return err(format!("compare does not take {}", other)),
+            _ => names.push(a.rest[i].clone()),
+        }
+        i += 1;
+    }
+    let model = model.ok_or_else(|| CliError("compare needs --model, for example --model ollama:NAME; `promptpro help` lists what it takes".into()))?;
+    let mut model = compare::Model::parse(&model, url.as_deref(), std::env::var("OLLAMA_HOST").ok().as_deref()).map_err(CliError)?;
+
+    let db = open_library()?;
+    let prompts = db.get_prompts()?;
+    let (first, second, second_name) = match (names.as_slice(), version) {
+        ([p], Some(n)) => {
+            let now = find_prompt(&prompts, p)?;
+            let mut then = now.clone();
+            then.text = find_version(db.get_prompt_versions(&now.id)?, n)?.content;
+            (now.clone(), then, Some(format!("version {}", n)))
+        }
+        ([p, q], None) => (find_prompt(&prompts, p)?.clone(), find_prompt(&prompts, q)?.clone(), None),
+        ([_, _], Some(_)) => return err("give either a second prompt or --version, not both"),
+        ([_], None) => return err("compare needs a second prompt, or --version N for an earlier version of this one"),
+        _ => return err("compare takes two prompts; put words with spaces in quotes"),
+    };
+    let name = |p: &Prompt| truncate(&comparison::printable(&title(p)), 60);
+    let labels = [name(&first), second_name.map(|v| format!("{} ({})", name(&second), v)).unwrap_or_else(|| name(&second))];
+
+    let mut inputs: Vec<(String, Option<String>)> = Vec::new();
+    let piped = files.iter().filter(|(f, _)| f == "-").count();
+    if piped > 1 {
+        return err("standard input can be read only once");
+    }
+    for (f, many) in &files {
+        let text = read_text(Some(f), MAX_INPUT)?;
+        for (input_name, text) in if *many { several_inputs(f, &text)? } else { vec![(f.clone(), text)] } {
+            // The same input twice would count one opinion twice.
+            if let Some((same, _)) = inputs.iter().find(|(_, t)| t.as_deref().map(str::trim) == Some(text.trim())) {
+                return err(format!("{} holds the same text as {}; give each input once", input_name, same));
+            }
+            inputs.push((input_name, Some(text)));
+        }
+    }
+    let uses_input = |p: &Prompt| uses_clipboard(&p.text);
+    if inputs.is_empty() {
+        inputs.push(("no input".into(), None));
+    } else if !uses_input(&first) && !uses_input(&second) {
+        return err("neither prompt uses the clipboard, so --input would change nothing");
+    }
+
+    // Everything is filled in and checked before the first request, so nothing is sent if any of it may not be.
+    let mut texts: Vec<[String; 2]> = Vec::new();
+    for (input_name, input) in &inputs {
+        let mut both: Vec<String> = Vec::new();
+        for p in [&first, &second] {
+            let has: Vec<String> = blanks(&p.text).into_iter().map(|s| s.name).collect();
+            let its: HashMap<String, String> = values.iter().filter(|(k, _)| has.contains(k)).map(|(k, v)| (k.clone(), v.clone())).collect();
+            let v = match fill(&db, p, &its, input.clone()) {
+                Err(CliError(m)) if m.contains("uses the clipboard") => return err(format!("{} uses the clipboard; give each input with --input FILE, or many with --inputs FILE", name(p))),
+                other => other?,
+            };
+            let kinds: Vec<&str> = v["secret_kinds"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+            if !kinds.is_empty() {
+                return err(format!("nothing was sent: the text for {} looks like it holds a secret ({})", input_name, kinds.join(", ")));
+            }
+            both.push(v["text"].as_str().unwrap_or("").to_string());
+        }
+        let both: [String; 2] = both.try_into().unwrap_or_default();
+        if both[0] == both[1] {
+            return err(format!("both prompts come out the same for {}, so there is nothing to compare", input_name));
+        }
+        texts.push(both);
+    }
+    for k in values.keys() {
+        if ![&first, &second].iter().any(|p| blanks(&p.text).iter().any(|s| s.name == *k)) {
+            return err(format!("neither prompt has a blank named {}", k));
+        }
+    }
+    // Piped inputs use up standard input, so the questions go to the terminal itself.
+    let mut person: Option<Box<dyn io::BufRead>> = if io::stdin().is_terminal() {
+        Some(Box::new(io::BufReader::new(io::stdin())))
+    } else if piped > 0 && io::stderr().is_terminal() {
+        let terminal = if cfg!(windows) { "CONIN$" } else { "/dev/tty" };
+        std::fs::File::open(terminal).ok().map(|f| Box::new(io::BufReader::new(f)) as _)
+    } else {
+        None
+    };
+    if !a.json && !save && person.is_none() {
+        return err("compare asks you to pick, so it needs a terminal; --save keeps the answers for the app, and --json prints them");
+    }
+
+    let key_from = model.unlock(keys::find, |name| std::env::var(name).ok()).map_err(|e| CliError(format!("nothing was sent: {}", e)))?;
+    model.check(allow_remote).map_err(CliError)?;
+    if let compare::Model::Program(_) = &model {
+        eprintln!("promptpro: {} gets the text; what it does with it is up to that program", model.label());
+    }
+    let keep = if save { Some(open_library_to_write()?) } else { None }; // a library that cannot be written is found out before the wait
+    if !a.json && inputs.len() < comparison::FEWEST_INPUTS {
+        eprintln!("promptpro: note: with fewer than {} inputs no result can be told from chance", comparison::FEWEST_INPUTS);
+    }
+    if let (Some((called, host)), false) = (model.paid(), yes) {
+        let ask = format!(
+            "This sends {} requests with your prompts and inputs to {} ({}), with {}. {} may charge you for them, and its own terms say what it does with the text.",
+            2 * inputs.len(), called, host, key_from.unwrap_or_default(), called
+        );
+        let Some(person) = person.as_mut() else {
+            return err(format!("nothing was sent. {} Add --yes to agree", ask));
+        };
+        eprint!("{}\nGo on? [y/N] ", ask);
+        let mut line = String::new();
+        person.read_line(&mut line)?;
+        if !["y", "yes"].contains(&line.trim().to_lowercase().as_str()) {
+            eprintln!("promptpro: nothing was sent");
+            return Ok(2);
+        }
+    }
+    let mut pairs = Vec::new();
+    for (n, ((input_name, _), both)) in inputs.iter().zip(&texts).enumerate() {
+        eprintln!("promptpro: {} is answering input {} of {}…", model.label(), n + 1, inputs.len());
+        // Which prompt goes first, and whose answer is on top, are each left to chance.
+        let mut answers = [String::new(), String::new()];
+        let start = usize::from(rand::random::<bool>());
+        for which in [start, 1 - start] {
+            answers[which] = model.answer(&both[which]).map_err(CliError)?;
+        }
+        pairs.push(compare::Pair { input: input_name.clone(), answers, swapped: rand::random() });
+    }
+    let mut saved = None;
+    if let Some(db) = keep {
+        let side = |title: &String, p: &Prompt| comparison::Side { title: title.clone(), text: p.text.clone() };
+        let file = |path: &str| std::path::Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.to_string());
+        saved = Some(db.add_comparison(&comparison::Comparison {
+            model: model.label(),
+            sides: [side(&labels[0], &first), side(&labels[1], &second)],
+            rounds: pairs.iter().map(|p| comparison::Round { input: file(&p.input), answers: p.answers.clone(), swapped: p.swapped, pick: None }).collect(),
+        })?);
+    }
+    if a.json {
+        let results: Vec<Value> = pairs.iter().map(|p| json!({ "input": p.input, "a": p.answers[0], "b": p.answers[1] })).collect();
+        emit(&json!({ "model": model.label(), "a": { "id": first.id, "title": labels[0] }, "b": { "id": second.id, "title": labels[1] }, "results": results, "saved": saved }))?;
+        return Ok(0);
+    }
+    if saved.is_some() {
+        println!("Saved. Pick the better answers in the app, on the A/B testing page.");
+        return Ok(0);
+    }
+    let Some(mut person) = person else { return err("compare asks you to pick, so it needs a terminal") };
+    match compare::ask(&pairs, &mut person, &mut io::stdout().lock())? {
+        Some(picks) => println!("\n{}", comparison::verdict(&picks, &labels[0], &labels[1])),
+        None => println!("\nStopped before the last input, so there is no result."),
+    }
+    Ok(0)
+}
+
+/// `key set|remove NAME` and `key list`. No key is ever printed, and none is taken as an argument, where
+/// other programs and the shell's history could see it.
+fn cmd_key(args: &[String]) -> Result<i32, CliError> {
+    let a = split_json_flag(args);
+    let words: Vec<&str> = a.rest.iter().map(String::as_str).collect();
+    let name = |given: &str| -> Result<String, CliError> {
+        if compare::SERVICES.iter().any(|s| s.kind == given) {
+            return Ok(given.to_string());
+        }
+        // A server of one's own is named by its address, and its key goes to that address only.
+        if !given.contains(['.', ':', '/']) {
+            return err(format!("{} is not a service compare knows; for your own server give its address, for example https://models.example.com", comparison::printable(given)));
+        }
+        let url = compare::address("the address", given, "80", true).map_err(CliError)?;
+        if !url.starts_with("https://") && !compare::is_this_computer(&url) {
+            return err("a key is only sent to another computer encrypted, so give its address with https://");
+        }
+        Ok(compare::place(&url).to_string())
+    };
+    match words.as_slice() {
+        ["set", given] => {
+            let name = name(given)?;
+            let key = if io::stdin().is_terminal() {
+                rpassword::prompt_password(format!("Key for {} (not shown as you type): ", name))?
+            } else {
+                read_stdin()?
+            };
+            keys::save(&name, &key).map_err(CliError)?;
+            if a.json {
+                emit(&json!({ "saved": name }))?;
+            } else {
+                println!("Saved the key for {} in the system keychain.", name);
+            }
+        }
+        ["remove", given] => {
+            let name = name(given)?;
+            if !keys::remove(&name).map_err(CliError)? {
+                return err(format!("there is no saved key for {}", name));
+            }
+            if a.json {
+                emit(&json!({ "removed": name }))?;
+            } else {
+                println!("Removed the key for {} from the system keychain.", name);
+            }
+        }
+        ["list"] => {
+            let mut rows = Vec::new();
+            let mut trouble = None;
+            for s in &compare::SERVICES {
+                let saved = keys::find(s.kind).unwrap_or_else(|e| { trouble = Some(e); None }).is_some();
+                let from = if saved { Some("keychain") } else { std::env::var(s.variable).ok().filter(|v| !v.trim().is_empty()).map(|_| s.variable) };
+                rows.push((s, from));
+            }
+            if let Some(why) = trouble {
+                eprintln!("promptpro: warning: {}", why);
+            }
+            if a.json {
+                emit(&json!({ "keys": rows.iter().map(|(s, from)| json!({ "service": s.kind, "from": from })).collect::<Vec<_>>() }))?;
+            } else {
+                for (s, from) in rows {
+                    println!("{:<12} {}", s.kind, from.unwrap_or("-"));
+                }
+            }
+        }
+        _ => return err("key takes: set NAME, remove NAME, or list. The key itself is asked for, never given as an argument"),
+    }
+    Ok(0)
+}
+
+fn cmd_completion(args: &[String]) -> Result<i32, CliError> {
+    let script = match args {
+        [shell] => completion::script(shell),
+        _ => None,
+    };
+    match script {
+        Some(s) => {
+            print!("{}", s);
+            Ok(0)
+        }
+        None => err(format!("completion takes one shell: {}", completion::SHELLS.join(", "))),
+    }
+}
+
+/// What a shell asks when Tab is pressed: `__complete zsh|fish WORD...` up to the cursor, or
+/// `__complete bash POINT LINE`. Whatever goes wrong, it offers nothing and says nothing.
+fn cmd_complete(args: &[String]) -> i32 {
+    let (words, bash) = match args {
+        [shell, point, line] if shell == "bash" => {
+            let upto = point.parse().ok().and_then(|p: usize| line.get(..p)).unwrap_or(line);
+            let line = completion::bash_line(upto);
+            (line.words[1..].to_vec(), Some(line))
+        }
+        [_, words @ ..] => (words.to_vec(), None),
+        [] => return 0,
+    };
+    let Ok(Some(offers)) = offers(&words) else { return if wants_file(&words) { completion::FILES } else { 0 } };
+    match bash {
+        Some(line) => {
+            let values: Vec<String> = offers.into_iter().map(|(value, _)| value).collect();
+            completion::bash_reply(&line, &values).iter().for_each(|r| println!("{}", r));
+        }
+        None => offers.iter().for_each(|(value, about)| println!("{}\t{}", value, about)),
+    }
+    0
+}
+
+/// The arguments that are not options or their values, after the command.
+fn positionals(args: &[String]) -> Vec<&String> {
+    let mut found = Vec::new();
+    let mut rest = args.iter();
+    while let Some(a) = rest.next() {
+        if ["--category", "--search", "--set", "--show", "--diff", "--model", "--url", "--input", "--inputs", "--version"].contains(&a.as_str()) {
+            rest.next();
+        } else if !a.starts_with("--") {
+            found.push(a);
+        }
+    }
+    found
+}
+
+fn wants_file(words: &[String]) -> bool {
+    let [cmd, before @ .., now] = words else { return false };
+    let given = positionals(before).len();
+    if cmd == "compare" && before.last().is_some_and(|p| p == "--input" || p == "--inputs") {
+        return true;
+    }
+    let value_next = before.last().is_some_and(|p| ["--category", "--search"].contains(&p.as_str()));
+    !now.starts_with("--") && !value_next && (given == 0 && ["add", "inspect", "export", "import"].contains(&cmd.as_str()) || given == 1 && cmd == "edit")
+}
+
+/// Text that can be shown in a terminal as it is: no control or hidden characters.
+fn printable(text: &str) -> bool {
+    !text.chars().any(char::is_control) && promptpro_lib::hidden::find(text).is_empty()
+}
+
+/// Each prompt by its first line, or by its id where the first line would not name it: another prompt
+/// has the same one, or it is long, starts like an option or cannot be shown as it is.
+fn prompt_offers(mut prompts: Vec<Prompt>) -> Vec<(String, String)> {
+    prompts.sort_by_key(|p| !p.is_favorite); // keeps the list's order otherwise
+    let titles: Vec<String> = prompts.iter().map(|p| title(p).to_lowercase()).collect();
+    let ids: Vec<String> = prompts.iter().map(|p| p.id.to_lowercase()).collect();
+    let mut uses: HashMap<&str, usize> = HashMap::new();
+    titles.iter().for_each(|t| *uses.entry(t).or_default() += 1);
+    let id_starts = |start: &str| ids.iter().filter(|id| id.starts_with(start)).count();
+    prompts
+        .iter()
+        .zip(&titles)
+        .map(|(p, lower)| {
+            let name = title(p);
+            let about = if printable(&p.category) { p.category.clone() } else { String::new() };
+            if uses[lower.as_str()] == 1 && !name.is_empty() && !name.starts_with('-') && name.chars().count() <= 100 && printable(&name) && id_starts(lower) == 0 {
+                return (name, about);
+            }
+            let label: String = transfer::menu_label(&promptpro_lib::hidden::strip(&p.text)).chars().filter(|c| !c.is_control()).collect();
+            let short = short_id(p);
+            (if id_starts(&short.to_lowercase()) == 1 { short } else { p.id.clone() }, label)
+        })
+        .collect()
+}
+
+/// What fits at the last of `words`, each with a few words about it; None when a file name does.
+fn offers(words: &[String]) -> Result<Option<Vec<(String, String)>>, CliError> {
+    let [before @ .., now] = words else { return Ok(Some(Vec::new())) };
+    let Some((cmd, args)) = before.split_first() else {
+        let about = |c: &str| {
+            let said = command_usage(c).split("\n\n").nth(1).unwrap_or("").replace('\n', " ");
+            said.split(". ").next().unwrap_or("").trim_end_matches('.').to_string()
+        };
+        return Ok(Some(HELP_COMMANDS.iter().map(|c| (c.to_string(), about(c))).collect()));
+    };
+    if wants_file(words) {
+        return Ok(None);
+    }
+    let cmd = cmd.as_str();
+    let given = positionals(args);
+    let bare = |values: Vec<String>| Some(values.into_iter().filter(|v| printable(v)).map(|v| (v, String::new())).collect());
+    let versions = |reference: &str| -> Result<Vec<(String, String)>, CliError> {
+        let db = open_library()?;
+        let prompts = db.get_prompts()?;
+        let kept = db.get_prompt_versions(&find_prompt(&prompts, reference)?.id)?;
+        Ok(kept.iter().map(|v| (v.version_number.to_string(), format!("{}  {}", local_time(v.timestamp), transfer::menu_label(&v.content).chars().filter(|c| !c.is_control()).collect::<String>()))).collect())
+    };
+    match (cmd, args.last().map(String::as_str)) {
+        ("list" | "add" | "edit", Some("--category")) => {
+            let mut names: Vec<String> = open_library()?.get_prompts()?.into_iter().map(|p| p.category).collect();
+            names.sort();
+            names.dedup();
+            return Ok(bare(names));
+        }
+        ("list", Some("--search")) => return Ok(Some(Vec::new())),
+        ("compare", Some("--model")) => return Ok(bare(compare::kinds().chain(["api", "program"]).chain(compare::SERVICES.iter().map(|s| s.kind)).map(|k| format!("{}:", k)).collect())),
+        ("history", Some("--show" | "--diff")) | ("compare", Some("--version")) => return Ok(Some(given.first().map(|p| versions(p)).transpose()?.unwrap_or_default())),
+        ("use" | "compare", Some("--set")) => {
+            let Some(reference) = given.first() else { return Ok(Some(Vec::new())) };
+            let prompts = open_library()?.get_prompts()?;
+            let specs = blanks(&find_prompt(&prompts, reference)?.text);
+            if let Some((name, _)) = now.split_once('=') {
+                let choices = specs.iter().find(|s| s.name == name).map(|s| s.options.clone()).unwrap_or_default();
+                return Ok(bare(choices.iter().map(|o| format!("{}={}", name, o)).collect()));
+            }
+            let set: Vec<&str> = args.windows(2).filter(|w| w[0] == "--set").filter_map(|w| Some(w[1].split_once('=')?.0)).collect();
+            return Ok(bare(specs.iter().filter(|s| !set.contains(&s.name.as_str())).map(|s| format!("{}=", s.name)).collect()));
+        }
+        _ => {}
+    }
+    if !now.starts_with('-') {
+        let names_a_prompt = ["show", "use", "edit", "favorite", "favourite", "delete", "history", "restore"].contains(&cmd);
+        let deleted = args.iter().any(|a| a == "--deleted");
+        if cmd == "restore" && deleted && given.is_empty() {
+            return Ok(Some(prompt_offers(as_prompts(deleted_prompts(&open_library()?)?))));
+        }
+        if names_a_prompt && given.is_empty() && !deleted || cmd == "compare" && given.len() < 2 && !args.iter().any(|a| a == "--version") {
+            return Ok(Some(prompt_offers(open_library()?.get_prompts()?)));
+        }
+        if cmd == "restore" && given.len() == 1 && !deleted {
+            return Ok(Some(versions(given[0])?));
+        }
+        if cmd == "key" && given.is_empty() {
+            return Ok(bare(["set", "remove", "list"].map(String::from).to_vec()));
+        }
+        if cmd == "key" && given.len() == 1 && given[0] != "list" {
+            return Ok(bare(compare::SERVICES.iter().map(|s| s.kind.to_string()).collect()));
+        }
+        if cmd == "completion" && given.is_empty() {
+            return Ok(bare(completion::SHELLS.map(String::from).to_vec()));
+        }
+    }
+    // The options are read from the command's own usage, so there is no second list to keep.
+    let mut flags: Vec<String> = Vec::new();
+    // A long synopsis goes on in lines that start with an option in brackets.
+    let mut its = false;
+    for line in USAGE.lines() {
+        its = line.starts_with(&format!("  {} ", cmd)) || its && line.starts_with("          [");
+        if !its {
+            continue;
+        }
+        let synopsis = line.trim().split("  ").next().unwrap_or("");
+        flags.extend(synopsis.split(|c: char| !c.is_ascii_lowercase() && c != '-').filter(|w| w.starts_with("--")).map(String::from));
+    }
+    if HELP_COMMANDS.contains(&cmd) && !["mcp", "completion"].contains(&cmd) {
+        flags.push("--json".into());
+    }
+    flags.retain(|f| f == "--set" || f == "--input" || !args.contains(f));
+    Ok(bare(flags))
 }
 
 fn cmd_inspect(args: &[String]) -> Result<i32, CliError> {
@@ -1262,7 +2063,8 @@ fn cmd_mcp(args: &[String]) -> Result<i32, CliError> {
 
 // ---------- main ----------
 
-const HELP_COMMANDS: [&str; 9] = ["list", "show", "use", "inspect", "add", "edit", "favorite", "delete", "mcp"];
+const HELP_COMMANDS: [&str; 16] =
+    ["list", "show", "use", "inspect", "add", "edit", "favorite", "delete", "history", "restore", "export", "import", "compare", "key", "completion", "mcp"];
 
 /// Whether -h or --help is one of the arguments, and not the value of an option such as --set.
 fn asks_for_help(rest: &[String]) -> bool {
@@ -1271,18 +2073,29 @@ fn asks_for_help(rest: &[String]) -> bool {
     })
 }
 
-/// One command's part of USAGE: its synopsis, what it does, and the --json note where it applies.
+/// One command's part of USAGE: each way to call it with what that does, and the --json note where it applies.
 fn command_usage(cmd: &str) -> String {
-    let mut lines = USAGE.lines().skip_while(|l| !l.trim_start().starts_with(&format!("{} ", cmd)));
-    let first = lines.next().unwrap_or("").trim();
-    let (synopsis, said) = first.split_once("  ").map(|(a, b)| (a, b.trim())).unwrap_or((first, ""));
-    let mut text: Vec<&str> = Vec::new();
-    if !said.is_empty() {
-        text.push(said);
+    let (own, more, about) = (format!("  {} ", cmd), " ".repeat(10), " ".repeat(25));
+    let mut forms: Vec<(String, Vec<&str>)> = Vec::new();
+    let mut inside = false;
+    for l in USAGE.lines() {
+        if l.starts_with(&own) {
+            let (synopsis, said) = l.trim().split_once("  ").unwrap_or((l.trim(), ""));
+            forms.push((synopsis.to_string(), Some(said.trim()).filter(|s| !s.is_empty()).into_iter().collect()));
+            inside = true;
+        } else if let (true, true, Some((synopsis, said))) = (inside, l.starts_with(&more), forms.last_mut()) {
+            if l.starts_with(&about) {
+                said.push(l.trim());
+            } else {
+                *synopsis += &format!(" {}", l.trim());
+            }
+        } else {
+            inside = false;
+        }
     }
-    text.extend(lines.take_while(|l| l.starts_with("                         ")).map(str::trim));
-    let json = if cmd == "mcp" { "" } else { "\nAdd --json for one JSON object on stdout.\n" };
-    format!("Usage: promptpro {}\n\n{}\n{}", synopsis, text.join("\n"), json)
+    let forms: Vec<String> = forms.iter().map(|(synopsis, said)| format!("Usage: promptpro {}\n\n{}\n", synopsis, said.join("\n"))).collect();
+    let json = if ["mcp", "completion"].contains(&cmd) { "" } else { "\nAdd --json for one JSON object on stdout.\n" };
+    format!("{}{}", forms.join("\n"), json)
 }
 
 fn run(args: &[String]) -> Result<i32, CliError> {
@@ -1314,12 +2127,21 @@ fn run(args: &[String]) -> Result<i32, CliError> {
         "edit" => cmd_edit(rest),
         "favorite" | "favourite" => cmd_favorite(rest),
         "delete" => cmd_delete(rest),
+        "history" => cmd_history(rest),
+        "restore" => cmd_restore(rest),
+        "export" => cmd_export(rest),
+        "import" => cmd_import(rest),
+        "compare" => cmd_compare(rest),
+        "key" => cmd_key(rest),
+        "completion" => cmd_completion(rest),
+        "__complete" => Ok(cmd_complete(rest)),
         "mcp" => cmd_mcp(rest),
         other => err(format!("unknown command {}. Run `promptpro --help`.", other)),
     }
 }
 
 fn main() {
+    end_quietly_when_nobody_reads();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let code = match run(&args) {
         Ok(c) => c,
@@ -1522,6 +2344,38 @@ mod tests {
         assert!(command_usage("list").starts_with("Usage: promptpro list [--category NAME] [--search TEXT] [--favorites]\n\nList the prompts"));
         assert!(command_usage("mcp").starts_with("Usage: promptpro mcp [--allow-write]\n\nOffer list, show, use and inspect") && !command_usage("mcp").contains("--json"));
         assert!(command_usage("inspect").contains("Exits 1 when something looks like a secret."));
+    }
+
+    #[test]
+    fn help_leaves_out_no_option_and_no_way_to_call_a_command() {
+        let compare = command_usage("compare");
+        for part in ["[--input FILE]...", "[--inputs FILE | -]", "[--save]", "[--allow-remote] [--yes]\n\nGive two prompts", "answers yes."] {
+            assert!(compare.contains(part), "{part}: {compare}");
+        }
+        assert!(command_usage("restore").contains("Usage: promptpro restore --deleted <prompt>\n\nBring back a deleted prompt"));
+        assert!(command_usage("history").contains("Usage: promptpro history --deleted"));
+        let commands: std::collections::BTreeSet<&str> = USAGE.lines().filter(|l| l.starts_with("  ") && !l.starts_with("   ")).filter_map(|l| l.split_whitespace().next()).filter(|w| w.chars().all(|c| c.is_ascii_lowercase())).collect();
+        assert!(commands.len() > 12, "{commands:?}");
+        for c in commands {
+            let usage = command_usage(c);
+            assert!(!usage.contains("\n\n\n") && usage.starts_with("Usage: promptpro "), "{c}: {usage}");
+        }
+    }
+
+    #[test]
+    fn many_inputs_come_from_lines_or_from_parts_between_dashes() {
+        let texts = |t: &str| several_inputs("list", t).map(|v| v.into_iter().map(|(n, t)| format!("{n}={t}")).collect::<Vec<_>>()).map_err(|e| e.0);
+        assert_eq!(texts("\u{feff}one\r\n\r\n  two\n").unwrap(), ["list, line 1=one", "list, line 3=  two"]);
+        assert_eq!(texts("a\n\nb\n---\nc --- d\n").unwrap(), ["list, input 1=a\n\nb", "list, input 2=c --- d"]);
+        assert_eq!(texts("a\n---\n\n---\nb\n").unwrap_err(), "nothing was sent: input 2 in list is empty");
+        assert_eq!(texts(" \n").unwrap_err(), "list holds no input");
+    }
+
+    #[test]
+    fn only_a_closed_pipe_ends_quietly() {
+        let code = if cfg!(windows) { 232 } else { 32 };
+        assert!(closed_pipe(&format!("failed printing to stdout: gone (os error {code})")));
+        assert!(!closed_pipe("failed printing to stdout: No space left on device (os error 28)") && !closed_pipe("index out of bounds (os error 32)"));
     }
 
     fn library() -> (tempfile::TempDir, Database) {

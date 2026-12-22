@@ -348,7 +348,7 @@ export const SHOTS = [
     subtitle: 'Says what PromptPro stores, and checks pasted text for secrets.',
     setup: async app => { await app.go('Privacy') },
     notes: [
-      { at: { text: 'No telemetry', up: 1 }, title: 'No telemetry', text: 'No analytics, no tracking and no network requests. Prompts and clips never leave this computer.' },
+      { at: { text: 'No telemetry', up: 1 }, title: 'No telemetry', text: 'No analytics and no tracking, and the app makes no network requests. Prompts leave this computer only if you send them to a model elsewhere from the command line.' },
       { at: { text: 'Stored on this computer', up: 1 }, title: 'Stored on this computer', text: 'A SQLite database in your data folder. PromptPro does not encrypt it, so encrypt your disk.' },
       { at: { text: 'Chrome extension link', up: 1 }, title: 'Chrome extension link', text: 'The extension reaches this library through a helper program on this computer, with no network.' },
       { at: { css: '#secret-test-text' }, title: 'Secret check', text: 'Paste text to see what PromptPro flags as a possible secret, such as an API key or token.' },

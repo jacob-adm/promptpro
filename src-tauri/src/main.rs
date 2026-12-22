@@ -498,6 +498,21 @@ async fn get_experiment_results(
 }
 
 #[tauri::command]
+async fn get_comparisons(app_handle: tauri::AppHandle) -> Result<Vec<promptpro_lib::comparison::ComparisonView>, String> {
+    Database::new(&app_handle).and_then(|db| db.get_comparisons()).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn choose_comparison_answer(app_handle: tauri::AppHandle, id: String, round: usize, choice: String) -> Result<(), String> {
+    Database::new(&app_handle).and_then(|db| db.choose_answer(&id, round, &choice)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn delete_comparison(app_handle: tauri::AppHandle, id: String) -> Result<(), String> {
+    Database::new(&app_handle).and_then(|db| db.delete_comparison(&id)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn get_experiment_stats(
     app_handle: tauri::AppHandle,
     experiment_id: String,
@@ -777,6 +792,9 @@ fn main() {
             log_experiment_result,
             get_experiment_results,
             get_experiment_stats,
+            get_comparisons,
+            choose_comparison_answer,
+            delete_comparison,
             get_library_permissions,
             generate_library_encryption_key,
             store_library_encryption_key,

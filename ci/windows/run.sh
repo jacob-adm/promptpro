@@ -49,8 +49,26 @@ docker run --rm --memory=2g --memory-swap=2g --platform linux/amd64 -v "$work":/
       echo "--- $exe"
       # One test at a time: tests that start the CLI in parallel crash Rosetta under Wine on Apple
       # silicon ("invalid gdt selector index 5"), with no test result at all.
-      rc=0; wine "$exe" --test-threads=1 </dev/null >/tmp/out.log 2>&1 || rc=$?
-      grep -E "^test result|FAILED|panicked|^error" /tmp/out.log || { tail -5 /tmp/out.log; echo "no test result from $exe" >&2; exit 1; }
+      # It still happens now and then to a program a test starts, and that test then fails. Such a test, with
+      # that very message in its own output, is run again, five times at most, and so is a test program that
+      # died of it with no result. One failure without the message fails the gate at once.
+      crash="rosetta error: invalid gdt selector"
+      run() { rc=0; wine "$exe" --test-threads=1 "$@" </dev/null >/tmp/out.log 2>&1 || rc=$?; }
+      run
+      again=()
+      for try in 1 2 3 4 5; do
+        [[ $rc -ne 0 ]] && grep -q "$crash" /tmp/out.log || break
+        if grep "^test result" /tmp/out.log; then
+          failed=$(sed -n "/^failures:/,\$p" /tmp/out.log | grep -oE "^    [A-Za-z0-9_:]+$" | tr -d " " | sort -u || true)
+          crashed=$(awk -v crash="$crash" "/^test [^ ]+ \.\.\./ { name = \$2 } index(\$0, crash) { print name }" /tmp/out.log | sort -u)
+          real=$(comm -23 <(echo "$failed") <(echo "$crashed"))
+          [[ -n $failed && -z $real ]] || { echo "failed without a crash: "$real; break; }
+          again=(--exact $failed)
+        fi
+        echo "retried: the emulator crashed; again:" ${again[*]:-all of them}
+        run ${again[@]+"${again[@]}"}
+      done
+      grep -E "^test result|FAILED|panicked|^error" -A2 /tmp/out.log || { tail -5 /tmp/out.log; echo "no test result from $exe" >&2; exit 1; }
       [[ $rc -eq 0 ]] || { echo "$exe failed (exit $rc)" >&2; exit 1; }
     done <target/windows-tests.txt
     echo; echo "=== ALL PASSED"

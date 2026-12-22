@@ -1,3 +1,4 @@
+use crate::comparison::{Comparison, ComparisonView};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use rusqlite::{Connection, params, OptionalExtension};
@@ -360,6 +361,11 @@ impl Database {
         )?;
 
         conn.execute(
+            "CREATE TABLE IF NOT EXISTS comparisons (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, data TEXT NOT NULL)",
+            [],
+        )?;
+
+        conn.execute(
             "CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
             [],
         )?;
@@ -583,6 +589,53 @@ impl Database {
         self.conn.execute("VACUUM INTO ?1", params![path.to_string_lossy()])?;
         restrict(path, 0o600)?;
         Ok(())
+    }
+
+    pub fn add_comparison(&self, comparison: &Comparison) -> Result<String> {
+        let id = uuid::Uuid::new_v4().to_string();
+        self.conn.execute(
+            "INSERT INTO comparisons (id, created_at, data) VALUES (?1, ?2, ?3)",
+            params![id, chrono::Utc::now(), serde_json::to_string(comparison)?],
+        )?;
+        Ok(id)
+    }
+
+    /// Saved comparisons, newest first, as a page may see them.
+    pub fn get_comparisons(&self) -> Result<Vec<ComparisonView>> {
+        let mut stmt = self.conn.prepare("SELECT id, created_at, data FROM comparisons ORDER BY created_at DESC")?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, DateTime<Utc>>(1)?, r.get::<_, String>(2)?)))?;
+        rows.map(|row| {
+            let (id, at, data) = row?;
+            Ok(serde_json::from_str::<Comparison>(&data)?.view(id, at))
+        })
+        .collect()
+    }
+
+    pub fn choose_answer(&self, id: &str, round: usize, choice: &str) -> Result<()> {
+        self.in_transaction(true, || {
+            let data: Option<String> = self.conn.query_row("SELECT data FROM comparisons WHERE id = ?1", params![id], |r| r.get(0)).optional()?;
+            let mut comparison: Comparison = serde_json::from_str(&data.ok_or_else(|| anyhow::anyhow!("this comparison was deleted"))?)?;
+            comparison.choose(round, choice).map_err(anyhow::Error::msg)?;
+            self.conn.execute("UPDATE comparisons SET data = ?2 WHERE id = ?1", params![id, serde_json::to_string(&comparison)?])?;
+            Ok(())
+        })
+    }
+
+    pub fn delete_comparison(&self, id: &str) -> Result<()> {
+        self.conn.execute("DELETE FROM comparisons WHERE id = ?1", params![id])?;
+        Ok(())
+    }
+
+    /// Runs `work` as one step: when it fails, or `keep` is false, the library is as it was before.
+    pub fn in_transaction<T>(&self, keep: bool, work: impl FnOnce() -> Result<T>) -> Result<T> {
+        let tx = self.conn.unchecked_transaction()?;
+        let done = work()?;
+        if keep {
+            tx.commit()?;
+        } else {
+            tx.rollback()?;
+        }
+        Ok(done)
     }
 
     /// Inserts `prompt`, or overwrites the stored one only if `prompt` was edited more recently.
@@ -1404,39 +1457,95 @@ pub struct CategoryWithPrompts {
     pub prompts: Vec<Prompt>,
 }
 
-fn compute_diff(old_content: &str, new_content: &str) -> Vec<DiffLine> {
-    let old_lines: Vec<&str> = old_content.lines().collect();
-    let new_lines: Vec<&str> = new_content.lines().collect();
+/// Most cells the comparison table may have; it holds 4 bytes for each.
+const MAX_DIFF_CELLS: usize = 16_000_000;
 
-    let mut diff = Vec::new();
-    let mut i = 0;
-    let mut j = 0;
+/// The lines two texts share, in order, and the ones only one of them has. The longest common run of
+/// lines is kept, so a line added at the top marks that line alone. Between a shared start and end,
+/// texts too long to compare this way are shown as replaced.
+pub fn compute_diff(old_content: &str, new_content: &str) -> Vec<DiffLine> {
+    let old: Vec<&str> = old_content.split('\n').collect();
+    let new: Vec<&str> = new_content.split('\n').collect();
+    let old = if old_content.is_empty() { &[][..] } else { &old[..] };
+    let new = if new_content.is_empty() { &[][..] } else { &new[..] };
+    let line = |line_type, content: &str| DiffLine { line_type, content: content.to_string() };
 
-    while i < old_lines.len() || j < new_lines.len() {
-        if i < old_lines.len() && j < new_lines.len() && old_lines[i] == new_lines[j] {
-            diff.push(DiffLine {
-                line_type: DiffLineType::Unchanged,
-                content: old_lines[i].to_string(),
-            });
-            i += 1;
-            j += 1;
-        } else if j < new_lines.len() && (i >= old_lines.len() || old_lines[i] != new_lines[j]) {
-            diff.push(DiffLine {
-                line_type: DiffLineType::Added,
-                content: new_lines[j].to_string(),
-            });
-            j += 1;
-        } else {
-            diff.push(DiffLine {
-                line_type: DiffLineType::Removed,
-                content: old_lines[i].to_string(),
-            });
-            i += 1;
+    let start = old.iter().zip(new).take_while(|(a, b)| a == b).count();
+    let end = old[start..].iter().rev().zip(new[start..].iter().rev()).take_while(|(a, b)| a == b).count();
+    let (a, b) = (&old[start..old.len() - end], &new[start..new.len() - end]);
+
+    let mut diff: Vec<DiffLine> = old[..start].iter().map(|l| line(DiffLineType::Unchanged, l)).collect();
+    let (mut i, mut j) = (0, 0);
+    let width = b.len() + 1;
+    if (a.len() + 1).saturating_mul(width) <= MAX_DIFF_CELLS {
+        // common[i * width + j]: how many lines a[i..] and b[j..] have in common.
+        let mut common = vec![0u32; (a.len() + 1) * width];
+        for i in (0..a.len()).rev() {
+            for j in (0..b.len()).rev() {
+                common[i * width + j] = if a[i] == b[j] {
+                    common[(i + 1) * width + j + 1] + 1
+                } else {
+                    common[(i + 1) * width + j].max(common[i * width + j + 1])
+                };
+            }
+        }
+        while i < a.len() && j < b.len() {
+            if a[i] == b[j] {
+                diff.push(line(DiffLineType::Unchanged, a[i]));
+                i += 1;
+                j += 1;
+            } else if common[(i + 1) * width + j] >= common[i * width + j + 1] {
+                diff.push(line(DiffLineType::Removed, a[i]));
+                i += 1;
+            } else {
+                diff.push(line(DiffLineType::Added, b[j]));
+                j += 1;
+            }
         }
     }
-
+    diff.extend(a[i..].iter().map(|l| line(DiffLineType::Removed, l)));
+    diff.extend(b[j..].iter().map(|l| line(DiffLineType::Added, l)));
+    diff.extend(old[old.len() - end..].iter().map(|l| line(DiffLineType::Unchanged, l)));
     diff
-} 
+}
+
+#[cfg(test)]
+mod diff_tests {
+    use super::*;
+
+    fn marks(old: &str, new: &str) -> Vec<String> {
+        compute_diff(old, new)
+            .into_iter()
+            .map(|l| {
+                let mark = match l.line_type {
+                    DiffLineType::Added => '+',
+                    DiffLineType::Removed => '-',
+                    DiffLineType::Unchanged => ' ',
+                };
+                format!("{mark}{}", l.content)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn only_the_lines_that_changed_are_marked() {
+        assert_eq!(marks("a\nb\nc", "b\nc"), ["-a", " b", " c"]);
+        assert_eq!(marks("b\nc", "a\nb\nc"), ["+a", " b", " c"]);
+        assert_eq!(marks("a\nb\nc", "a\nx\nc"), [" a", "-b", "+x", " c"]);
+        assert_eq!(marks("a\nb\nc\nd", "c\nd\na"), ["-a", "-b", " c", " d", "+a"]);
+        assert_eq!(marks("", "a"), ["+a"]);
+        assert_eq!(marks("a", "a"), [" a"]);
+    }
+
+    #[test]
+    fn a_very_long_text_is_compared_without_running_out_of_memory() {
+        let old: String = (0..60_000).map(|i| format!("old {i}\n")).collect();
+        let new: String = (0..60_000).map(|i| format!("new {i}\n")).collect();
+        let diff = marks(&format!("same\n{old}end"), &format!("same\n{new}end"));
+        assert_eq!((diff[0].as_str(), diff[diff.len() - 1].as_str(), diff.len()), (" same", " end", 120_002));
+    }
+}
+
 #[cfg(test)]
 mod experiment_tests {
     use super::*;

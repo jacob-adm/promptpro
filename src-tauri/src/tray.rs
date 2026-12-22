@@ -1,6 +1,7 @@
 //! Menu-bar / system-tray menu. Rebuilt from the database whenever clips, favorites or the
 //! capture switch change, so it always lists what is really stored.
 
+use promptpro_lib::transfer::menu_label;
 use crate::{app_contexts, capture, deck};
 use promptpro_lib::db::Database;
 use std::thread;
@@ -13,21 +14,8 @@ use tracing::error;
 
 const RECENT_CLIPS: usize = 8;
 const FAVORITES: usize = 10;
-const LABEL_CHARS: usize = 48;
 /// Time for the menu to close and focus to settle on the app underneath before pasting.
 const MENU_SETTLE: Duration = Duration::from_millis(150);
-
-/// One-line menu label: first non-blank line, whitespace collapsed, truncated with an ellipsis.
-pub fn menu_label(text: &str) -> String {
-    let line = text.lines().find(|l| !l.trim().is_empty()).unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" ");
-    if line.chars().count() > LABEL_CHARS {
-        format!("{}…", line.chars().take(LABEL_CHARS - 1).collect::<String>())
-    } else if line.is_empty() {
-        "(blank)".to_string()
-    } else {
-        line
-    }
-}
 
 /// What the menu shows: (item id, label) for recent clips and favorite prompts, and the capture state.
 pub struct TrayContent {
@@ -192,7 +180,7 @@ mod tests {
         assert_eq!(menu_label("   \n "), "(blank)");
         let long = "x".repeat(100);
         let label = menu_label(&long);
-        assert_eq!(label.chars().count(), LABEL_CHARS);
+        assert_eq!(label.chars().count(), promptpro_lib::transfer::LABEL_CHARS);
         assert!(label.ends_with('…'));
         assert_eq!(menu_label("héllo wörld"), "héllo wörld", "multibyte text is not split mid-character");
     }

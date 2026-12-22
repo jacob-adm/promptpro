@@ -32,7 +32,7 @@ export const SecurityAuditPage: React.FC = () => {
           </div>
           <h3 className="text-sm font-semibold text-primary mb-1">No telemetry</h3>
           <p className="text-xs text-secondary leading-relaxed">
-            PromptPro has no analytics or tracking and makes no network requests. Your prompts and clips never leave this computer.
+            PromptPro has no analytics or tracking. The app makes no network requests. Prompts leave this computer only if you send them to a model elsewhere from the command line.
           </p>
           <div className="mt-3 flex items-center gap-1.5 text-[11px] font-mono text-emerald-400">
             <span className="w-2 h-2 rounded-full bg-emerald-500" />

@@ -2,6 +2,101 @@
 
 PromptPro is an offline-first macOS and Linux prompt manager. Its browser extension, for Chrome and other Chromium browsers and for Firefox, reads and writes the same prompt library.
 
+## v1.1.14 (2026-12-22)
+
+1.1.14 compares two prompts on a real model, local or paid, and tells you whether the difference could be chance. It also brings history, restore, export, import and Tab completion to the command line. The browser extension has a new version number and no other change. Use it instead of 1.1.13.
+
+### What's new since v1.1.13
+
+- **Compare two prompts on a real model.** [`promptpro-cli compare`](docs/manual/command-line.md#compare-two-prompts-on-a-model) gives two prompts, or a prompt and an earlier version of it, the same inputs. You pick the better answers without being told which prompt wrote them. It then says which prompt you preferred, and calls it better only when chance alone would give such a result less than 1 time in 20. That takes at least six inputs.
+- **Local models:** Ollama, LM Studio, llama.cpp, Jan, vLLM, any other server with the OpenAI-style chat API, or a program that reads a prompt and prints an answer. Another computer gets your text only with `--allow-remote`.
+- **[Paid services](docs/manual/command-line.md#paid-services), with your own key:** Claude, OpenAI, Gemini, Mistral, xAI, Groq, DeepSeek, OpenRouter, Together, Fireworks, Cerebras, Perplexity, Cohere and Hugging Face. The key is kept in the system keychain. It says how many requests it will make and asks before it sends them. A busy service is asked again, up to twice per request.
+- **Text that looks like it holds a secret is not sent**, and nothing else in that comparison is either.
+- **Many inputs at once:** `--inputs` reads one input per line from a file or a pipe, such as a column copied from a spreadsheet.
+- **Pick in the app.** `compare --save` keeps the answers, and the [A/B testing page](docs/manual/libraries-and-ab-testing.md) shows them for picking, in one sitting or several. Saved answers stay in the library, which is not encrypted, and in its backups, until you delete the comparison.
+- **The app still makes no network request.** Only `promptpro-cli compare` does. The Privacy page now says: "Prompts leave this computer only if you send them to a model elsewhere from the command line."
+- **[Look back and undo](docs/manual/command-line.md#look-back-and-undo) from the command line:** `history` lists, prints and compares a prompt's versions, and `restore` brings back a version or a deleted prompt.
+- **[Export and import](docs/manual/command-line.md#move-or-back-up-your-library) from the command line,** with `--dry-run` to see what an import would change.
+- **[Tab completion](docs/manual/command-line.md#finish-names-with-tab)** of commands, prompts, blanks and their choices in zsh, bash and fish.
+- **Fix: an import that failed partway** kept what it had already added. It now adds everything or nothing, in the app too.
+- **Fix: comparing two versions of a prompt** marked every line after the first change as changed.
+- **Fix: `--help` of a command** left out some of its options, and output piped into a program that stops reading early ended with an error message.
+- **SECURITY.md** said that `promptpro-cli` writes no file. It now names the one it writes, the file you give to `export`.
+
+### Files
+
+| Platform | Files |
+| --- | --- |
+| macOS (Apple Silicon) | `PromptPro_1.1.14_aarch64.dmg`, `PromptPro_1.1.14_aarch64.app.zip`, `promptpro-host-1.1.14-macos-aarch64` |
+| Linux (x86_64) | `prompt-pro_1.1.14_amd64.deb`, `prompt-pro_1.1.14_amd64.AppImage` |
+| Browser extension | `promptpro-extension-1.1.14.zip` (Chrome: **Load unpacked**; Firefox: temporary add-on) |
+
+`promptpro-cli` is inside the app zip, the disk image and the Linux files; it is not a separate download. No Windows files are attached to this release (see Known gaps). The [install page](docs/manual/install.md) has the steps for each file.
+
+### How the files are built
+
+The v1.1.14 files were built by hand on 2026-12-22 on an Apple Silicon Mac running macOS 26.7.3, from commit `25f8e8d` of the development history. That history is not published: this repository's 1.1.14 commit is the tree of that commit with these release notes and the test that checks them added; neither changes app code or what goes into a file. No hosted build exists for this release.
+
+- macOS: `ci/macos/release.sh`, which runs `npm ci` and `npm run build:macos` (Tauri CLI 1.6.3) in a clean copy of the commit, with the Developer ID Application certificate of team `74P86QE43S` and an App Store Connect API key. Tauri signs every program and the bundle with the hardened runtime and a secure timestamp, has Apple notarize the app and staples the ticket to it before it makes the disk image; the script then signs, notarizes and staples the disk image and notarizes the helper.
+- Linux: `ci/linux/release.sh`, which builds both files from the commit in a `linux/amd64` Ubuntu 22.04 container (Docker 29.10.1, emulated on the Mac) and starts each on a clean Ubuntu 22.04 before it prints their sums.
+- The extension zip is the `chrome-extension` folder of the commit.
+
+To check the files:
+
+```bash
+gh release download v1.1.14 --repo jacob-adm/promptpro && shasum -a 256 -c SHA256SUMS.txt
+```
+
+On a Mac, `spctl -a -vv -t open --context context:primary-signature PromptPro_1.1.14_aarch64.dmg` also shows that Apple notarized the disk image.
+
+| File | SHA-256 |
+| --- | --- |
+| `PromptPro_1.1.14_aarch64.dmg` | `4396b88fe430d43dd3859228c49c6118bfeb48f7f57378228e7ba97ef4dba3b1` |
+| `PromptPro_1.1.14_aarch64.app.zip` | `e73f75c7ca36807cab3fc5fccb495142a6ff59e5fd060694f7aa800e164a5f8b` |
+| `promptpro-host-1.1.14-macos-aarch64` | `db3c5d5bccdc06e325a9e9b311ec7219aefb05f8d651ef852868e2f9a98f370d` |
+| `prompt-pro_1.1.14_amd64.deb` | `fea1c0882bacc68b303d09df93bff7619ff339db953c58dd113cc15dcdbf341c` |
+| `prompt-pro_1.1.14_amd64.AppImage` | `1855651703cd13ef8194f823b310173a93cab77913838c706c88764c268ee117` |
+| `promptpro-extension-1.1.14.zip` | `a2368ee3c786b86328cc9cd81b77a79174cd61bf6c0dcce1af9baf2f0624eeec` |
+
+### Verification
+
+On 2026-12-22, by the gates in [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md), all on commit `25f8e8d`:
+
+- `ci/e2e/run.sh` passed 96 of 96 workflow checks on the real Linux app, none retried.
+- `ci/linux/run.sh` passed: 276 Rust and 483 frontend tests, and the `.deb` installed and started on a clean Ubuntu 22.04.
+- `ci/macos/run.sh` passed 29 of 29 checks on the real macOS app, on the first run.
+- `ci/windows/run.sh` passed: the Windows build compiles and its Rust tests pass under Wine; the app is not started. The emulator that runs Wine on this Mac crashed during two tests. The gate now runs a test again when that crash is in its output, and only then, and both passed.
+
+New workflow checks drive the real app: versions and deleted prompts are listed and restored from a terminal (W-135); a library is exported and imported (W-136); Tab finishes names in a real terminal (W-137); two prompts are compared and picked in a terminal (W-138), and in the app across a restart (W-139). These use a stand-in for the model.
+
+Real models were tried by hand on macOS during development, before the release commit: `llama3.2:1b` in Ollama, two models in LM Studio, `ollama run` as a program, and OpenRouter, where a key from the keychain and a free model got both answers back. No model that charges was used.
+
+Gatekeeper (`spctl`) accepts the app unpacked from the release zip and the release disk image, each as `source=Notarized Developer ID`, and `xcrun stapler validate` passes on both. Apple's notary service accepted the app, the disk image and the helper. `promptpro-cli` inside the zipped app, and in the `.deb` on a clean Ubuntu 22.04, reports 1.1.14. Without a keychain, as in that container, it says so and saves no key.
+
+### Checked on
+
+- macOS 26.7.3, Apple Silicon, 2026-12-22: the automated gates and the signature checks above.
+- Ubuntu 22.04 (in a container with a virtual display), 2026-12-22: the automated gates above. The x86_64 release files, emulated: the `.deb` installed with `apt` and started; the AppImage's contents, unpacked from the release file, started next to a desktop's font and graphics libraries.
+- The hand checks in sections 2 to 4 of the release checklist were not run for 1.1.14, and the release's download had not been opened by hand when these notes were written.
+
+### Known gaps
+
+- **Comparing on models not tried for real:** llama.cpp, Jan and vLLM, and every paid service except OpenRouter, were tested only against a stand-in. The real services were reached with an invalid key, and each refused it.
+- **Keys** were saved, replaced and removed for real in the macOS keychain only, not on Linux or Windows.
+- **Picking after inputs from a pipe** was tried by hand on macOS only and has no automated test.
+- **An answer can give its prompt away,** for example by its length or language, even though the prompt is not named.
+- **Signing, checked by hand:** whether `promptpro-cli` started from a terminal runs before the downloaded app has been opened once was not checked; the manual still says to open the app first.
+- **The command line program** has not been run on Linux outside a container, and not on Windows. Over MCP, the prompts were checked with test clients and in Claude Code; not in each app the manual names.
+- **Hand checks not run for 1.1.14:** on macOS, inserting with Accessibility allowed in an installed copy (W-52), the Deck's shortcut over another app, a prompt hotkey with blanks, the rest of the menu bar menu (W-84) and opening a prompt in an external editor (W-12); on Linux, inserting into another app (W-52), the tray menu (W-84) and the external editor (W-12); the extension's keyboard commands (W-107); Brave and Edge.
+- **Tooltips** outside the prompt editor were checked by unit tests and the end-to-end workflows, not looked at by hand.
+- **Pausing at the moment a filter is saved:** a pause from the menu in the instant the Inbox is saving a filter can still be undone by that save.
+- **Restoring a backup** was not tried on macOS, and undoing a restore has no test.
+- **Menu bar icon on a light menu bar** was not looked at; a template image follows the menu bar's colour.
+- **Linux:** the files have not been run on a real x86_64 computer or in a desktop session (X11 or Wayland), only emulated in containers. The `.AppImage` was not executed as a file: its contents were unpacked from it and started. An AppImage relies on the font and graphics libraries of a desktop system, and on FUSE to run directly. The Linux files are not signed; check them against the sums above.
+- **Windows:** no Windows files. The app compiles for Windows and its Rust tests pass under Wine, but it has never been started on Windows.
+- **Firefox:** temporary add-on only until a signed listing exists. Chrome: not on the Chrome Web Store.
+- No auto-update, and no Intel macOS build.
+
 ## v1.1.13 (2026-12-22)
 
 1.1.13 lets you undo edits and deletes, and lets you change your library from the command line. On macOS it also fixes a fault where inserting a prompt could type the letter "v" instead. The browser extension has a new version number and no other change. Use it instead of 1.1.12.

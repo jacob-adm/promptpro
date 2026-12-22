@@ -1,4 +1,5 @@
 import React from 'react';
+import { Comparisons } from '../components/Comparisons';
 import { ExperimentManager } from '../components/ExperimentManager';
 import { ExperimentVariants } from '../components/ExperimentVariants';
 import { useExperimentStore } from '../state/experimentStore';
@@ -26,6 +27,8 @@ export const ExperimentsPage: React.FC = () => {
             </div>
           )}
         </div>
+
+        <Comparisons />
       </div>
     </div>
   );

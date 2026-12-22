@@ -1,6 +1,6 @@
 [package]
 name = "promptpro"
-version = "1.1.13"
+version = "1.1.14"
 description = "Offline-first macOS & Linux prompt manager with Chrome extension"
 authors = ["Jacob Adm"]
 license = "Apache-2.0"
@@ -30,9 +30,14 @@ base64 = "0.21.7"
 rand = "0.8.5"
 zeroize = { version = "1.6", features = ["derive"] }
 dirs-next = "2.0"
+# Only promptpro-cli uses this (src/cli/compare.rs), and without TLS it can only speak plain http.
+ureq = { version = "3.6", default-features = false, features = ["platform-verifier", "rustls-no-provider"] }
 regex = "1.10"
 enigo = "0.2"
 active-win-pos-rs = "0.8"
+keyring = "4.2"
+rpassword = "7.0.0"
+rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "prefer-post-quantum", "std", "tls12"] }
 
 [lib]
 name = "promptpro_lib"

@@ -1,6 +1,6 @@
 # PromptPro roadmap
 
-This page lists what is planned for PromptPro after version 1.1.13, in the order the work is expected to happen. It has no dates. Items can change, move or be dropped as they are tested, and a feature is available only when the [release notes](RELEASE_NOTES.md) say so.
+This page lists what is planned for PromptPro after version 1.1.14, in the order the work is expected to happen. It has no dates. Items can change, move or be dropped as they are tested, and a feature is available only when the [release notes](RELEASE_NOTES.md) say so.
 
 ## What will not change
 
@@ -10,20 +10,6 @@ This page lists what is planned for PromptPro after version 1.1.13, in the order
 - PromptPro will not add features that break the terms of service of the sites and services it works with.
 
 ## Next
-
-### More command line tools
-
-- View and restore earlier versions of a prompt.
-- Export and import the library.
-- Complete prompt names in the shell.
-
-## Later
-
-### Comparing prompts on real models
-
-- Run each variant of an A/B test on the same input and compare the answers side by side.
-- Local models through Ollama first, then commercial APIs with your own key.
-- Runs start from the command line. Keys are kept in the system keychain, and text that looks like a secret is not sent.
 
 ### Browser DevTools panel
 

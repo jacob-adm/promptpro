@@ -1,6 +1,6 @@
 # Command line
 
-`promptpro-cli` lists, shows and fills the prompts in your library from a terminal, a script or an AI agent, and checks text for secrets with the same rules as the [Text inspector](text-inspector.md). It can also add, edit, favourite and delete prompts, and the app can undo each edit and delete. Agents get the commands that read, as MCP tools; [adding and editing](#let-an-agent-add-and-edit-prompts) is off until you switch it on.
+`promptpro-cli` lists, shows and fills the prompts in your library from a terminal, a script or an AI agent, and checks text for secrets with the same rules as the [Text inspector](text-inspector.md). It can also add, edit, favourite and delete prompts, undo that, and export and import the library. Agents get the commands that read, as MCP tools; [adding and editing](#let-an-agent-add-and-edit-prompts) is off until you switch it on.
 
 The screenshots on this page are of the program running in Terminal on macOS, against a made-up library (the one its tests use).
 
@@ -21,6 +21,22 @@ The program comes with the app.
 - **Linux:** the package installs it as `/usr/bin/promptpro-cli`. Link it the same way to type `promptpro`.
 
 The examples below use `promptpro`. It reads the library where the app keeps it (see [Install](install.md)), whether the app is running or not (W-125). To read another library, set `PROMPTPRO_DB_PATH` to its file.
+
+## Finish names with Tab
+
+Completion fills in commands, options, categories, your prompts, their blanks and the choices a blank allows (W-137). Switch it on once:
+
+| Shell | Add this |
+| --- | --- |
+| zsh (macOS) | `source <(promptpro completion zsh)` in `~/.zshrc`, after the line that runs `compinit`. If there is none, add `autoload -Uz compinit && compinit` before it. |
+| bash | `eval "$(promptpro completion bash)"` in `~/.bashrc` |
+| fish | `promptpro completion fish \| source` in `~/.config/fish/config.fish` |
+
+Then, in a new terminal, `promptpro use rev` and Tab finds "Review this pull request", and Tab after `--set focus=` shows the choices.
+
+- Any part of a prompt's first line finds it. bash does this only when one prompt fits; with more, type how the line begins.
+- A prompt is offered by its id when its first line is shared with another prompt, is longer than 100 characters, or holds characters that a terminal would not show as they are.
+- It works for `promptpro` and `promptpro-cli`. It reads your library when you press Tab, changes nothing and runs nothing you have typed.
 
 ## List your prompts
 
@@ -74,9 +90,90 @@ promptpro delete "review this"
 - **The text** comes from a file, or from what is piped in. One line break at its end is dropped. Empty text, and text that is not UTF-8, is refused and changes nothing.
 - **`add`** puts a prompt in the category `General` unless you give `--category`, and in **Default Context**. `--favorite` marks it as a favourite.
 - **`edit` with `--category` and no file** keeps the text. To change both from a pipe, write `-` for the file: `promptpro edit "review this" - --category Writing`.
-- **Undo:** the text an edit replaces is in the prompt's [history](prompts.md#version-history), and a deleted prompt can be [restored](prompts.md#restore-a-deleted-prompt) for 30 days.
+- **Undo:** see [Look back and undo](#look-back-and-undo).
 - **Permission:** a prompt that reads or writes files, or presses Enter by itself, still asks in the app before it does so. The command says so when you save one.
 - Text that looks like it holds a secret is saved, with a warning on the error output, because the library is not encrypted.
+
+## Look back and undo
+
+```sh
+promptpro history "review this"            # the versions kept, newest first
+promptpro history "review this" --diff 3   # version 3 against the text as it is now
+promptpro history "review this" --show 3   # print version 3 and nothing else
+promptpro restore "review this" 3          # bring version 3 back
+promptpro history --deleted                # deleted prompts that can be restored
+promptpro restore --deleted "review this"  # bring one back with its history
+```
+
+- These are the versions the app shows under [History](prompts.md#version-history), and the prompts under [Recently deleted](prompts.md#restore-a-deleted-prompt) (W-135).
+- **A restore can be undone too:** the text it replaces is kept as a version.
+- In a comparison, `-` marks a line only the old version has and `+` a line only the present text has.
+- Versions keep their numbers. When the oldest automatic ones are dropped, the numbers start higher than 1.
+
+## Move or back up your library
+
+```sh
+promptpro export prompts.json            # every prompt and context, in the app's export file
+promptpro export | gzip > prompts.gz     # or to a pipe
+promptpro import prompts.json --dry-run  # say what would change, and change nothing
+promptpro import prompts.json
+```
+
+- It is the same [export file](export-and-import.md) the app writes and reads, with the same rules: import never deletes, and replaces a prompt only with a more recent edit (W-136).
+- **Import does all of a file or none of it.** If any part fails, the library stays as it was. The text an import replaces is kept in the prompt's history.
+- **`export` does not replace a file** unless you add `--force`. The file it writes can be read by your user account only (macOS and Linux). It is not encrypted.
+- Open PromptPro once on a new computer before importing there, so that there is a library to import into.
+
+## Compare two prompts on a model
+
+`promptpro compare` gives two prompts the same inputs on the model you choose. You read both answers and pick the better one without being told which prompt wrote it. Then it says which prompt you preferred, and whether that could be chance (W-138).
+
+```sh
+promptpro compare "review this" "check this change" --model ollama:llama3.2 \\
+  --input one.diff --input two.diff --input three.diff --input four.diff --input five.diff --input six.diff
+pbpaste | promptpro compare "review this" "check this change" --model ollama:llama3.2 --inputs -   # one input on each line
+promptpro compare "review this" --version 3 --model ollama:llama3.2 --input one.diff   # against an earlier version
+```
+
+| `--model` | What answers |
+| --- | --- |
+| `ollama:NAME` | [Ollama](https://ollama.com), at the address in `OLLAMA_HOST` if you set one |
+| `lmstudio:NAME` | [LM Studio](https://lmstudio.ai), with its local server started |
+| `llamacpp:NAME` | llama.cpp's `llama-server` |
+| `jan:NAME` | [Jan](https://jan.ai), with its local API server started |
+| `vllm:NAME` | [vLLM](https://docs.vllm.ai) |
+| `api:NAME --url URL` | Any other server with the OpenAI-style chat API, for example `--url http://127.0.0.1:5001/v1`. `--url` also gives another address for the four above. |
+| `"program:COMMAND"` | Any program that reads a prompt on standard input and prints an answer, for example `"program:llm -m NAME"` |
+
+### Paid services
+
+With your own key, `--model` also takes `claude:NAME`, `openai:NAME`, `gemini:NAME`, `mistral:NAME`, `xai:NAME`, `groq:NAME`, `deepseek:NAME`, `openrouter:NAME`, `together:NAME`, `fireworks:NAME`, `cerebras:NAME`, `perplexity:NAME`, `cohere:NAME` and `huggingface:NAME`. `NAME` is the model's name as the service writes it.
+
+```sh
+promptpro key set openai      # asks for the key without showing it
+promptpro compare "review this" "check this change" --model openai:NAME --input one.diff --input two.diff
+```
+
+- **It asks first.** `compare` says which service gets the text and how many requests it makes, and sends nothing until you answer `y`. `--yes` answers for you. The service may charge you for each request, and its own terms say what it does with the text.
+- **Your key** is kept in the system keychain: Keychain on macOS, Credential Manager on Windows, and the Secret Service (such as GNOME Keyring) on Linux. PromptPro never prints it and does not take it as an argument. If none is saved, the service's usual environment variable is used, such as `OPENAI_API_KEY`.
+- **A key goes to one place.** A service's key is sent only to that service. For a server of your own that needs a key, save it under the server's address, as in `promptpro key set https://models.example.com`. It is never sent to another computer without encryption.
+- `promptpro key list` shows which services have a key and where it comes from. `promptpro key remove NAME` deletes one.
+- A service that is busy is asked again up to two times. Anything else stops the comparison, and the requests made until then may still be charged.
+
+### How it works
+
+- **Each `--input` file** is one input, used as the prompt's clipboard text. Prompts that do not use the clipboard need none. `--set NAME=VALUE` fills a blank in whichever prompt has it.
+- **`--inputs FILE`** takes many inputs from one file: one on each line, such as a column copied from a spreadsheet, or longer ones with a line of `---` between them. `--inputs -` reads them from a pipe, and you still pick in the terminal.
+- **Picking:** answer `1`, `2`, `=` for no difference, or `q` to stop. Which answer comes first changes at random. An answer can still give its prompt away, for example by its length.
+- **The result** says one prompt is better only when a split that uneven would come up less than 5% of the time if neither were better. That takes at least six inputs, all won by the same prompt. With fewer it says so, and the pick is only an impression. It speaks for your inputs, your judgement and that model.
+- **Decide on the inputs before you start.** Adding inputs until one prompt wins makes a chance result more likely. If you stop early, there is no result.
+- **What is sent:** the filled-in prompts, to the model you name. If any of them looks like it holds a secret, nothing is sent and no program is started.
+- **Another computer** gets the text only with `--allow-remote`, and unencrypted unless the address starts with `https`. That goes for `OLLAMA_HOST`, `--url`, and Ollama's cloud models, which do not run on your computer. An app can still pass text on by itself: LM Studio does when you link it to another device, and a program can do what it likes with what it gets.
+- **The right model:** if a server lists its models and the one you name is not there, nothing is sent and the list is shown. Some apps would otherwise answer with whichever model is loaded.
+- **Whole answers only:** a refusal, an empty answer, an error or an answer cut off at a length limit stops the comparison and says so.
+- **Programs** are started directly, without a shell, once for each answer. The command is split at spaces; for anything that needs quotes or pipes, put it in a script and name the script. Only the program's name is kept with a saved comparison, not its options.
+- `--json` prints every answer with the prompt it came from, and does not ask. Without `--save` nothing is kept: neither the answers nor your picks.
+- **`--save`** keeps the answers in the library instead of asking, so you can [pick in the app](libraries-and-ab-testing.md#comparisons).
 
 ## Check text for secrets
 
@@ -174,8 +271,8 @@ Add `--help` to any command, such as `promptpro use --help`, to see that command
 
 ## Limits and security
 
-- `list`, `show`, `use`, `inspect` and `mcp` open the library read-only: SQLite refuses every write, and no file is added next to it. Only `add`, `edit`, `favorite`, `delete` and `mcp --allow-write` can change it, and none of them creates a library. While another program is writing, a command waits up to five seconds.
-- The program opens no network connection.
+- `list`, `show`, `use`, `inspect` and `mcp` open the library read-only: SQLite refuses every write, and no file is added next to it. Only `add`, `edit`, `favorite`, `delete`, `restore`, `import`, `compare --save` and `mcp --allow-write` can change it, and none of them creates a library. While another program is writing, a command waits up to five seconds.
+- Only `compare` opens a network connection, and only to this computer unless you name a paid service or add `--allow-remote` (see [Compare two prompts](#compare-two-prompts-on-a-model)).
 - Text piped in, a file given to `add`, `edit` or `inspect`, and each MCP message may be up to 1 MiB. A value given with `--set` may be up to 64 KiB.
 - The library is not encrypted (see [Install](install.md)), so anyone who can run programs as you can read your prompts with or without this program.
 

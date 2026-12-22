@@ -1,11 +1,10 @@
-//! Your data, out and back in: daily rolling database backups, and JSON export/import of
-//! contexts and prompts. Import merges: new prompts are added, a prompt that already exists is
-//! overwritten only by a copy edited more recently.
+//! Your data, out and back in: daily rolling database backups, and the dialogs for export and import
+//! (the file itself is read and written in `promptpro_lib::transfer`).
 
 use chrono::{Local, NaiveDate, Utc};
-use promptpro_lib::db::{Context, Database, Prompt, Upsert};
-use promptpro_lib::permissions;
-use serde::{Deserialize, Serialize};
+use promptpro_lib::db::Database;
+pub use promptpro_lib::transfer::{export, hidden_label, import, ImportReport};
+use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::Duration;
@@ -13,8 +12,6 @@ use tauri::AppHandle;
 
 const KEEP_BACKUPS: usize = 14;
 const BACKUP_CHECK: Duration = Duration::from_secs(60 * 60);
-pub const EXPORT_FORMAT: &str = "promptpro-export";
-pub const EXPORT_VERSION: u32 = 1;
 
 pub fn data_dir(app: &AppHandle) -> Result<PathBuf, String> {
     app.path_resolver()
@@ -95,81 +92,6 @@ pub fn start_daily_backups(app: AppHandle) {
         }
         thread::sleep(BACKUP_CHECK);
     });
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-pub struct Export {
-    pub format: String,
-    pub version: u32,
-    pub exported_at: chrono::DateTime<Utc>,
-    pub contexts: Vec<Context>,
-    pub prompts: Vec<Prompt>,
-}
-
-pub fn export(db: &Database) -> Result<Export, String> {
-    Ok(Export {
-        format: EXPORT_FORMAT.into(),
-        version: EXPORT_VERSION,
-        exported_at: Utc::now(),
-        contexts: db.get_contexts().map_err(|e| e.to_string())?,
-        prompts: db.get_prompts().map_err(|e| e.to_string())?,
-    })
-}
-
-#[derive(Debug, Default, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct ImportReport {
-    pub added: usize,
-    pub updated: usize,
-    pub unchanged: usize,
-    pub contexts_added: usize,
-    /// Added or changed prompts that read or write files or press Enter by themselves; each asks
-    /// before its first use.
-    pub needs_permission: usize,
-    /// Labels of added or changed prompts that carry hidden characters (zero-width, bidi, tag).
-    pub hidden: Vec<String>,
-}
-
-/// The label of a prompt with hidden characters, for reports; the label itself is free of them.
-pub fn hidden_label(text: &str) -> Option<String> {
-    (!promptpro_lib::hidden::find(text).is_empty()).then(|| crate::tray::menu_label(&promptpro_lib::hidden::strip(text)))
-}
-
-pub fn import(db: &Database, json: &str) -> Result<ImportReport, String> {
-    let data: Export = serde_json::from_str(json).map_err(|e| format!("not a PromptPro export: {e}"))?;
-    if data.format != EXPORT_FORMAT {
-        return Err(format!("not a PromptPro export (format \"{}\")", data.format));
-    }
-    if data.version > EXPORT_VERSION {
-        return Err(format!("export version {} is newer than this PromptPro understands ({EXPORT_VERSION})", data.version));
-    }
-    let mut report = ImportReport::default();
-    let known: Vec<String> = db.get_contexts().map_err(|e| e.to_string())?.into_iter().map(|c| c.id).collect();
-    for ctx in &data.contexts {
-        if !known.contains(&ctx.id) {
-            db.create_context(ctx).map_err(|e| e.to_string())?;
-            report.contexts_added += 1;
-        }
-    }
-    let contexts: Vec<String> = db.get_contexts().map_err(|e| e.to_string())?.into_iter().map(|c| c.id).collect();
-    for mut prompt in data.prompts {
-        if !contexts.contains(&prompt.context_id) {
-            prompt.context_id = "default".into();
-        }
-        let outcome = db.upsert_prompt_if_newer(&prompt).map_err(|e| e.to_string())?;
-        if outcome != Upsert::Unchanged {
-            if permissions::directives(&prompt.text, Some(db)).any() {
-                report.needs_permission += 1;
-            }
-            report.hidden.extend(hidden_label(&prompt.text));
-        }
-        match outcome {
-            Upsert::Added => report.added += 1,
-            Upsert::Updated => report.updated += 1,
-            Upsert::Unchanged => report.unchanged += 1,
-        }
-    }
-    Ok(report)
 }
 
 #[derive(Debug, Serialize)]
@@ -288,6 +210,8 @@ pub async fn save_text_file(default_name: String, text: String) -> Result<Option
 #[cfg(test)]
 mod tests {
     use super::*;
+    use promptpro_lib::db::{Context, Prompt};
+    use promptpro_lib::transfer::{Export, EXPORT_FORMAT, EXPORT_VERSION};
 
     fn db_at(dir: &Path, name: &str) -> Database {
         Database::from_path(dir.join(name)).unwrap()
@@ -427,6 +351,17 @@ mod tests {
         assert_eq!(get("p1").text, "local newer");
         assert_eq!(get("p2").text, "file newer");
         assert_eq!(get("p3").context_id, "default");
+    }
+
+    #[test]
+    fn an_import_that_fails_partway_leaves_the_library_as_it_was() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = db_at(tmp.path(), "a.db");
+        let before = db.get_contexts().unwrap().len();
+        let twice = r#"{"id":"work","name":"Work","user_id":"local"}"#;
+        let json = format!(r#"{{"format":"promptpro-export","version":1,"exported_at":"2026-01-01T00:00:00Z","contexts":[{twice},{twice}],"prompts":[]}}"#);
+        assert!(import(&db, &json).is_err());
+        assert_eq!(db.get_contexts().unwrap().len(), before);
     }
 
     #[test]

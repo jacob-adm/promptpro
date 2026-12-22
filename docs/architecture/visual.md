@@ -6,7 +6,7 @@
 
 ## What is captured
 
-63 screens. "Empty" is a first run; "filled" has four prompts (one a favourite), a pin, two captured Inbox items, a library, an experiment, a Scratchpad note, three clips in the queue and text in the inspector.
+64 screens. "Empty" is a first run; "filled" has four prompts (one a favourite), a pin, two captured Inbox items, a library, an experiment, a Scratchpad note, three clips in the queue and text in the inspector.
 
 | Surface | Captures |
 | --- | --- |
@@ -29,7 +29,7 @@
 | `phone-settings` | filled--dark, filled-full--dark |
 | `phone-text-inspector` | filled--dark, filled-full--dark |
 | `phone-libraries` | filled--dark |
-| `phone-a-b-testing` | filled--dark |
+| `phone-a-b-testing` | filled--dark, filled-full--dark |
 | `phone-privacy` | filled--dark, filled-full--dark |
 
 The Deck's light capture is taken after the theme changes while the Deck window exists, so it also checks that the Deck follows a theme chosen in the main window. Desktop captures are 1280 × 800; phone captures are 390 × 844.

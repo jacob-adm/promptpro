@@ -4,7 +4,7 @@ The desktop interface talks to the Rust backend through Tauri commands. This pag
 
 `tests/unit/architectureMap.test.ts` recomputes these tables from the source and fails if a command is missing, extra, or listed with the wrong callers.
 
-**87 commands are registered. 16 of them are not called by the interface**, marked **none** below. A caller counts only if the app actually loads it: a file reached through imports from `src/main.tsx`. The uncalled commands are still compiled in and can be invoked from the webview, but no screen uses them.
+**90 commands are registered. 16 of them are not called by the interface**, marked **none** below. A caller counts only if the app actually loads it: a file reached through imports from `src/main.tsx`. The uncalled commands are still compiled in and can be invoked from the webview, but no screen uses them.
 
 Five of them are library encryption commands that no screen calls. The database itself is plain SQLite, and the interface makes no encryption claim.
 
@@ -42,6 +42,9 @@ Five of them are library encryption commands that no screen calls. The database 
 | `create_experiment` | `src-tauri/src/main.rs` | `src/state/experimentStore.ts` |
 | `get_experiment_results` | `src-tauri/src/main.rs` | `src/state/experimentStore.ts` |
 | `get_experiment_stats` | `src-tauri/src/main.rs` | `src/state/experimentStore.ts` |
+| `get_comparisons` | `src-tauri/src/main.rs` | `src/components/Comparisons.tsx` |
+| `choose_comparison_answer` | `src-tauri/src/main.rs` | `src/components/Comparisons.tsx` |
+| `delete_comparison` | `src-tauri/src/main.rs` | `src/components/Comparisons.tsx` |
 | `get_experiment_variants` | `src-tauri/src/main.rs` | `src/state/experimentStore.ts` |
 | `get_experiments` | `src-tauri/src/main.rs` | `src/state/experimentStore.ts` |
 | `log_experiment_result` | `src-tauri/src/main.rs` | `src/state/experimentStore.ts` |

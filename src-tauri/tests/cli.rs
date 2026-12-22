@@ -441,7 +441,7 @@ fn a_file_that_is_not_a_library_is_an_error() {
 
 #[test]
 fn each_command_answers_help_without_opening_the_library() {
-    for cmd in ["list", "show", "use", "inspect", "mcp"] {
+    for cmd in ["list", "show", "use", "inspect", "add", "edit", "favorite", "delete", "history", "restore", "export", "import", "compare", "completion", "mcp"] {
         let o = run_with(Some(Path::new("/nonexistent/promptpro.db")), &[cmd, "--help"], None);
         assert_eq!(code(&o), 0, "{cmd}: {}", errs(&o));
         assert!(out(&o).starts_with(&format!("Usage: promptpro {cmd}")), "{cmd}: {}", out(&o));
@@ -458,9 +458,9 @@ fn help_version_and_unknown_commands() {
     assert!(errs(&o).starts_with("Usage:"));
     let o = run_with(None, &["--version"], None);
     assert_eq!(out(&o).trim(), format!("promptpro {}", env!("CARGO_PKG_VERSION")));
-    let o = run_with(None, &["export"], None);
+    let o = run_with(None, &["frobnicate"], None);
     assert_eq!(code(&o), 2);
-    assert!(errs(&o).contains("unknown command export"));
+    assert!(errs(&o).contains("unknown command frobnicate"));
 }
 
 // ---------- mcp ----------
@@ -616,6 +616,496 @@ fn mcp_answers_a_malformed_and_an_oversized_message_and_keeps_going() {
     assert_eq!(replies[1]["error"]["code"], -32600);
     assert_eq!(replies[2]["id"], 7);
     assert_eq!(replies[2]["result"], json!({}));
+}
+
+// ---------- history and restore ----------
+
+const EMAIL: &str = "2b9a5c07-email";
+
+#[test]
+fn history_lists_shows_and_compares_kept_versions() {
+    let lib = Lib::to_write();
+    let o = lib.run(&["history", EMAIL], None);
+    assert_eq!((code(&o), out(&o).trim()), (0, "No earlier versions are kept for this prompt."));
+    let original = out(&lib.run(&["history", EMAIL, "--json"], None));
+    assert_eq!(serde_json::from_str::<Value>(&original).unwrap()["versions"], json!([]));
+
+    assert_eq!(code(&lib.run(&["edit", EMAIL], Some("First line\nkept line"))), 0);
+    assert_eq!(code(&lib.run(&["edit", EMAIL], Some("Second line\nkept line\n\n"))), 0);
+    let o = lib.run(&["history", EMAIL], None);
+    let text = out(&o);
+    assert!(text.find("First line").unwrap() < text.find("Reply to").unwrap(), "newest first: {text}");
+    assert!(text.contains("Saved automatically"), "{text}");
+
+    assert_eq!(out(&lib.run(&["history", EMAIL, "--show", "2"], None)), "First line\nkept line\n");
+    let o = lib.run(&["history", EMAIL, "--diff", "2"], None);
+    assert_eq!(out(&o), "- First line\n+ Second line\n  kept line\n+ \n", "{}", errs(&o));
+
+    let v: Value = serde_json::from_str(&out(&lib.run(&["history", EMAIL, "--json"], None))).unwrap();
+    assert_eq!(v["versions"][0]["version"], 2);
+    assert_eq!(v["versions"][0]["text"], "First line\nkept line");
+    for bad in [vec!["history", EMAIL, "--show", "9"], vec!["history", EMAIL, "--show", "x"], vec!["history", EMAIL, "--show", "1", "--diff", "2"], vec!["history"]] {
+        let o = lib.run(&bad, None);
+        assert_eq!((code(&o), out(&o).as_str()), (2, ""), "{bad:?}");
+    }
+}
+
+#[test]
+fn restore_brings_back_a_version_and_keeps_the_text_it_replaces() {
+    let lib = Lib::to_write();
+    let show = || serde_json::from_str::<Value>(&out(&lib.run(&["show", EMAIL, "--json"], None))).unwrap()["text"].clone();
+    let original = show();
+    assert_eq!(code(&lib.run(&["edit", EMAIL], Some("New text"))), 0);
+    let o = lib.run(&["restore", EMAIL, "1"], None);
+    assert_eq!(code(&o), 0, "{}", errs(&o));
+    assert_eq!(show(), original);
+    let v: Value = serde_json::from_str(&out(&lib.run(&["history", EMAIL, "--json"], None))).unwrap();
+    assert_eq!(v["versions"][0]["text"], "New text");
+    for bad in [vec!["restore", EMAIL], vec!["restore", EMAIL, "7"], vec!["restore", EMAIL, "one"], vec!["restore"]] {
+        let o = lib.run(&bad, None);
+        assert_eq!(code(&o), 2, "{bad:?}");
+        assert_eq!(show(), original, "{bad:?} changed the prompt");
+    }
+}
+
+#[test]
+fn a_deleted_prompt_is_listed_and_restored_with_its_history() {
+    let lib = Lib::to_write();
+    assert_eq!(out(&lib.run(&["history", "--deleted"], None)).trim(), "No deleted prompts are kept.");
+    assert_eq!(code(&lib.run(&["edit", EMAIL], Some("Weekly summary"))), 0);
+    let o = lib.run(&["delete", EMAIL], None);
+    assert!(out(&o).contains("promptpro restore --deleted 2b9a5c07"), "{}", out(&o));
+    let text = out(&lib.run(&["history", "--deleted"], None));
+    assert!(text.contains("2b9a5c07") && text.contains("Weekly summary"), "{text}");
+    let o = lib.run(&["restore", "--deleted", "weekly"], None);
+    assert_eq!(code(&o), 0, "{}", errs(&o));
+    let v: Value = serde_json::from_str(&out(&lib.run(&["history", EMAIL, "--json"], None))).unwrap();
+    assert_eq!(v["versions"].as_array().unwrap().len(), 1);
+    assert_eq!(out(&lib.run(&["history", "--deleted"], None)).trim(), "No deleted prompts are kept.");
+    assert_eq!(code(&lib.run(&["restore", "--deleted", "weekly"], None)), 2);
+}
+
+// ---------- export and import ----------
+
+#[test]
+fn an_export_goes_to_a_pipe_or_a_file_and_never_over_another_file_unasked() {
+    let lib = Lib::new();
+    let o = lib.run(&["export"], None);
+    let v: Value = serde_json::from_str(&out(&o)).unwrap();
+    assert_eq!((code(&o), v["format"].as_str()), (0, Some("promptpro-export")));
+    let count = v["prompts"].as_array().unwrap().len();
+
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("mine.json");
+    let name = file.to_str().unwrap();
+    let o = lib.run(&["export", name], None);
+    assert_eq!((code(&o), out(&o).contains(&format!("{count} prompts"))), (0, true), "{}{}", out(&o), errs(&o));
+    let written: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(written["prompts"], v["prompts"]);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+
+    std::fs::write(&file, "something else").unwrap();
+    let o = lib.run(&["export", name], None);
+    assert_eq!((code(&o), errs(&o).contains("--force")), (2, true), "{}", errs(&o));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "something else");
+    assert_eq!(code(&lib.run(&["export", name, "--force"], None)), 0);
+    assert!(std::fs::read_to_string(&file).unwrap().contains("promptpro-export"));
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1, "nothing else is left in the folder");
+
+    // The library itself is never replaced by its export; Lib::new checks the file is unchanged.
+    assert_eq!(code(&lib.run(&["export", lib.path.to_str().unwrap(), "--force"], None)), 2);
+    for bad in [vec!["export", "a", "b"], vec!["export", "--all"], vec!["export", "/no/such/folder/x.json"]] {
+        assert_eq!(code(&lib.run(&bad, None)), 2, "{bad:?}");
+    }
+}
+
+#[test]
+fn an_import_says_what_it_did_and_a_dry_run_does_nothing() {
+    let from = Lib::to_write();
+    let to = Lib::to_write();
+    std::fs::copy(&from.path, &to.path).unwrap();
+    let texts = |lib: &Lib| serde_json::from_str::<Value>(&out(&lib.run(&["export"], None))).unwrap()["prompts"].clone();
+    let id = out(&from.run(&["add"], Some("Brought over {{file:/etc/hostname}}"))).trim().to_string();
+    assert_eq!(code(&from.run(&["edit", EMAIL], Some("Edited elsewhere"))), 0);
+    let export = out(&from.run(&["export"], None));
+    let before = texts(&to);
+
+    let o = to.run(&["import", "--dry-run"], Some(&export));
+    let said = out(&o);
+    assert_eq!(code(&o), 0, "{}", errs(&o));
+    assert!(said.contains("Would add") && said.contains("Brought over") && said.contains("Would update") && said.contains("Edited elsewhere"), "{said}");
+    assert_eq!(texts(&to), before, "a dry run changed the library");
+
+    let o = to.run(&["import", "-", "--json"], Some(&export));
+    let v: Value = serde_json::from_str(&out(&o)).unwrap();
+    assert_eq!((&v["added"], &v["updated"], &v["dry_run"], &v["needs_permission"]), (&json!(1), &json!(1), &json!(false), &json!(1)));
+    assert!(v["changes"].as_array().unwrap().iter().any(|c| c["id"] == id.as_str() && c["change"] == "added"), "{v}");
+    assert_eq!(texts(&to), texts(&from));
+    let h: Value = serde_json::from_str(&out(&to.run(&["history", EMAIL, "--json"], None))).unwrap();
+    assert_eq!(h["versions"].as_array().unwrap().len(), 1, "the text an import replaces is kept");
+
+    let again = out(&to.run(&["import"], Some(&export)));
+    assert!(again.contains("Nothing to change"), "{again}");
+    for (args, input) in [(vec!["import"], "{}"), (vec!["import", "/no/such/file"], ""), (vec!["import", "--all"], ""), (vec!["import", "a", "b"], "")] {
+        assert_eq!(code(&to.run(&args, Some(input))), 2, "{args:?}");
+    }
+    assert_eq!(texts(&to), texts(&from));
+}
+
+#[test]
+fn a_library_larger_than_one_prompt_may_be_can_be_moved() {
+    let from = Lib::to_write();
+    for _ in 0..3 {
+        assert_eq!(code(&from.run(&["add"], Some(&"long line\n".repeat(60_000)))), 0);
+    }
+    let export = out(&from.run(&["export"], None));
+    assert!(export.len() > 1024 * 1024);
+    let o = Lib::to_write().run(&["import"], Some(&export));
+    assert_eq!(code(&o), 0, "{}", errs(&o));
+}
+
+// ---------- completion ----------
+
+fn offers(lib: &Lib, words: &[&str]) -> Vec<String> {
+    let mut args = vec!["__complete", "zsh"];
+    args.extend(words);
+    let o = lib.run(&args, None);
+    assert_eq!((code(&o), errs(&o).as_str()), (0, ""), "{words:?}");
+    out(&o).lines().map(|l| l.split('\t').next().unwrap().to_string()).collect()
+}
+
+#[test]
+fn completion_offers_what_fits_at_the_cursor() {
+    let lib = Lib::new();
+    let review = "Review this pull request";
+    let all = offers(&lib, &[""]);
+    assert!(all.contains(&"use".into()) && all.contains(&"completion".into()) && !all.iter().any(|c| c.starts_with('_')), "{all:?}");
+    assert!(out(&lib.run(&["__complete", "zsh", ""], None)).contains("import\tAdd the prompts of an export file, and update those it has a newer edit of\n"));
+    for cmd in ["show", "use", "edit", "favorite", "delete", "history", "restore"] {
+        assert_eq!(offers(&lib, &[cmd, ""]).first().map(String::as_str), Some(review), "{cmd}: favourites first");
+        assert_eq!(offers(&lib, &[cmd, ""]).len(), 6, "{cmd}");
+    }
+    assert_eq!(offers(&lib, &["use", review, "--set", ""]), ["focus=", "words="]);
+    assert_eq!(offers(&lib, &["use", review, "--set", "focus="]), ["focus=correctness", "focus=security", "focus=style"]);
+    assert_eq!(offers(&lib, &["use", review, "--set", "focus=style", "--set", ""]), ["words="]);
+    assert_eq!(offers(&lib, &["list", "--category", ""]), ["Code", "Snippets", "Writing"]);
+    assert_eq!(offers(&lib, &["list", "--"]), ["--category", "--search", "--favorites", "--json"]);
+    assert_eq!(offers(&lib, &["list", "--favorites", "--"]), ["--category", "--search", "--json"]);
+    assert_eq!(offers(&lib, &["restore", "--"]), ["--deleted", "--json"]);
+    assert_eq!(offers(&lib, &["mcp", ""]), ["--allow-write"]);
+    assert_eq!(offers(&lib, &["completion", ""]), ["zsh", "bash", "fish"]);
+    for nothing in [vec!["list", "--search", ""], vec!["show", "no such prompt", ""], vec!["frobnicate", ""], vec!["use", "nothing", "--set", ""]] {
+        assert!(offers(&lib, &nothing).iter().all(|o| o.starts_with("--")), "{nothing:?}");
+    }
+    for files in [vec!["add", ""], vec!["import", ""], vec!["export", ""], vec!["inspect", ""], vec!["edit", review, ""]] {
+        let mut args = vec!["__complete", "fish"];
+        args.extend(files);
+        assert_eq!(code(&lib.run(&args, None)), 3, "{args:?}");
+    }
+    // Pressing Tab without a library says nothing and breaks nothing.
+    let o = run_with(Some(Path::new("/nonexistent/promptpro.db")), &["__complete", "zsh", "show", ""], None);
+    assert_eq!((code(&o), out(&o), errs(&o)), (0, String::new(), String::new()));
+}
+
+#[test]
+fn completion_offers_versions_and_deleted_prompts() {
+    let lib = Lib::to_write();
+    assert_eq!(code(&lib.run(&["edit", EMAIL], Some("Weekly summary"))), 0);
+    assert_eq!(offers(&lib, &["restore", "Weekly summary", ""]), ["1"]);
+    assert_eq!(offers(&lib, &["history", EMAIL, "--diff", ""]), ["1"]);
+    assert_eq!(code(&lib.run(&["delete", EMAIL], None)), 0);
+    assert_eq!(offers(&lib, &["restore", "--deleted", ""]), ["Weekly summary"]);
+}
+
+#[test]
+fn every_prompt_offered_names_that_prompt_and_is_safe_to_print() {
+    let lib = Lib::to_write();
+    let long = "very long ".repeat(40);
+    for text in ["Same line", "same line", "--json", "\u{1b}[31mred", "tab\tinside", "Hid\u{202e}den", "6f1c", long.as_str(), "It's \"$(date)\" `x` !", "ümlaut 你好"] {
+        assert_eq!(code(&lib.run(&["add"], Some(text))), 0, "{text}");
+    }
+    let o = lib.run(&["__complete", "zsh", "show", ""], None);
+    assert!(!out(&o).chars().any(|c| c.is_control() && c != '\n' && c != '\t') && !out(&o).contains('\u{202e}'), "{:?}", out(&o));
+    let offered = offers(&lib, &["show", ""]);
+    assert_eq!(offered.len(), 16);
+    let mut ids: Vec<String> = offered
+        .iter()
+        .map(|name| {
+            let o = lib.run(&["show", name, "--json"], None);
+            assert_eq!(code(&o), 0, "{name}: {}", errs(&o));
+            serde_json::from_str::<Value>(&out(&o)).unwrap()["id"].as_str().unwrap().to_string()
+        })
+        .collect();
+    ids.sort();
+    ids.dedup();
+    assert_eq!(ids.len(), 16, "each offer names a different prompt");
+}
+
+#[test]
+#[cfg(unix)]
+fn bash_loads_the_script_and_gets_quoted_answers() {
+    let lib = Lib::new();
+    let script = format!(
+        r#"eval "$('{BIN}' completion bash)"; COMP_LINE='promptpro show Rev'; COMP_POINT=${{#COMP_LINE}}; _promptpro '{BIN}'; printf '%s\n' "${{COMPREPLY[@]}}""#
+    );
+    let o = Command::new("bash").args(["--norc", "-c", &script]).env("PROMPTPRO_DB_PATH", &lib.path).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&o.stdout), "Review\\ this\\ pull\\ request\n", "{}", String::from_utf8_lossy(&o.stderr));
+}
+
+// ---------- compare ----------
+
+/// Stands in for Ollama and keeps every request it gets.
+struct FakeModel {
+    host: String,
+    got: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+impl FakeModel {
+    fn start(status: &'static str, reply: &'static str) -> Self {
+        use std::io::{BufRead, BufReader, Read};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let host = listener.local_addr().unwrap().to_string();
+        let got = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let kept = got.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let (mut head, mut length) = (String::new(), 0);
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                        break;
+                    }
+                    if let Some(n) = line.to_lowercase().strip_prefix("content-length:") {
+                        length = n.trim().parse().unwrap();
+                    }
+                    head += &line;
+                }
+                let mut body = vec![0; length];
+                let _ = reader.read_exact(&mut body);
+                kept.lock().unwrap().push(head + &String::from_utf8_lossy(&body));
+                let _ = write!(stream, "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len());
+            }
+        });
+        FakeModel { host, got }
+    }
+
+    fn run(&self, lib: &Lib, args: &[&str]) -> Output {
+        Command::new(BIN).args(args).env("PROMPTPRO_DB_PATH", &lib.path).env("OLLAMA_HOST", &self.host).env("http_proxy", "http://127.0.0.1:1").stdin(Stdio::null()).output().unwrap()
+    }
+}
+
+const ANSWER: &str = r#"{"message":{"role":"assistant","content":"An answer"}}"#;
+
+#[test]
+fn compare_takes_many_inputs_from_one_file_or_a_pipe() {
+    let lib = Lib::to_write();
+    let other = out(&lib.run(&["add"], Some("Say what changed:\n{{clipboard}}"))).trim().to_string();
+    let dir = tempfile::tempdir().unwrap();
+    let list = dir.path().join("list");
+    std::fs::write(&list, "first change\n\nsecond change\n").unwrap();
+    let model = FakeModel::start("200 OK", ANSWER);
+    let base = ["compare", "8d43e7b1-commit", &other, "--model", "ollama:tiny", "--json", "--inputs"];
+    let o = model.run(&lib, &[&base[..], &[list.to_str().unwrap()]].concat());
+    let v: Value = serde_json::from_str(&out(&o)).unwrap_or_else(|_| panic!("{}", errs(&o)));
+    assert_eq!(v["results"].as_array().unwrap().len(), 2);
+    let sent = model.got.lock().unwrap().iter().filter(|r| r.contains("second change") && !r.contains("first change")).count();
+    assert_eq!(sent, 2, "each prompt gets each input by itself");
+    // From a pipe, and refused before any request.
+    let piped = |text: &str| { let o = lib.run(&[&base[..], &["-"]].concat(), Some(text)); (code(&o), errs(&o)) };
+    assert!(matches!(piped("a\n---\n\n---\nb\n"), (2, e) if e.contains("input 2 in standard input is empty")));
+    assert!(matches!(piped("same\nsame\n"), (2, e) if e.contains("line 2 holds the same text as standard input, line 1")));
+}
+
+#[test]
+fn compare_sends_both_prompts_each_input_and_nothing_else() {
+    let lib = Lib::to_write();
+    let other = out(&lib.run(&["add"], Some("Say what changed:\n{{clipboard}}"))).trim().to_string();
+    let dir = tempfile::tempdir().unwrap();
+    let file = |name: &str, text: &str| {
+        std::fs::write(dir.path().join(name), text).unwrap();
+        dir.path().join(name).to_str().unwrap().to_string()
+    };
+    let (one, two) = (file("one", "first change"), file("two", "second change"));
+    let model = FakeModel::start("200 OK", ANSWER);
+    let base = ["compare", "8d43e7b1-commit", &other, "--model", "ollama:tiny", "--json"];
+    let with = |more: &[&str]| model.run(&lib, &[&base[..], more].concat());
+
+    let o = with(&["--input", &one, "--input", &two]);
+    let v: Value = serde_json::from_str(&out(&o)).unwrap_or_else(|_| panic!("{}", errs(&o)));
+    assert_eq!((v["results"].as_array().unwrap().len(), v["results"][1]["b"].as_str()), (2, Some("An answer")));
+    let mut got = std::mem::take(&mut *model.got.lock().unwrap());
+    let first = got.remove(0);
+    assert!(first.starts_with("POST /api/show ") && first.ends_with("{\"model\":\"tiny\"}"), "{first}");
+    assert_eq!(got.len(), 4);
+    assert!(got.iter().all(|r| r.starts_with("POST /api/chat ") && r.contains("\"model\":\"tiny\"")), "{got:?}");
+    for (prompt, input) in [("Write a commit", "first"), ("Write a commit", "second"), ("Say what", "first"), ("Say what", "second")] {
+        assert_eq!(got.iter().filter(|r| r.contains(prompt) && r.contains(&format!("{input} change"))).count(), 1);
+    }
+
+    // One secret in the last input: not even the first input is sent.
+    let secret = file("three", "key AKIAIOSFODNN7EXAMPLE and token ghp_abcdefghijklmnopqrstuvwxyz0123456789");
+    let o = with(&["--input", &one, "--input", &secret]);
+    assert_eq!((code(&o), errs(&o).contains("nothing was sent")), (2, true), "{}", errs(&o));
+    assert!(!errs(&o).contains("AKIA") && !errs(&o).contains("ghp_"));
+
+    let same = file("four", "first change\n");
+    for bad in [vec!["--input", &one, "--input", &same], vec!["--input", "/no/such/file"], vec![], vec!["--input", &one, "--set", "nope=1"], vec!["--input", &one, "--version", "1"]] {
+        assert_eq!(code(&with(&bad)), 2, "{bad:?}");
+    }
+    let o = model.run(&lib, &["compare", "8d43e7b1-commit", &other, "--model", "ollama:tiny", "--input", &one]);
+    assert!(code(&o) == 2 && errs(&o).contains("terminal"), "{}", errs(&o));
+    for bad in [vec!["compare", &other], vec!["compare", &other, "--model", "ollama:tiny"], vec!["compare", &other, &other, "--model", "gpt", "--input", &one], vec!["compare", &other, &other, "--model", "ollama:tiny", "--input", &one]] {
+        assert_eq!(code(&model.run(&lib, &bad)), 2, "{bad:?}");
+    }
+    assert_eq!(model.got.lock().unwrap().len(), 0, "a refused comparison sent something");
+}
+
+#[test]
+fn compare_takes_an_earlier_version_and_says_what_is_wrong_with_the_model() {
+    let lib = Lib::to_write();
+    assert_eq!(code(&lib.run(&["edit", "c7e01f3d-signoff"], Some("Write a warm sign-off"))), 0);
+    let args = ["compare", "c7e01f3d-signoff", "--version", "1", "--model", "ollama:tiny", "--json"];
+    let model = FakeModel::start("200 OK", ANSWER);
+    let v: Value = serde_json::from_str(&out(&model.run(&lib, &args))).unwrap();
+    assert!(v["b"]["title"].as_str().unwrap().ends_with("(version 1)"), "{v}");
+    for (status, reply, says) in [
+        ("404 Not Found", r#"{"error":"model 'tiny' not found"}"#, "ollama pull tiny"),
+        ("500 Internal Server Error", r#"{"error":"out of memory"}"#, "out of memory"),
+        ("200 OK", "<html>", "not Ollama"),
+        ("302 Found\r\nLocation: http://127.0.0.1:1/", "", "Ollama"),
+        ("200 OK", r#"{"message":{"content":" "}}"#, "empty answer"),
+    ] {
+        let o = FakeModel::start(status, reply).run(&lib, &args);
+        assert!(code(&o) == 2 && errs(&o).contains(says) && out(&o).is_empty(), "{status}: {}", errs(&o));
+    }
+    let o = model.run(&lib, &["compare", "c7e01f3d-signoff", "--version", "1", "--model", "ollama:tiny", "--save"]);
+    assert_eq!((code(&o), out(&o).contains("A/B testing")), (0, true), "{}", errs(&o));
+    let kept = Database::from_path(lib.path.clone()).unwrap().get_comparisons().unwrap();
+    assert_eq!((kept.len(), kept[0].rounds.len(), kept[0].outcome.is_none()), (1, 1, true));
+    let away = FakeModel::start("200 OK", r#"{"remote_host":"https://ollama.com:443","remote_model":"big"}"#);
+    let o = away.run(&lib, &args);
+    assert!(code(&o) == 2 && errs(&o).contains("does not run on this computer"), "{}", errs(&o));
+    assert_eq!(away.got.lock().unwrap().len(), 1, "only the model's name was sent");
+    let other_computer = FakeModel { host: "192.0.2.1:11434".into(), got: Default::default() };
+    assert!(errs(&other_computer.run(&lib, &args)).contains("another computer"));
+    let nobody = FakeModel { host: "127.0.0.1:1".into(), got: Default::default() };
+    assert!(errs(&nobody.run(&lib, &args)).contains("ollama serve"), "{}", errs(&nobody.run(&lib, &args)));
+}
+
+#[test]
+fn compare_uses_any_server_with_the_openai_style_chat_api() {
+    let lib = Lib::to_write();
+    assert_eq!(code(&lib.run(&["edit", "c7e01f3d-signoff"], Some("Write a warm sign-off"))), 0);
+    let ask = |status, reply, kind: &str, more: &[&str]| {
+        let model = FakeModel::start(status, reply);
+        let url = format!("http://{}/v1", model.host);
+        let o = model.run(&lib, &[&["compare", "c7e01f3d-signoff", "--version", "1", "--model", kind, "--url", &url, "--json"], more].concat());
+        let got = model.got.lock().unwrap().clone();
+        (o, got)
+    };
+    let good = r#"{"choices":[{"message":{"role":"assistant","content":"An answer"},"finish_reason":"stop"}]}"#;
+    let kind = "api:tiny";
+    let (o, got) = ask("200 OK", good, kind, &[]);
+    let v: Value = serde_json::from_str(&out(&o)).unwrap_or_else(|_| panic!("{}", errs(&o)));
+    assert_eq!((v["model"].as_str(), v["results"][0]["a"].as_str()), (Some(kind), Some("An answer")));
+    assert!(got[0].starts_with("GET /v1/models ") && got.len() == 3 && got[1..].iter().all(|r| r.starts_with("POST /v1/chat/completions ") && r.contains("\"model\":\"tiny\"")), "{got:?}");
+    // A server that lists its models does not get the text when the one asked for is not among them.
+    let (o, got) = ask("200 OK", r#"{"data":[{"id":"tiny-2"},{"id":"big"}],"choices":[{"message":{"content":"An answer"}}]}"#, "lmstudio:tiny", &[]);
+    assert!(code(&o) == 2 && errs(&o).contains("does not have the model tiny; it has tiny-2, big") && got.len() == 1, "{} {got:?}", errs(&o));
+    // What a server does instead of answering is checked next to the code that asks it.
+}
+
+#[test]
+fn compare_sends_nothing_to_another_computer_unless_allowed() {
+    let lib = Lib::to_write();
+    assert_eq!(code(&lib.run(&["edit", "c7e01f3d-signoff"], Some("Write a warm sign-off"))), 0);
+    let args = ["compare", "c7e01f3d-signoff", "--version", "1", "--json", "--model", "api:tiny", "--url", "http://promptpro-test.invalid/v1"];
+    let o = lib.run(&args, None);
+    assert!(code(&o) == 2 && errs(&o).contains("nothing was sent") && errs(&o).contains("--allow-remote"), "{}", errs(&o));
+    let o = lib.run(&[&args[..], &["--allow-remote"]].concat(), None);
+    assert!(code(&o) == 2 && !errs(&o).contains("nothing was sent"), "{}", errs(&o));
+    let cloud = FakeModel::start("200 OK", r#"{"remote_host":"https://ollama.com:443","message":{"content":"An answer"}}"#);
+    let args = ["compare", "c7e01f3d-signoff", "--version", "1", "--json", "--model", "ollama:tiny"];
+    assert_eq!(code(&cloud.run(&lib, &args)), 2);
+    assert_eq!(code(&cloud.run(&lib, &[&args[..], &["--allow-remote"]].concat())), 0);
+}
+
+#[test]
+fn compare_uses_any_program_and_starts_none_when_the_text_holds_a_secret() {
+    let lib = Lib::to_write();
+    assert_eq!(code(&lib.run(&["edit", "c7e01f3d-signoff"], Some("Write a warm sign-off"))), 0);
+    // Prints what it is given, so each answer is the prompt that asked for it.
+    let echo = if cfg!(windows) { "program:findstr a" } else { "program:cat" };
+    let o = lib.run(&["compare", "c7e01f3d-signoff", "--version", "1", "--json", "--model", echo], None);
+    let v: Value = serde_json::from_str(&out(&o)).unwrap_or_else(|_| panic!("{}", errs(&o)));
+    assert_eq!(v["results"][0]["a"].as_str().map(str::trim), Some("Write a warm sign-off"));
+    assert_ne!(v["results"][0]["a"], v["results"][0]["b"]);
+    assert!(errs(&o).contains("up to that program"), "{}", errs(&o));
+
+    let secret = out(&lib.run(&["add"], Some("Explain ghp_abcdefghijklmnopqrstuvwxyz0123456789"))).trim().to_string();
+    let o = lib.run(&["compare", "c7e01f3d-signoff", &secret, "--json", "--model", "program:no-such-program-here"], None);
+    assert!(code(&o) == 2 && errs(&o).contains("nothing was sent") && !errs(&o).contains("no program called"), "{}", errs(&o));
+}
+
+#[test]
+fn compare_asks_before_a_paid_service_gets_anything() {
+    let lib = Lib::to_write();
+    assert_eq!(code(&lib.run(&["edit", "c7e01f3d-signoff"], Some("Write a warm sign-off"))), 0);
+    // A closed proxy, so that not even a mistake in the program could reach the service.
+    let ask = |key: &str, more: &[&str]| {
+        let args = [&["compare", "c7e01f3d-signoff", "--version", "1", "--model", "claude:big"], more].concat();
+        Command::new(BIN).args(args).env("PROMPTPRO_DB_PATH", &lib.path).env("ANTHROPIC_API_KEY", key).env("https_proxy", "http://127.0.0.1:1").env_remove("no_proxy").env_remove("NO_PROXY").stdin(Stdio::null()).output().unwrap()
+    };
+    let o = ask("sk-planted-key", &["--json"]);
+    assert_eq!((code(&o), out(&o).as_str()), (2, ""));
+    for says in ["nothing was sent", "2 requests", "Claude (api.anthropic.com)", "may charge", "--yes"] {
+        assert!(errs(&o).contains(says), "{says}: {}", errs(&o));
+    }
+    let o = ask("sk-planted-key", &["--json", "--yes"]);
+    assert!(code(&o) == 2 && errs(&o).contains("Claude did not answer"), "{}", errs(&o));
+    assert!(!errs(&o).contains("sk-planted-key"));
+    let o = ask("not a key", &["--json", "--yes"]);
+    assert!(code(&o) == 2 && errs(&o).contains("that is not a key") && !errs(&o).contains("not a key\""), "{}", errs(&o));
+}
+
+#[test]
+fn a_key_is_never_taken_as_an_argument_and_only_for_a_known_name() {
+    let lib = Lib::new();
+    for bad in [vec!["key"], vec!["key", "set"], vec!["key", "set", "openai", "sk-planted-key"], vec!["key", "set", "opnai"], vec!["key", "set", "http://me@host"], vec!["key", "set", "http://box.example"], vec!["key", "set", "box.example"], vec!["key", "remove", "box.example"], vec!["key", "show", "openai"]] {
+        let o = lib.run(&bad, Some("sk-planted-key"));
+        assert!(code(&o) == 2 && !errs(&o).contains("sk-planted-key"), "{bad:?}: {}", errs(&o));
+    }
+    let o = lib.run(&["__complete", "zsh", "compare", "a", "b", "--"], None);
+    for flag in ["--model", "--url", "--input", "--inputs", "--set", "--save", "--allow-remote", "--yes", "--json"] {
+        assert!(out(&o).lines().any(|l| l.starts_with(flag)), "{flag}: {}", out(&o));
+    }
+    let o = lib.run(&["key", "set", "openai"], Some("two words"));
+    assert!(code(&o) == 2 && !errs(&o).contains("two words"), "{}", errs(&o));
+}
+
+#[test]
+fn only_compare_can_open_a_network_connection() {
+    fn look(dir: &Path, found: &mut Vec<String>) {
+        for entry in std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()) {
+            if entry.is_dir() {
+                look(&entry, found);
+            } else if entry.extension().is_some_and(|e| e == "rs") {
+                let text = std::fs::read_to_string(&entry).unwrap();
+                if ["ureq::", "TcpStream", "UdpSocket", "TcpListener", "reqwest", "hyper::", "tokio::net", "api::http"].iter().any(|w| text.contains(w)) {
+                    found.push(entry.file_name().unwrap().to_string_lossy().into_owned());
+                }
+            }
+        }
+    }
+    let mut found = Vec::new();
+    look(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut found);
+    assert_eq!(found, ["compare.rs"]);
 }
 
 fn tool_names(reply: &Value) -> Vec<&str> {

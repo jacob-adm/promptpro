@@ -33,14 +33,14 @@ The manual is not listed claim by claim: `tests/unit/userManual.test.ts` already
 | Data lives in `com.promptpro.dev/promptpro.db` under Application Support (macOS) or `~/.local/share` (Linux) | Partial | Read from `src-tauri/src/db.rs`; the macOS path is used by `tests/macos/extension.macos.mjs`. |
 | The database is not encrypted | Verified | `src-tauri/src/db.rs` opens plain SQLite; W-90 reads the file directly with `sqlite3`. |
 | Settings shows the data folder and makes backups | Verified | W-63 |
-| The helper talks over standard input and output and opens no network ports | Partial | W-90 drives it over stdio. No networking crate in `src-tauri/Cargo.toml`; no test checks for open ports. |
+| The helper talks over standard input and output and opens no network ports | Partial | W-90 drives it over stdio. The one networking crate, `ureq`, is used only by `promptpro-cli compare` (checked by `src-tauri/tests/cli.rs`); no test checks for open ports. |
 | macOS build signed and notarized since 1.1.10; no Windows or Intel Mac build; no auto-update; not on the Chrome Web Store | Partial | `ci/macos/release.sh` signs, notarizes and checks the macOS files (`tests/unit/macRelease.test.ts`). No updater in `src-tauri/tauri.conf.json`; the build scripts in `package.json` target only `aarch64-apple-darwin` and `x86_64-unknown-linux-gnu`. Statements of absence, read from config. |
 
 ## Release notes
 
 | Claim | Rating | Evidence |
 | --- | --- | --- |
-| Offline-first | Partial | No networking crate and no `fetch` in `src/`, and the fonts ship inside the app (`@fontsource-variable`), so the window loads nothing remotely; `tests/unit/localFonts.test.ts` checks `index.html` and the stylesheets for remote addresses. No test runs the app with the network off. |
+| Offline-first | Partial | No `fetch` in `src/`, no networking code in the app or the helper (checked by `src-tauri/tests/cli.rs`), and the fonts ship inside the app (`@fontsource-variable`), so the window loads nothing remotely; `tests/unit/localFonts.test.ts` checks `index.html` and the stylesheets for remote addresses. No test runs the app with the network off. |
 | System tray | Partial | Checked by hand only (W-84). |
 | Global hotkeys | Partial | Verified on Linux: the Deck shortcut (W-53) and prompt hotkeys (W-62, W-112). On macOS checked by hand ([release checklist](../RELEASE_CHECKLIST.md)). |
 | Prompt versioning and comparison | False | Versioning is verified (W-10), but no screen compares versions: `get_version_comparison` has no caller ([commands](commands.md)). Corrected in this change. |
