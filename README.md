@@ -84,6 +84,7 @@ Every user workflow has an ID in the [workflow inventory](docs/workflows.md), an
 
 - [Manual](docs/manual/README.md): how to install PromptPro and use each part of it.
 - [Release notes](RELEASE_NOTES.md): what each version changed, how its files were built, and what was checked.
+- [Roadmap](ROADMAP.md): what is planned next, what comes later and what is being explored.
 - [Security](SECURITY.md): how PromptPro keeps your data contained, and how to report a vulnerability. The [security audit](docs/security-audit-2026-11.md) has the detail.
 - [Workflows](docs/workflows.md): every user workflow, and the test that verifies it.
 - [Architecture](docs/architecture/README.md): the layers, every backend command and its callers, and the extension's protocol. [Screen by screen](docs/architecture/exhibit.md) is a tour with the evidence behind each screen.
