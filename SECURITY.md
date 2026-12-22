@@ -30,8 +30,14 @@ native messaging helper, `promptpro-host`, over standard input and output. A com
   bank and sign-in sites, and you can add your own.
 
 The [security audit](docs/security-audit-2026-11.md) lists what was reviewed, each finding and its
-fix, and what was not covered. Release files are not signed or notarized; check a download against
-the SHA-256 sums in the [release notes](RELEASE_NOTES.md).
+fix, and what was not covered.
+
+## Checking a download
+
+Since 1.1.10, the macOS files are signed with a Developer ID certificate (team `74P86QE43S`) and
+notarized by Apple, and macOS checks this when you open the app. The Linux files and the browser
+extension zip are not signed. The [release notes](RELEASE_NOTES.md) list the SHA-256 sum of every
+file and the commands that check them.
 
 ## Reporting a vulnerability
 

@@ -142,6 +142,9 @@ No signing identity or notarization is configured, so users cannot check that a 
 
 **Fix.** Add signing and notarization to the release-quality work for each OS.
 
+**Status, December 2026.** Done for macOS: since 1.1.10 its files are signed with a Developer ID and
+notarized by Apple. The Linux files are not signed.
+
 ## Pass 2
 
 Pass 2 covered what pass 1 left out: clipboard capture, every Tauri command and SQL statement, every

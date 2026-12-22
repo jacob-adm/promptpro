@@ -34,7 +34,7 @@ The manual is not listed claim by claim: `tests/unit/userManual.test.ts` already
 | The database is not encrypted | Verified | `src-tauri/src/db.rs` opens plain SQLite; W-90 reads the file directly with `sqlite3`. |
 | Settings shows the data folder and makes backups | Verified | W-63 |
 | The helper talks over standard input and output and opens no network ports | Partial | W-90 drives it over stdio. No networking crate in `src-tauri/Cargo.toml`; no test checks for open ports. |
-| macOS build unsigned; no Windows or Intel Mac build; no auto-update; not on the Chrome Web Store | Partial | No signing or updater in `src-tauri/tauri.conf.json`; the build scripts in `package.json` target only `aarch64-apple-darwin` and `x86_64-unknown-linux-gnu`. Statements of absence, read from config. |
+| macOS build signed and notarized since 1.1.10; no Windows or Intel Mac build; no auto-update; not on the Chrome Web Store | Partial | `ci/macos/release.sh` signs, notarizes and checks the macOS files (`tests/unit/macRelease.test.ts`). No updater in `src-tauri/tauri.conf.json`; the build scripts in `package.json` target only `aarch64-apple-darwin` and `x86_64-unknown-linux-gnu`. Statements of absence, read from config. |
 
 ## Release notes
 
