@@ -89,7 +89,7 @@ export async function middle(conn, start, expression) {
   return [Math.round(start[0] + (r[0] + r[2] / 2) * SCALE), Math.round(start[1] + (r[1] + r[3] / 2) * SCALE)]
 }
 
-const ICON = [1734, 79] // PromptPro's button in the toolbar, while its side panel is closed
+export const ICON = [1734, 79] // PromptPro's button in the toolbar, while its side panel is closed
 
 /** Opens the side panel, the developer tools and their PromptPro tab, by click and key. `say` gets a text and a box for each step. */
 async function openBoth(b, tab, say) {
@@ -157,4 +157,12 @@ export async function record(file) {
     hush: end,
     stop: async () => { end(); await sleep(400); ff.stdin.write('q'); await new Promise(r => ff.on('exit', r)); writeFileSync(`${file}.json`, JSON.stringify({ length: now(), notes }, null, 1)) },
   }
+}
+
+/** Types into whatever has the focus, one key at a time. */
+export const typeText = text => execFileSync('xdotool', ['type', '--delay', '45', text])
+/** Puts the app's window in front, with its top left corner at `x0`, `y0`. */
+export function showApp(x0, y0, w, h) {
+  const id = x('search', '--name', '^PromptPro$').split('\n').filter(Boolean).pop()
+  x('windowmap', id); x('windowactivate', '--sync', id); x('windowsize', id, w, h); x('windowmove', id, x0, y0)
 }

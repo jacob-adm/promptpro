@@ -23,7 +23,7 @@ A prompt saved in the browser extension appears in the desktop app's library:
 | ![Text inspector warning about an AWS access key](docs/images/inspector.png) **Text inspector** | ![Extension side panel next to the app](docs/images/extension.png) **Browser extension** |
 | ![The Command Deck asking for a prompt's blanks before it inserts it](docs/images/deck-fill.png) **Fill in the blanks** | ![The extension's Blocked sites dialog](docs/images/blocked-sites.png) **Blocked sites in the extension** |
 
-These are captures of the real app, its native helper and the extension on macOS, run with sample prompts.
+These are captures of PromptPro 1.1.15, its native helper and the extension, run with sample prompts in a Linux container. The first picture and the browser extension picture each combine separate captures.
 
 ### For testers: what is wrong on this page?
 
