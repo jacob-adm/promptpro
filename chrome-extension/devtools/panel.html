@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>PromptPro</title>
+  <link rel="stylesheet" href="panel.css">
+</head>
+<body>
+  <header>
+    <strong>PromptPro</strong>
+    <button id="look" class="main" title="Reads the page as it is now. Nothing is loaded again.">What's wrong here?</button>
+    <button id="watch" title="Loads the page again and records its errors from the first line">Reload and watch</button>
+    <button id="again" title="Looks at the page once more and compares it with the first check" disabled>Check again</button>
+    <span id="state" role="status"></span>
+  </header>
+  <div id="ask" class="note" hidden>
+    <span>The page will load again. It sends whatever it sends when it loads, and text you typed into it may be lost.</span>
+    <button id="ask-yes" class="main">Reload and watch</button>
+    <button id="ask-no">Cancel</button>
+  </div>
+  <main>
+    <section aria-label="Likely causes">
+      <div id="result-box" hidden><h2>Since the first check</h2><ul id="result"></ul></div>
+      <h2 id="summary">Click What's wrong here? to check this page.</h2>
+      <ul id="site"></ul>
+      <details id="elsewhere-box" hidden><summary></summary><ul id="elsewhere"></ul></details>
+      <details id="minor-box" hidden><summary></summary><ul id="minor"></ul></details>
+      <p id="limits" class="quiet"></p>
+    </section>
+    <section aria-label="The prompt">
+      <h2><label for="text">Exactly what goes into the prompt</label></h2>
+      <textarea id="text" spellcheck="false"></textarea>
+      <div class="row">
+        <button id="copy" class="main" disabled>Copy</button>
+        <button id="save" disabled>Save to PromptPro</button>
+        <select id="mine" aria-label="Put it into one of my prompts"><option value="">Put it into one of my prompts</option></select>
+      </div>
+      <p class="quiet">Header and form values are left out, and keys and passwords it recognizes are removed. Read the text before you share it.</p>
+    </section>
+  </main>
+  <script src="../secret-rules.js"></script>
+  <script src="engine.js"></script>
+  <script src="page.js"></script>
+  <script src="panel.js"></script>
+</body>
+</html>

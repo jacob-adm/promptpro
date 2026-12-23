@@ -26,6 +26,29 @@ The extension lists the prompts in your desktop library, inserts them into web p
 - In the in-page picker, type to search and press Enter to insert the highlighted prompt (W-106).
 - The extension's in-page prompt picker opens in its own extension frame. The web page cannot read the prompts it lists, the variables you fill in or your clipboard text; the page receives only the text you insert (W-101).
 
+## Developer tools tab
+
+For your own sites: the **PromptPro** tab in the browser's developer tools lists what is probably wrong on the page and writes a prompt about it (W-140; in Firefox and Google Chrome, W-141). It adds to the browser's own tools and does not replace them.
+
+1. Open the developer tools (**Cmd+Option+I** on macOS, **Ctrl+Shift+I** on Linux) and choose **PromptPro**. In a narrow window it is behind the **»** button.
+2. Choose **What's wrong here?** It reads the page as it is: requests that failed or took 2 seconds or more, buttons and fields that something covers, images that did not load or are far larger than their place, a slow first answer from the server, layout jumps (Chrome only), stored items that hold broken data, storage that is nearly full, cookies the browser refuses, and files a secure page may not load. Select an element in the browser's own tools first to have it checked and described too.
+3. To include errors and scripts that keep the page from responding, choose **Reload and watch**. It asks first, because the page then sends whatever it sends when it loads. It records errors for 4 seconds after the page has loaded, and each repeated error is listed once with its count. Until it has finished, the browser's Console names PromptPro's code as the place of logged errors and warnings.
+4. Tick what belongs in the prompt and read the text on the right. **Copy** it, **Save to PromptPro** under the category Debugging, or put it into one of your own prompts: it goes where the prompt has `{{selection}}`, or after its text. Changing a tick or the chosen prompt writes the text again, over your edits.
+5. After you change the page, choose **Check again**. It repeats the first check, asking first if that means loading the page again, and compares: **Fixed** (a good answer or measurement was read, such as 500 → 200), **Gone** (an error did not come back during the 4 seconds), **Still there**, **Not seen** (the page did not send that request, or the element is not in view, so it cannot tell) or **New**. The prompt then names what is still there.
+
+- A listed cause is a lead, not a verdict: a site can behave differently for you than for others, for example when it takes you for a robot. Check it before you act on it.
+- The tab uses fixed rules. It calls no AI and sends no request; only **Reload and watch** makes the page load again.
+- Stored items and cookies are listed by name only. Header values (except the site named in Access-Control-Allow-Origin, and the file type), cookie and stored values, form values, posted values and the values in addresses are left out. Keys, passwords, mail addresses and long numbers it recognizes in messages are removed. It cannot recognize every secret, so read the text before you share it.
+- Text from the page stands in a marked block that tells the model to treat it as data. That lowers the risk that a page's text steers the model; it does not remove it.
+- Rows under **Less likely** are often meant that way: text that seems hard to read or cut off, links that something covers, controls that take no clicks, warnings, and "not signed in" answers. How something looks cannot be judged reliably from outside, so look at the page before you report one. An element you selected yourself is always judged in full.
+- What a page does on purpose is left out as far as the tab can tell: elements under a dialog or a cookie window, closed menus, slides that take turns, and bars that scrolling moves out of the way. A real fault that looks the same is left out too.
+- Rows under **Probably not this site** come from browser extensions, blockers, ads and measurement scripts, other services that a blocker seems to stop, and requests made by another site's frame or by the page before this one.
+- **Reload and watch** ends 4 seconds after the page has loaded. A request that is still waiting then is not listed; choose **What's wrong here?** later to include it.
+- Frames from other sites cannot be read. Chrome also does not record errors inside embedded frames of the same site. Firefox does not say why a request got no answer, and does not report layout jumps.
+- In Firefox, the tab can lose its connection after several page changes. It then asks you to close the developer tools and open them again.
+- Load times are compared only after the page has been loaded again. A row ends with the browser's own tool that shows more, such as Network or Performance.
+- Because of this tab, Chrome says the extension can "Read and change all your data on all websites". Chrome uses that sentence for every extension with a developer tools tab. The tab reads a page only when you use its buttons; while the developer tools are open it also notes the page's requests. Nothing leaves your computer.
+
 ## Save Selection and blocked sites
 
 - Select text on a web page, right-click it and choose **PromptPro: Save Selection as Prompt** to save it into your library under the category Saved (W-97). An open side panel shows it straight away, and shows prompts you add in the desktop app when you come back to it (W-120).
@@ -39,6 +62,7 @@ The extension lists the prompts in your desktop library, inserts them into web p
 ## Firefox
 
 - The extension also runs in Firefox 128 or later, where the side panel is Firefox's sidebar: the picker inserts your app's prompts into a page, and Save Selection saves into the app (W-122). It is not on addons.mozilla.org yet, so load it from `about:debugging` › **This Firefox** › **Load Temporary Add-on…** and pick `chrome-extension/manifest.json`. Firefox removes a temporary add-on when it quits.
+- Chrome's extensions page warns about an unrecognized manifest key, `sidebar_action`. That key is for Firefox's sidebar; Chrome ignores it.
 
 ---
 

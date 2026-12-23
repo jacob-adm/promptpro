@@ -60,7 +60,7 @@ The manual is not listed claim by claim: `tests/unit/userManual.test.ts` already
 
 | Claim | Rating | Evidence |
 | --- | --- | --- |
-| Add `{{clipboard}}` to fill a prompt with whatever you copied last, preview the result, copy it with one click | Partial | When a prompt is used from the Deck or the extension, the resolver reads the real clipboard (`src-tauri/src/resolver.rs`). The editor's Live Preview and Copy Resolved use a fixed sample (`src/components/PromptEditor.tsx`), which W-08 and W-09 assert. |
+| Add `{{clipboard}}` to fill a prompt with whatever you copied last, preview the result, copy it with one click | Partial | When a prompt is used from the Deck or the extension, the resolver reads the real clipboard (`src-tauri/src/resolver.rs`). The editor's Live Preview and Copy result use a fixed sample (`src/components/PromptEditor.tsx`), which W-08 and W-09 assert. |
 | Text and images go to the Inbox; pause; trash you can restore; turn items into prompts | Verified | W-20, W-25, W-21, W-22, W-24 |
 | Clips copied back one at a time, oldest or newest first; pins survive a restart | Verified | W-30, W-31, W-32 |
 | The extension lists and saves prompts with no setup; saved prompts appear when you switch back | Verified | W-90, W-91, W-92 |

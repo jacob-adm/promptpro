@@ -8,7 +8,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { createServer } from 'node:http'
 import { dirname, join, resolve } from 'node:path'
 import { launch, resetData, startDriver, stopDriver } from './app.mjs'
-import { EXTENSION_ID, openExtension, sleep, withPage } from './chromium.mjs'
+import { devtools, EXTENSION_ID, openExtension, sleep, withPage } from './chromium.mjs'
 import { blockedSite, clipStream, ownBlockedSites, panelFollowsSaves, commandBar, copyAndInsertFromCard, pickerAlwaysStrip, pickerByKeyboard, pickerHiddenChars, PICKER_STACKED, withoutTheApp } from './extensionFlows.mjs'
 
 before(startDriver)
@@ -129,7 +129,7 @@ test('W-90 Share prompts between the Chrome extension and the app', async () => 
 })
 
 /** Starts the app on an empty library and the extension on the Chromium profile the app registers its helper for. */
-async function withExtension(fn) {
+async function withExtension(fn, options) {
   resetData()
   const chromium = join(homedir(), '.config/chromium')
   rmSync(chromium, { recursive: true, force: true })
@@ -142,7 +142,7 @@ async function withExtension(fn) {
     for (let i = 0; i < 60; i++) {
       try { readFileSync(manifest); break } catch { await sleep(250) }
     }
-    browser = await openExtension(chromium)
+    browser = await openExtension(chromium, options)
     await fn(app, browser)
   } finally {
     await browser?.close()
@@ -423,7 +423,8 @@ test('W-106 Search the in-page picker and choose a prompt with the keyboard', as
       const names = await worker.value(`chrome.commands.getAll().then(all => all.map(c => c.name).sort())`)
       assert.deepEqual(names, ['_execute_action', 'inject_prompt'])
       const { asked, granted } = await worker.value(`chrome.permissions.getAll().then(p => ({ asked: chrome.runtime.getManifest().permissions, granted: p.permissions }))`)
-      assert.deepEqual([...granted].sort(), [...asked].sort(), 'the manifest asks for something that is not a permission')
+      // The developer tools tab (devtools_page) brings the "devtools" permission with it.
+      assert.deepEqual([...granted].sort(), [...asked, 'devtools'].sort(), 'the browser grants other permissions than the manifest asks for')
     } finally {
       worker.close()
     }
@@ -467,6 +468,51 @@ test('W-110 Add and remove your own blocked sites in the side panel, and Save Se
 
 test('W-120 The open side panel shows prompts saved by Save Selection or the desktop app, without refresh', async () => {
   await withPage(url => withExtension((app, browser) => panelFollowsSaves(browser, url, seed)))
+})
+
+test('W-140 A prompt saved from the developer tools tab is in the library, and the open side panel shows it', async () => {
+  const targets = async part => (await (await fetch('http://127.0.0.1:9333/json/list')).json()).filter(t => t.url.includes(part))
+  await withPage(url => withExtension(async (app, browser) => {
+    await listed(browser)
+    await browser.openTab(url)
+    // Every tab has its own developer tools here, the side panel's too. Their own code shows the PromptPro tab;
+    // the one that can read the web page is the one to use.
+    let panel, text = ''
+    for (let i = 0; i < 40 && !panel; i++) {
+      for (const t of await targets('devtools://')) {
+        const tools = await devtools(t.webSocketDebuggerUrl)
+        await tools.evaluate(`(async () => {
+          const inspector = (await import('./ui/legacy/legacy.js')).InspectorView.InspectorView.instance()
+          const id = inspector.tabbedPane.tabIds().find(t => /PromptPro$/.test(t))
+          if (id) await inspector.showPanel(id)
+        })()`)
+        tools.close()
+      }
+      for (const t of await targets('/devtools/panel.html')) {
+        const one = await devtools(t.webSocketDebuggerUrl)
+        await one.evaluate(`document.getElementById('look')?.click()`)
+        await sleep(700)
+        text = (await one.evaluate(`document.getElementById('text')?.value`)).result?.result?.value || ''
+        if (text.includes(url)) { panel = one; break }
+        one.close()
+      }
+      if (!panel) await sleep(250)
+    }
+    assert.ok(panel, `no PromptPro tab read ${url}; the last one wrote: ${text}`)
+    const said = async want => {
+      let state = ''
+      for (let i = 0; i < 40 && state !== want; i++) { await sleep(250); state = await panel.value(`document.getElementById('state').textContent`) }
+      assert.equal(state, want)
+    }
+    await panel.value(`document.getElementById('save').click(), 1`)
+    await said('Saved to PromptPro, in Debugging.')
+    await browser.ui.until(`[...document.querySelectorAll('.prompt-card')].some(c => c.innerText.includes('this page: '))`, 'the saved prompt in the open side panel, without pressing refresh')
+    await panel.value(`document.getElementById('save').click(), 1`)
+    await said('Already saved, in Debugging.')
+    const saved = (await listed(browser)).filter(p => p.text === text)
+    assert.deepEqual(saved.map(p => p.category), ['Debugging'])
+    panel.close()
+  }, { args: ['--no-sandbox', '--auto-open-devtools-for-tabs'] }))
 })
 
 test('W-124 Prompts saved, edited, starred and deleted while the app cannot be reached are in the library once it can', async () => {

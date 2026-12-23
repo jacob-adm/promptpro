@@ -129,7 +129,7 @@ export const PromptEditor: React.FC<PromptEditorProps> = ({
     try {
       copyText((await resolveNow()).text);
       sound.play('copy');
-      toast.success('Copied resolved preview to clipboard');
+      toast.success('Copied the filled-in prompt');
     } catch (e) {
       toast.error(`Could not resolve the prompt: ${e}`);
     }
@@ -411,7 +411,7 @@ export const PromptEditor: React.FC<PromptEditorProps> = ({
                     <span className="w-2 h-2 rounded-full bg-primary-400 animate-pulse" />
                     Variables ({preview.variables.length})
                   </span>
-                  <span className="text-[10px] text-muted">Test values update live ghost preview</span>
+                  <span className="text-[10px] text-muted">The preview below uses these values</span>
                 </div>
                 <div className="flex flex-wrap gap-2">
                   {preview.variables.map(v => (
@@ -555,18 +555,18 @@ export const PromptEditor: React.FC<PromptEditorProps> = ({
               />
             )}
 
-            {/* Live Ghost Preview Section (In-Situ Studio) */}
+            {/* The text as it will be pasted */}
             {text.trim() && (
               <div className="p-3.5 bg-canvas rounded-xl border border-border-subtle shadow-sm space-y-2">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
                     <span className="text-xs font-bold uppercase tracking-wider text-secondary">
-                      Live Resolved Ghost Preview
+                      What gets pasted
                     </span>
                     {preview.variables.filter(v => !testVariables[v]).length > 0 ? (
                       <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-400 border border-amber-500/20">
-                        {preview.variables.filter(v => !testVariables[v]).length} unresolved
+                        {preview.variables.filter(v => !testVariables[v]).length} to fill in
                       </span>
                     ) : samples.length > 0 ? (
                       <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-400 border border-amber-500/20">
@@ -574,7 +574,7 @@ export const PromptEditor: React.FC<PromptEditorProps> = ({
                       </span>
                     ) : (
                       <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                        Fully Resolved
+                        Ready
                       </span>
                     )}
                   </div>
@@ -585,13 +585,13 @@ export const PromptEditor: React.FC<PromptEditorProps> = ({
                       onClick={copyResolved}
                       className="px-2.5 py-1 rounded-lg text-xs font-medium bg-surface hover:bg-surface-elevated text-primary border border-border-subtle transition-all flex items-center gap-1"
                     >
-                      <span><Icon as={Clipboard} /> Copy Resolved</span>
+                      <span><Icon as={Clipboard} /> Copy result</span>
                     </button>
                   </Tooltip>
                 </div>
 
                 <div className="p-3 bg-surface rounded-lg border border-border-subtle font-mono text-xs text-primary max-h-36 overflow-y-auto whitespace-pre-wrap select-all">
-                  {resolved?.text || <span className="text-muted italic">Type prompt to see resolved preview...</span>}
+                  {resolved?.text || <span className="text-muted italic">Nothing to show yet</span>}
                 </div>
               </div>
             )}

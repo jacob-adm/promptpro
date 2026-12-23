@@ -2,6 +2,97 @@
 
 PromptPro is an offline-first macOS and Linux prompt manager. Its browser extension, for Chrome and other Chromium browsers and for Firefox, reads and writes the same prompt library.
 
+## v1.1.15 (2026-12-23)
+
+1.1.15 adds a PromptPro tab to the developer tools of Chrome and Firefox. For testers: it lists what is probably wrong on a page, writes the bug report as a prompt, and tells you after the next build what is fixed. It also empties the editor when you delete the prompt that is open in it. Use it instead of 1.1.14.
+
+### What's new since v1.1.14
+
+- **[Developer tools tab](docs/manual/browser-extension.md#developer-tools-tab).** On any site, **What's wrong here?** lists the likely causes of what you see: failed and slow requests, buttons that something covers, missing or far too large images, broken stored items, cookies the browser refuses, and files a security rule blocks. **Reload and watch** also records errors and scripts that keep the page from responding.
+- **The report is written for you.** Tick what belongs in it, read the text, then copy it, save it to your library or put it into one of your own prompts.
+- **Check again** compares the page with the first check after a change: fixed, gone, still there, not seen, or new.
+- **It sends nothing.** The tab uses fixed rules, calls no AI and makes no request of its own; only **Reload and watch** loads the page again, after asking. Header, form, cookie and posted values are left out, and keys and passwords it recognizes are removed. It cannot recognize every secret: read the text before you share it.
+- **A listed cause can be wrong.** On the start pages of 40 ordinary websites, 3 of 23 causes that could be judged in Chrome and 2 of 17 in Firefox were false alarms. The numbers are small, the maker of the tab judged them, and causes that depended on the test's network or could not be decided are not counted. How something looks, such as low contrast, is listed under **Less likely**.
+- **Chrome asks for a new permission.** Because of the tab, Chrome says the extension can "Read and change all your data on all websites". It uses that sentence for every extension with a developer tools tab. The [manual](docs/manual/browser-extension.md#developer-tools-tab) says when the tab reads a page.
+- **Fix: deleting the prompt that is open** left it in the editor, as if it still existed. The editor is now emptied, and the question before deleting mentions changes you have not saved.
+- **Clearer name:** the box under the editor that was called "Live resolved ghost preview" is now **What gets pasted**: the prompt with its blanks filled in.
+- **Updated libraries:** `serde_json` 1.0.157 in the app and its helper programs, which fixes three published advisories, one of them a crash on crafted JSON. Whether PromptPro could be made to crash that way was not checked. Two build tools, `cross-spawn` and `minimatch`, were updated too; they are not in the app.
+
+### Files
+
+| Platform | Files |
+| --- | --- |
+| macOS (Apple Silicon) | `PromptPro_1.1.15_aarch64.dmg`, `PromptPro_1.1.15_aarch64.app.zip`, `promptpro-host-1.1.15-macos-aarch64` |
+| Linux (x86_64) | `prompt-pro_1.1.15_amd64.deb`, `prompt-pro_1.1.15_amd64.AppImage` |
+| Browser extension | `promptpro-extension-1.1.15.zip` (Chrome: **Load unpacked**; Firefox: temporary add-on) |
+
+`promptpro-cli` is inside the app zip, the disk image and the Linux files; it is not a separate download. No Windows files are attached to this release (see Known gaps). The [install page](docs/manual/install.md) has the steps for each file.
+
+### How the files are built
+
+The v1.1.15 files were built by hand on 2026-12-23 on an Apple Silicon Mac running macOS 26.7.3, from commit `e76e068` of the development history. That history is not published: this repository's 1.1.15 commit is the tree of that commit with these release notes, the test that checks them and one changed workflow test added; none of them changes app code or what goes into a file. No hosted build exists for this release.
+
+- macOS: `ci/macos/release.sh`, which runs `npm ci` and `npm run build:macos` (Tauri CLI 1.6.3) in a clean copy of the commit, with the Developer ID Application certificate of team `74P86QE43S` and an App Store Connect API key. Tauri signs every program and the bundle with the hardened runtime and a secure timestamp, has Apple notarize the app and staples the ticket to it before it makes the disk image; the script then signs, notarizes and staples the disk image and notarizes the helper.
+- Linux: `ci/linux/release.sh`, which builds both files from the commit in a `linux/amd64` Ubuntu 22.04 container (Docker 29.10.1, emulated on the Mac) and starts each on a clean Ubuntu 22.04 before it prints their sums.
+- The extension zip is the `chrome-extension` folder of the commit.
+
+To check the files:
+
+```bash
+gh release download v1.1.15 --repo jacob-adm/promptpro && shasum -a 256 -c SHA256SUMS.txt
+```
+
+On a Mac, `spctl -a -vv -t open --context context:primary-signature PromptPro_1.1.15_aarch64.dmg` also shows that Apple notarized the disk image.
+
+| File | SHA-256 |
+| --- | --- |
+| `PromptPro_1.1.15_aarch64.dmg` | `c5e40a4633e31bf34bc598a258070dbc8a9bfb69c0b44b7f16a66cd6ad9258cc` |
+| `PromptPro_1.1.15_aarch64.app.zip` | `125c2f78e228fd93a1f23ae9433bef7eb2926c9bc294215bed490ef124fa3a7e` |
+| `promptpro-host-1.1.15-macos-aarch64` | `3d7fb48f335a43b44a49884f531bb0d2be8f85f4e213ec1f13db873d6b6cdc38` |
+| `prompt-pro_1.1.15_amd64.deb` | `3ab2439fdaf015806a8c9b8c07399d1f96418001187483cc879d3219505be4f3` |
+| `prompt-pro_1.1.15_amd64.AppImage` | `2ebfddc8a964548b5ce070d6ffc983567dea550af0f536b079ecc2f5c8fb1aab` |
+| `promptpro-extension-1.1.15.zip` | `1ec26a923b18e8d2c724c878c934a2d009d04f8b6ba366fd599e2492754d8811` |
+
+### Verification
+
+On 2026-12-23, by the gates in [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md):
+
+- `ci/linux/run.sh` on commit `e76e068` passed: 276 Rust and 543 frontend tests, and the `.deb` installed and started on a clean Ubuntu 22.04.
+- `ci/windows/run.sh` on `e76e068` passed: the Windows build compiles and its Rust tests pass under Wine; the app is not started.
+- `ci/e2e/run.sh` passed 98 of 99 workflow checks on `e76e068`. In the text inspector, a warning appeared and moved a button at the moment the test clicked it. The test now waits for the warning. With only that change, commit `a240eb4` passed 99 of 99, none retried.
+- `ci/macos/run.sh` on `a240eb4` passed 31 of 31 checks on the real macOS app, on the first run.
+
+The developer tools tab is checked on pages with one planted fault each and on sound pages, in Chromium on Linux (W-140) and in Firefox and Google Chrome on macOS (W-141). The pages were written together with the tab's rules, so they say little about other websites; the 40 ordinary sites above do.
+
+Gatekeeper (`spctl`) accepts the app unpacked from the release zip and the release disk image, each as `source=Notarized Developer ID`, and `xcrun stapler validate` passes on both. Apple's notary service accepted the app, the disk image and the helper. `promptpro-cli` inside the zipped app reports 1.1.15.
+
+### Checked on
+
+- macOS 26.7.3, Apple Silicon, 2026-12-23: the automated gates and the signature checks above.
+- Ubuntu 22.04 (in a container with a virtual display), 2026-12-23: the automated gates above. The x86_64 release files, emulated: the `.deb` installed with `apt` and started; the AppImage's contents, unpacked from the release file, started next to a desktop's font and graphics libraries.
+- The hand checks in sections 2 to 4 of the release checklist were not run for 1.1.15, and the release's download had not been opened by hand when these notes were written.
+
+### Known gaps
+
+- **The developer tools tab, limits:** frames from other sites cannot be read. Chrome does not record errors inside embedded frames of the same site. Firefox does not say why a request got no answer and does not report layout jumps, and there the tab can lose its connection after several page changes. A button that is covered only for a moment, or a control without a size of its own, can be listed wrongly.
+- **The developer tools tab, not tried:** Brave and Edge, and Chrome or Firefox on a real Linux desktop.
+- **`parse5`,** used only by the tests, has a published advisory; the fix needs a larger update of the test tools.
+- **Comparing on models not tried for real:** llama.cpp, Jan and vLLM, and every paid service except OpenRouter, were tested only against a stand-in. The real services were reached with an invalid key, and each refused it.
+- **Keys** were saved, replaced and removed for real in the macOS keychain only, not on Linux or Windows.
+- **Picking after inputs from a pipe** was tried by hand on macOS only and has no automated test.
+- **An answer can give its prompt away,** for example by its length or language, even though the prompt is not named.
+- **Signing, checked by hand:** whether `promptpro-cli` started from a terminal runs before the downloaded app has been opened once was not checked; the manual still says to open the app first.
+- **The command line program** has not been run on Linux outside a container, and not on Windows. Over MCP, the prompts were checked with test clients and in Claude Code; not in each app the manual names.
+- **Hand checks not run for 1.1.15:** on macOS, inserting with Accessibility allowed in an installed copy (W-52), the Deck's shortcut over another app, a prompt hotkey with blanks, the rest of the menu bar menu (W-84) and opening a prompt in an external editor (W-12); on Linux, inserting into another app (W-52), the tray menu (W-84) and the external editor (W-12); the extension's keyboard commands (W-107); Brave and Edge.
+- **Tooltips** outside the prompt editor were checked by unit tests and the end-to-end workflows, not looked at by hand.
+- **Pausing at the moment a filter is saved:** a pause from the menu in the instant the Inbox is saving a filter can still be undone by that save.
+- **Restoring a backup** was not tried on macOS, and undoing a restore has no test.
+- **Menu bar icon on a light menu bar** was not looked at; a template image follows the menu bar's colour.
+- **Linux:** the files have not been run on a real x86_64 computer or in a desktop session (X11 or Wayland), only emulated in containers. The `.AppImage` was not executed as a file: its contents were unpacked from it and started. An AppImage relies on the font and graphics libraries of a desktop system, and on FUSE to run directly. The Linux files are not signed; check them against the sums above.
+- **Windows:** no Windows files. The app compiles for Windows and its Rust tests pass under Wine, but it has never been started on Windows.
+- **Firefox:** temporary add-on only until a signed listing exists. Chrome: not on the Chrome Web Store.
+- No auto-update, and no Intel macOS build.
+
 ## v1.1.14 (2026-12-22)
 
 1.1.14 compares two prompts on a real model, local or paid, and tells you whether the difference could be chance. It also brings history, restore, export, import and Tab completion to the command line. The browser extension has a new version number and no other change. Use it instead of 1.1.13.

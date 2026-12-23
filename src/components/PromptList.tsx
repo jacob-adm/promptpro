@@ -8,6 +8,7 @@ import { copyText } from '../utils/clipboard';
 import { Clipboard, Folder, Star, Timer, X, Zap } from 'lucide-react';
 import { Icon } from './Icon';
 import { ask } from '../utils/ask';
+import { loadDraft } from '../utils/drafts';
 import { Tooltip } from './Tooltip';
 import { DeletedPrompts } from './DeletedPrompts';
 
@@ -26,12 +27,14 @@ interface PromptListProps {
   onPromptSelect: (promptId: string) => void;
   selectedPromptId?: string;
   onCreateNew?: () => void;
+  onPromptDeleted?: (promptId: string) => void;
 }
 
 export const PromptList: React.FC<PromptListProps> = ({
   onPromptSelect,
   selectedPromptId,
   onCreateNew,
+  onPromptDeleted,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedRootCategory, setSelectedRootCategory] = useState('All');
@@ -181,9 +184,14 @@ export const PromptList: React.FC<PromptListProps> = ({
 
   const handleDelete = async (e: React.MouseEvent, id: string) => {
     e.stopPropagation();
-    if (!(await ask('Delete this prompt? You can restore it from Recently deleted for 30 days.'))) return;
+    // Edits that were not saved stay stored with the prompt, and come back when it is restored and opened.
+    const question = loadDraft(id)
+      ? 'Delete this prompt? It has unsaved changes. You can restore it from Recently deleted for 30 days, and your changes come back when you open it.'
+      : 'Delete this prompt? You can restore it from Recently deleted for 30 days.';
+    if (!(await ask(question))) return;
     try {
       await deletePrompt(id);
+      onPromptDeleted?.(id);
       toast.success('Prompt deleted');
     } catch {
       // promptStore already reported the failure; the prompt stays listed.

@@ -10,7 +10,7 @@
 
 ## Restore a deleted prompt
 
-Prompts you delete are kept for 30 days in **Recently deleted**, under the prompt list. It appears once there is something in it. Click **Restore** to put a prompt back with its category, favorite mark, version history, libraries and hotkey (W-132). This also works for prompts deleted in the browser extension or by removing a synced file.
+Prompts you delete are kept for 30 days in **Recently deleted**, under the prompt list. It appears once there is something in it. Click **Restore** to put a prompt back with its category, favorite mark, version history, libraries and hotkey (W-132). This also works for prompts deleted in the browser extension or by removing a synced file. If the prompt you delete is open in the editor, the editor is emptied; changes you had not saved come back when you restore the prompt and open it.
 
 - If the prompt's context was deleted, it comes back in **Default Context**. If another prompt uses its hotkey now, it comes back without one.
 - **Delete permanently** removes one prompt for good, and **Empty** removes all of them. Backups made earlier still hold them.
@@ -31,8 +31,8 @@ To rename a context, click its pencil button or double-click its name, type the 
 ## Clipboard placeholders
 
 - Write `{{clipboard}}` in a prompt and click **Live Preview** to see it filled with what is on your clipboard (W-08).
-- Click **Copy Resolved** to copy the filled-in prompt (W-09).
-- The preview and **Copy Resolved** use the same engine that inserts the prompt, so they give the text that will be inserted. A value typed in **Test [CLIPBOARD]** or **Test [SELECTION]** replaces the real one in the preview only, and the preview then says it uses a test value. Files named by `{{file:...}}` are shown by name, not read.
+- Click **Copy result** to copy the filled-in prompt (W-09).
+- The preview and **Copy result** use the same engine that inserts the prompt, so they give the text that will be inserted. A value typed in **Test [CLIPBOARD]** or **Test [SELECTION]** replaces the real one in the preview only, and the preview then says it uses a test value. Files named by `{{file:...}}` are shown by name, not read.
 - On a prompt card, **Copy, filled in** copies the prompt filled in as the Command Deck would, except that it does not ask for blanks: a blank with no default is copied as written; **Copy raw template** (`{ }`) copies it as written.
 
 ## Version history

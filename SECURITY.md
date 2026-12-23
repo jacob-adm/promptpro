@@ -36,8 +36,12 @@ native messaging helper, `promptpro-host`, over standard input and output. A com
   asks again when it changes. An import allows nothing.
 - **Hidden characters are shown.** Before text with invisible characters is inserted, PromptPro
   marks each one and lets you strip them.
-- **Sign-in and bank sites are left alone.** The extension saves nothing from password manager,
+- **Sign-in and bank sites are left alone.** Save Selection saves nothing from password manager,
   bank and sign-in sites, and you can add your own.
+- **The developer tools tab reads pages only for you.** On any site where you open it, it reads the
+  page when you use its buttons and, while the developer tools are open, notes the page's requests.
+  It sends nothing. Header, form and posted values are left out of the text, and secrets it
+  recognizes are removed.
 
 The [security audit](docs/security-audit-2026-11.md) lists what was reviewed, each finding and its
 fix, and what was not covered.

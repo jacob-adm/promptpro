@@ -6,7 +6,7 @@ Keep the prompts you reuse in one library on your own computer, and put any of t
 
 PromptPro is a desktop app for macOS and Linux, with a browser extension for Chrome, other Chromium browsers and Firefox that reads and writes the same library. Prompts, clipboard history and settings stay in a local database. There is no account, and the app opens no network connection. Prompts leave your computer only if you send them to a model elsewhere from the command line.
 
-Status: 1.1.14. It runs on macOS (Apple Silicon) and Linux (x86_64); there is no Windows or Intel Mac build. The macOS build is signed with a Developer ID and notarized by Apple, and the Linux files have so far been run only in containers. The [release notes](RELEASE_NOTES.md) list what was checked, on what, and every known gap.
+Status: 1.1.15. It runs on macOS (Apple Silicon) and Linux (x86_64); there is no Windows or Intel Mac build. The macOS build is signed with a Developer ID and notarized by Apple, and the Linux files have so far been run only in containers. The [release notes](RELEASE_NOTES.md) list what was checked, on what, and every known gap.
 
 ![PromptPro: the prompt library, the browser extension side panel and the command palette](docs/images/hero.png)
 
@@ -25,6 +25,18 @@ A prompt saved in the browser extension appears in the desktop app's library:
 
 These are captures of the real app, its native helper and the extension on macOS, run with sample prompts.
 
+### For testers: what is wrong on this page?
+
+The extension adds a **PromptPro** tab to the developer tools of Chrome and Firefox. One click lists the likely causes of what you see, with the failed request, the covered button or the missing image, and writes the bug report as a prompt.
+
+![The PromptPro tab in Chrome's developer tools lists a failed payment request, a covered button and a missing image](docs/images/devtools-causes.png)
+
+After a new build, **Check again** says what is fixed and what is still there:
+
+![After a new build, two faults are marked Fixed and one Still there](docs/images/devtools-check-again.png)
+
+Short videos, recorded from the real extension on a demo shop: [find the fault](https://github.com/jacob-adm/promptpro/releases/download/v1.1.15/promptpro-devtools-find-chrome.mp4), [report it](https://github.com/jacob-adm/promptpro/releases/download/v1.1.15/promptpro-devtools-hand-chrome.mp4), [prove it is fixed](https://github.com/jacob-adm/promptpro/releases/download/v1.1.15/promptpro-devtools-prove-chrome.mp4), and the same in Firefox: [find](https://github.com/jacob-adm/promptpro/releases/download/v1.1.15/promptpro-devtools-find-firefox.mp4), [report](https://github.com/jacob-adm/promptpro/releases/download/v1.1.15/promptpro-devtools-hand-firefox.mp4), [prove](https://github.com/jacob-adm/promptpro/releases/download/v1.1.15/promptpro-devtools-prove-firefox.mp4).
+
 ## What it does
 
 - **Prompt library.** Create prompts, sort them into categories and contexts, mark favorites, search by text, and keep a version history you can restore from. Prompts can contain placeholders such as `{{clipboard}}`.
@@ -34,7 +46,8 @@ These are captures of the real app, its native helper and the extension on macOS
 - **Command Deck and palette.** Find a prompt by typing and copy it; press Cmd+K (macOS) or Ctrl+K (Linux) to run any command, and give prompts their own hotkeys. A prompt with blanks such as `{{topic}}` asks for them first.
 - **Command line.** `promptpro-cli` lists, shows and fills your prompts in a terminal or a script, checks text for secrets, and offers the same to AI agents over MCP. In Claude Code and other MCP apps that show prompts as commands, each of your prompts is a slash command, with its blanks as arguments. It can also add, edit, favourite and delete prompts, undo that, and export and import the library. It can [compare two prompts on a real model](docs/manual/command-line.md#compare-two-prompts-on-a-model), local or a paid service with your own key, without showing you which prompt wrote which answer until you have picked. The MCP server only reads, unless you start it with write access. See [Command line](docs/manual/command-line.md#use-it-from-an-agent).
 - **Libraries and A/B testing.** Group prompts into libraries, and run experiments that compare prompt variants.
-- **Browser extension.** The side panel lists the prompts in your desktop library and saves new ones into it. It saves nothing from password managers, banks or sign-in sites, and you can add your own sites to that list. PromptPro registers the extension's helper when it starts, so there is no setup step.
+- **Developer tools tab.** On any site, find what is probably wrong on the page, hand it to a model or a ticket as a prompt, and confirm the repair with **Check again**. It uses fixed rules: it calls no AI and sends no request of its own. A listed cause is a lead, not a verdict. See [Developer tools tab](docs/manual/browser-extension.md#developer-tools-tab).
+- **Browser extension.** The side panel lists the prompts in your desktop library and saves new ones into it. Save Selection saves nothing from password managers, banks or sign-in sites, and you can add your own sites to that list. PromptPro registers the extension's helper when it starts, so there is no setup step.
 
 ## Requirements
 

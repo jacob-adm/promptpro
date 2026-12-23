@@ -56,6 +56,8 @@ test('W-41 Transform text (sort, dedupe, JSON, URL encode)', async () => {
     await app.replace(TEXT, 'a b&c=d')
     await app.clickButton('URL Encode')
     await app.seeValue(TEXT, 'a%20b%26c%3Dd')
+    // The encoded text resembles a password, and the warning about it moves the buttons down.
+    await app.seeText('This text looks like it contains a secret')
     await app.clickButton('URL Decode')
     await app.seeValue(TEXT, 'a b&c=d')
   } finally {

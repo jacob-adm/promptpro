@@ -209,7 +209,7 @@ test('W-07 Create a context and save a prompt in it', async () => {
   }
 })
 
-// The preview and Copy Resolved use what is really on the clipboard, as inserting does.
+// The preview and Copy result use what is really on the clipboard, as inserting does.
 test('W-08 Preview a prompt with {{clipboard}} filled in', async () => {
   resetData()
   const clip = `Standup notes ${Date.now()}`
@@ -233,7 +233,7 @@ test('W-09 Copy the resolved prompt to the clipboard', async () => {
   try {
     await app.clickButton('New')
     await app.fill('#prompt-main-textarea', 'Summarise: {{clipboard}}')
-    await app.clickButton('Copy Resolved') // under the editor, beside the resolved preview
+    await app.clickButton('Copy result') // under the editor, beside the preview
     await app.step('clipboard holds the resolved prompt', async () => {
       for (let i = 0; i < 25; i++) {
         if (readClipboard() === `Summarise: ${clip}`) return
@@ -392,6 +392,7 @@ test('W-132 Restore a deleted prompt with its history, or delete it permanently'
 
     await answerDialog('OK', () => app.clickInCard(second, 'Delete this prompt'))
     await noCard(app, second)
+    await app.waitFor('an empty editor', `return document.querySelector('#prompt-main-textarea')?.value === ''`) // the prompt was open in it
     await app.clickText('Recently deleted (1)')
     await answerDialog('Cancel', () => app.clickButton('Delete permanently'))
     await app.seeText('Kept for 30 days') // the heading is shown in capitals

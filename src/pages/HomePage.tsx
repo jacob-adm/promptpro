@@ -11,6 +11,9 @@ const WIDE = '(min-width: 1024px)';
 /** Prompts page: contexts, the prompt list and the editor. Clips live on the Inbox and Clip queue pages. */
 export const HomePage: React.FC = () => {
   const [selectedPromptId, setSelectedPromptId] = useState<string | undefined>();
+  // Deleting waits for an answer, and another prompt may be open by then.
+  const selectedRef = useRef(selectedPromptId);
+  selectedRef.current = selectedPromptId;
   // A new key gives a blank editor: after saving, and on New even when no prompt was selected.
   const [editorKey, setEditorKey] = useState(0);
   const freshEditor = () => {
@@ -59,6 +62,7 @@ export const HomePage: React.FC = () => {
               onPromptSelect={handleSelectPrompt}
               selectedPromptId={selectedPromptId}
               onCreateNew={handleCreateNew}
+              onPromptDeleted={id => { if (id === selectedRef.current) freshEditor(); }}
             />
           </div>
         </div>

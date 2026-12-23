@@ -135,7 +135,7 @@ export const SHOTS = [
     notes: [
       { at: { css: '#prompt-notes' }, title: 'Checkpoint note', text: 'An optional note, saved with the next checkpoint.' },
       { at: { css: '[data-testid="editor-column"] details.text-sm' }, title: 'History', text: 'The saved versions of this prompt. Restore puts one back in the editor.' },
-      { at: { text: 'Copy Resolved', closest: '.space-y-2' }, title: 'Live preview', text: 'The prompt filled in as it will be inserted. Copy Resolved copies that text.' },
+      { at: { text: 'Copy result', closest: '.space-y-2' }, title: 'Live preview', text: 'The prompt filled in as it will be inserted. Copy result copies that text.' },
       { at: { text: 'Update Prompt' }, title: 'Update Prompt', text: 'Saves your changes, including a version you restored.' },
       { at: { text: 'Checkpoint Version' }, title: 'Checkpoint Version', text: 'Saves the text as it is now as a version, with the note above.' },
     ],

@@ -121,7 +121,11 @@ Both runs also check the Privacy page's two facts on the running app (`privacy.e
 | W-137 | Command line | Press Tab in a terminal to finish a command, a prompt name, a blank or one of its choices | verified | tests/e2e-app/cli.e2e.mjs |
 | W-138 | Command line | Compare two prompts on a model in a terminal: pick answers without being told which prompt wrote them, and get a result | verified | tests/e2e-app/cli.e2e.mjs |
 | W-139 | A/B testing | Pick the answers of a saved comparison without being told which prompt wrote them, across a restart, and get a result | verified | tests/e2e-app/abtest.e2e.mjs |
+| W-140 | Extension | In Chromium's developer tools, find what is wrong on a page, copy a prompt about it, and check the page again after a change | verified | tests/e2e-app/devtools.e2e.mjs |
+| W-141 | Extension | The same in the developer tools of Firefox and Google Chrome on macOS | verified | tests/macos/devtools.macos.mjs |
 
 W-64: the real-app test sets the folder through the same command the folder dialog calls. Picking the folder in GTK's Select Folder dialog is checked by hand, because that dialog takes no input under Xvfb.
+
+W-140 and W-141: a small driver clicks the tab's buttons from inside the extension's DevTools page, because browsers offer no way to open an extension's tab from outside; W-140 also opens the real tab through Chromium's own DevTools code. The test pages and the rules were written together, so real sites can be harder. The test copy of the extension cannot reach the app. Saving from the tab into the app's library, with the open side panel showing the prompt, is checked in Chromium on Linux (`tests/e2e-app/extension.e2e.mjs`).
 
 W-93 to W-97: the tests send the side panel's own messages to the extension's background worker in Playwright's Chromium, against the real app and helper. W-96 inserts into a local web page's text box. W-97, W-109 and W-110 run the function the right-click menu item runs, with the selection and page address Chromium would pass (W-109 gives a bank's address, so no bank site is visited); opening Chromium's context menu and choosing the item is checked by hand, because a browser's own menus cannot be opened or clicked over the DevTools protocol.
