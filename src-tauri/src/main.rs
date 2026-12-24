@@ -734,6 +734,7 @@ fn main() {
             deck::preview_prompt,
             deck::preview_template,
             deck::copy_prompt,
+            deck::set_clip_queue,
             deck::get_always_strip,
             deck::set_always_strip,
             deck::prompt_permission,

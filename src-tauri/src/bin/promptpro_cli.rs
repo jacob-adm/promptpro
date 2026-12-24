@@ -8,7 +8,7 @@ use promptpro_lib::db::{compute_diff, Database, DeletedPrompt, DiffLineType, Pro
 use promptpro_lib::{comparison, completion, transfer};
 use promptpro_lib::permissions;
 use promptpro_lib::resolver::{
-    extract_variable_specs, is_sensitive_clipboard, needs_clipboard, parse_variable_spec, preview_template_context, secret_findings, VariableSpec,
+    extract_variable_specs, is_sensitive_clipboard, needs_clipboard, parse_variable_spec, preview_with_clips, secret_findings, VariableSpec,
 };
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -37,9 +37,10 @@ Commands:
   list [--category NAME] [--search TEXT] [--favorites]
                          List the prompts in your library
   show <prompt>          Print a prompt and its blanks
-  use <prompt> [--set NAME=VALUE]... [--clipboard]
+  use <prompt> [--set NAME=VALUE]... [--clip FILE]... [--clipboard]
                          Fill a prompt's blanks and print the result.
                          Text piped in is used as the clipboard and selection.
+                         Each --clip FILE fills the next [POPCLIP], in order.
   inspect [FILE | -]     Check text for secrets with PromptPro's rules.
                          Exits 1 when something looks like a secret.
   add [FILE | -] [--category NAME] [--favorite]
@@ -304,12 +305,24 @@ fn op_use(
     reference: &str,
     values: &HashMap<String, String>,
     clipboard: Option<String>,
+    clips: &[String],
 ) -> Result<Value, CliError> {
     let prompts = db.get_prompts()?;
-    fill(db, find_prompt(&prompts, reference)?, values, clipboard)
+    fill(db, find_prompt(&prompts, reference)?, values, clipboard, clips)
 }
 
-fn fill(db: &Database, p: &Prompt, values: &HashMap<String, String>, clipboard: Option<String>) -> Result<Value, CliError> {
+/// The start of the message for too few clips; each way in adds how to give them.
+const TOO_FEW_CLIPS: &str = "this prompt takes";
+
+/// Whether the prompt uses the clipboard or selection besides its [POPCLIP] codes, which can take clips instead.
+fn needs_text(text: &str) -> bool {
+    static POP: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let pop = POP.get_or_init(|| regex::Regex::new(r"(?i)\[POPCLIP\]|\{\{\s*popclip\b[^{}]*\}\}").expect("pop pattern compiles"));
+    uses_clipboard(&pop.replace_all(text, ""))
+}
+
+/// Fills a prompt. Its [POPCLIP] codes take `clips` in order or, when none are given, the clipboard text as one clip.
+fn fill(db: &Database, p: &Prompt, values: &HashMap<String, String>, clipboard: Option<String>, clips: &[String]) -> Result<Value, CliError> {
     let specs = blanks(&p.text);
     let names: Vec<&str> = specs.iter().map(|s| s.name.as_str()).collect();
     let mut unknown: Vec<&String> = values.keys().filter(|k| !names.contains(&k.as_str())).collect();
@@ -344,14 +357,26 @@ fn fill(db: &Database, p: &Prompt, values: &HashMap<String, String>, clipboard: 
         let each = if missing.len() == 1 { "it" } else { "each" };
         return err(format!("missing a value for {}. Give {} with {}", missing.join(", "), each, hint.join(" ")));
     }
-    if uses_clipboard(&p.text) && clipboard.is_none() {
+    if needs_text(&p.text) && clipboard.is_none() {
         return err("this prompt uses the clipboard or selection: pipe the text in, or add --clipboard");
     }
+    // Piped text also counts as one clip, whether or not the prompt pops it.
+    let clipboard_is_the_clip = clips.is_empty();
+    let clips = if clipboard_is_the_clip { clipboard.as_slice() } else { clips }.to_vec();
     // The clipboard text is always given, even when empty: with none, the app's resolver would
     // read the system clipboard itself.
     let clip = clipboard.unwrap_or_default();
     let queue = [clip.clone()];
-    let res = preview_template_context(&p.text, &values, Some(&clip), Some(&queue), Some(db), None, None, None);
+    let res = preview_with_clips(&p.text, &values, Some(&clip), Some(&queue), &clips, Some(db));
+    if res.popped.len() < res.clips_needed {
+        let had = res.popped.len();
+        let takes = if res.clips_needed == 1 { "a clip".to_string() } else { format!("{} clips", res.clips_needed) };
+        let given = match had { 0 => "none was".to_string(), 1 => "1 was".to_string(), n => format!("{n} were") };
+        return err(format!("{TOO_FEW_CLIPS} {takes}, and {given} given"));
+    }
+    if clips.len() > res.popped.len() && !clipboard_is_the_clip {
+        return err(format!("{} clips were given, and the prompt takes {}: it has one [POPCLIP] for each clip it takes", clips.len(), res.popped.len()));
+    }
     if let Some(token) = res.bad_dates.first() {
         return err(format!("{} has a date format that does not exist; correct it in the prompt, for example [DATE FORMAT=\"YYYY-MM-DD\"]", token));
     }
@@ -741,6 +766,7 @@ fn cmd_use(args: &[String]) -> Result<i32, CliError> {
     let reference = one_reference(&a.rest, "use")?;
     let mut values = HashMap::new();
     let mut from_clipboard = false;
+    let mut clip_files: Vec<String> = Vec::new();
     let mut i = 1;
     while i < a.rest.len() {
         match a.rest[i].as_str() {
@@ -751,6 +777,7 @@ fn cmd_use(args: &[String]) -> Result<i32, CliError> {
                     return err(format!("{} is given twice with --set; give it once", k.trim()));
                 }
             }
+            "--clip" => clip_files.push(take_value(&a.rest, &mut i, "--clip")?),
             "--clipboard" => from_clipboard = true,
             other => return err(format!("use does not take {}; put words with spaces in quotes", other)),
         }
@@ -759,14 +786,22 @@ fn cmd_use(args: &[String]) -> Result<i32, CliError> {
     let db = open_library()?;
     // stdin is read only when the prompt needs it, so a script whose stdin stays open does not hang.
     let shown = op_show(&db, &reference)?;
-    let needs = shown["uses_clipboard"].as_bool() == Some(true);
-    let piped = !io::stdin().is_terminal();
+    if clip_files.iter().filter(|f| *f == "-").count() > 1 {
+        return err("standard input can be read only once");
+    }
+    // As with piped text, one final line break is dropped.
+    let clips = clip_files.iter().map(|f| Ok(drop_final_line_break(read_text(Some(f), MAX_INPUT)?))).collect::<Result<Vec<_>, CliError>>()?;
+    let text = shown["text"].as_str().unwrap_or("");
+    let needs = if clips.is_empty() { uses_clipboard(text) } else { needs_text(text) };
+    let piped = !clip_files.iter().any(|f| f == "-") && !io::stdin().is_terminal();
     let system_clipboard = || match arboard::Clipboard::new().and_then(|mut c| c.get_text()) {
         Err(arboard::Error::ContentNotAvailable) => Ok(String::new()),
         r => r.map_err(|e| CliError(format!("cannot read the clipboard: {}", e))),
     };
     let clipboard = pick_clipboard(needs, from_clipboard, piped, read_stdin, text_waiting_on_stdin, system_clipboard)?;
-    let v = op_use(&db, &reference, &values, clipboard)?;
+    let v = op_use(&db, &reference, &values, clipboard, &clips).map_err(|CliError(m)| {
+        CliError(if m.starts_with(TOO_FEW_CLIPS) { format!("{m}. Give each with --clip FILE, in order") } else { m })
+    })?;
     if a.json {
         emit(&v)?;
     } else {
@@ -1282,8 +1317,8 @@ fn cmd_compare(args: &[String]) -> Result<i32, CliError> {
         for p in [&first, &second] {
             let has: Vec<String> = blanks(&p.text).into_iter().map(|s| s.name).collect();
             let its: HashMap<String, String> = values.iter().filter(|(k, _)| has.contains(k)).map(|(k, v)| (k.clone(), v.clone())).collect();
-            let v = match fill(&db, p, &its, input.clone()) {
-                Err(CliError(m)) if m.contains("uses the clipboard") => return err(format!("{} uses the clipboard; give each input with --input FILE, or many with --inputs FILE", name(p))),
+            let v = match fill(&db, p, &its, input.clone(), &[]) {
+                Err(CliError(m)) if m.contains("uses the clipboard") || input.is_none() && m.starts_with(TOO_FEW_CLIPS) => return err(format!("{} uses the clipboard; give each input with --input FILE, or many with --inputs FILE", name(p))),
                 other => other?,
             };
             let kinds: Vec<&str> = v["secret_kinds"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
@@ -1490,7 +1525,7 @@ fn positionals(args: &[String]) -> Vec<&String> {
     let mut found = Vec::new();
     let mut rest = args.iter();
     while let Some(a) = rest.next() {
-        if ["--category", "--search", "--set", "--show", "--diff", "--model", "--url", "--input", "--inputs", "--version"].contains(&a.as_str()) {
+        if ["--category", "--search", "--set", "--show", "--diff", "--model", "--url", "--input", "--inputs", "--version", "--clip"].contains(&a.as_str()) {
             rest.next();
         } else if !a.starts_with("--") {
             found.push(a);
@@ -1503,6 +1538,9 @@ fn wants_file(words: &[String]) -> bool {
     let [cmd, before @ .., now] = words else { return false };
     let given = positionals(before).len();
     if cmd == "compare" && before.last().is_some_and(|p| p == "--input" || p == "--inputs") {
+        return true;
+    }
+    if cmd == "use" && before.last().is_some_and(|p| p == "--clip") {
         return true;
     }
     let value_next = before.last().is_some_and(|p| ["--category", "--search"].contains(&p.as_str()));
@@ -1621,7 +1659,7 @@ fn offers(words: &[String]) -> Result<Option<Vec<(String, String)>>, CliError> {
     if HELP_COMMANDS.contains(&cmd) && !["mcp", "completion"].contains(&cmd) {
         flags.push("--json".into());
     }
-    flags.retain(|f| f == "--set" || f == "--input" || !args.contains(f));
+    flags.retain(|f| f == "--set" || f == "--input" || f == "--clip" || !args.contains(f));
     Ok(bare(flags))
 }
 
@@ -1733,7 +1771,8 @@ fn mcp_tools(allow_write: bool) -> Value {
             "inputSchema": { "type": "object", "properties": {
                 "prompt": { "type": "string", "description": "The prompt's id, the start of its id, or words from its first line" },
                 "values": { "type": "object", "additionalProperties": { "type": "string" }, "description": "A value for each blank, by name" },
-                "clipboard": { "type": "string", "description": "Text for the prompt's clipboard and selection" }
+                "clipboard": { "type": "string", "description": "Text for the prompt's clipboard and selection" },
+                "clips": { "type": "array", "items": { "type": "string" }, "description": "Texts for the prompt's [POPCLIP] codes, in order" }
             }, "required": ["prompt"], "additionalProperties": false }
         },
         {
@@ -1802,12 +1841,18 @@ fn mcp_call(name: &str, args: &Value, session: &mut Session) -> Result<Value, Cl
             if clipboard.as_ref().is_some_and(|c| c.len() > MAX_INPUT) {
                 return err(format!("clipboard is larger than {}", size(MAX_INPUT)));
             }
+            let clips: Vec<String> = args.get("clips").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect();
+            if clips.iter().map(String::len).sum::<usize>() > MAX_INPUT {
+                return err(format!("clips are larger than {}", size(MAX_INPUT)));
+            }
             let db = open_library()?;
             // op_use's own message is for the terminal (pipe text or --clipboard); a tool caller passes an argument.
-            if clipboard.is_none() && op_show(&db, &reference)?["uses_clipboard"].as_bool() == Some(true) {
+            if clipboard.is_none() && needs_text(op_show(&db, &reference)?["text"].as_str().unwrap_or("")) {
                 return err("this prompt uses the clipboard or selection: pass its text in the clipboard argument");
             }
-            op_use(&db, &reference, &values, clipboard)
+            op_use(&db, &reference, &values, clipboard, &clips).map_err(|CliError(m)| {
+                CliError(if m.starts_with(TOO_FEW_CLIPS) { format!("{m}. Pass them in the clips argument, in order") } else { m })
+            })
         }
         "inspect_text" => {
             let text = str_arg(args, "text").ok_or_else(|| CliError("text is required".into()))?;
@@ -1917,7 +1962,7 @@ fn op_get_prompt(db: &Database, name: &str, args: &Value) -> Result<Value, CliEr
     if uses_clipboard(&p.text) && clipboard.is_none() {
         return err("this prompt uses the clipboard or selection: give its text in the clipboard argument");
     }
-    let filled = op_use(db, &p.id, &values, clipboard)?;
+    let filled = op_use(db, &p.id, &values, clipboard, &[])?;
     Ok(json!({
         "description": title(p),
         "messages": [{ "role": "user", "content": { "type": "text", "text": filled["text"] } }]
@@ -1940,6 +1985,7 @@ fn check_arguments(tool: &str, args: &Value) -> Result<(), String> {
             None => return Err(format!("{tool} does not take {name}")),
             Some("string") if !value.is_string() => return Err(format!("{name} must be text")),
             Some("boolean") if !value.is_boolean() => return Err(format!("{name} must be true or false")),
+            Some("array") if !value.as_array().is_some_and(|a| a.iter().all(Value::is_string)) => return Err(format!("{name} must be a list of texts")),
             Some("object") => {
                 let members = value.as_object().ok_or(format!("{name} must be an object"))?;
                 if let Some((key, _)) = members.iter().find(|(_, v)| !v.is_string()) {
@@ -2279,10 +2325,28 @@ mod tests {
     fn a_bad_date_format_fails_that_use_and_names_the_format() {
         let (_d, db) = library();
         op_add(&db, r#"Report for [DATE FORMAT="%Q"]"#.into(), None, false).unwrap();
-        let e = op_use(&db, "report", &HashMap::new(), None).unwrap_err().0;
+        let e = op_use(&db, "report", &HashMap::new(), None, &[]).unwrap_err().0;
         assert!(e.contains(r#"[DATE FORMAT="%Q"]"#), "{e}");
         let name = prompt_names(&db.get_prompts().unwrap()).remove(0);
         assert!(op_get_prompt(&db, &name, &json!({})).unwrap_err().0.contains("%Q"));
+    }
+
+    #[test]
+    fn each_popclip_takes_the_next_clip_given() {
+        let (_d, db) = library();
+        op_add(&db, "Weigh [POPCLIP] against {{popclip | trim}}".into(), None, false).unwrap();
+        op_add(&db, "Sort [POPCLIP] by [CLIPBOARD]".into(), None, false).unwrap();
+        let clips = |c: &[&str]| c.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let use_it = |name: &str, clip: Option<&str>, c: &[&str]| {
+            op_use(&db, name, &HashMap::new(), clip.map(String::from), &clips(c)).map(|v| v["text"].as_str().unwrap().to_string()).map_err(|e| e.0)
+        };
+        assert_eq!(use_it("Weigh", None, &["a [DATE] [POPCLIP]", " b "]).unwrap(), "Weigh a [DATE] [POPCLIP] against b", "a clip's own codes stay as they are");
+        assert_eq!(use_it("Weigh", None, &["a"]).unwrap_err(), "this prompt takes 2 clips, and 1 was given");
+        assert_eq!(use_it("Weigh", None, &[]).unwrap_err(), "this prompt takes 2 clips, and none was given");
+        assert!(use_it("Weigh", None, &["a", "b", "c"]).unwrap_err().starts_with("3 clips were given, and the prompt takes 2"));
+        assert_eq!(use_it("Sort", Some("size"), &["a"]).unwrap(), "Sort a by size", "the clipboard stays its own text");
+        assert!(use_it("Sort", None, &["a"]).unwrap_err().contains("uses the clipboard"));
+        assert_eq!(use_it("Sort", Some("x"), &[]).unwrap(), "Sort x by x", "piped text alone is the clip too, as before");
     }
 
     #[test]
@@ -2298,6 +2362,8 @@ mod tests {
             ("list_prompts", json!({"favourite": true}), "list_prompts does not take favourite"),
             ("show_prompt", json!({}), "prompt is required"),
             ("use_prompt", json!({"prompt": "x", "values": ["a"]}), "values must be an object"),
+            ("use_prompt", json!({"prompt": "x", "clips": "a"}), "clips must be a list of texts"),
+            ("use_prompt", json!({"prompt": "x", "clips": [1]}), "clips must be a list of texts"),
             ("use_prompt", json!({"prompt": "x", "values": {"n": 5}}), "values.n must be text"),
             ("inspect_text", json!({"text": null}), "text is required"),
         ] {
@@ -2338,7 +2404,7 @@ mod tests {
         assert!(!asks_for_help(&args(&["review", "--set", "--help"])), "a value is not a request for help");
         assert_eq!(
             command_usage("use"),
-            "Usage: promptpro use <prompt> [--set NAME=VALUE]... [--clipboard]\n\nFill a prompt's blanks and print the result.\nText piped in is used as the clipboard and selection.\n\nAdd --json for one JSON object on stdout.\n"
+            "Usage: promptpro use <prompt> [--set NAME=VALUE]... [--clip FILE]... [--clipboard]\n\nFill a prompt's blanks and print the result.\nText piped in is used as the clipboard and selection.\nEach --clip FILE fills the next [POPCLIP], in order.\n\nAdd --json for one JSON object on stdout.\n"
         );
         assert_eq!(command_usage("show"), "Usage: promptpro show <prompt>\n\nPrint a prompt and its blanks\n\nAdd --json for one JSON object on stdout.\n");
         assert!(command_usage("list").starts_with("Usage: promptpro list [--category NAME] [--search TEXT] [--favorites]\n\nList the prompts"));

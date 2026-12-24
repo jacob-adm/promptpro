@@ -61,6 +61,7 @@ Then, in a new terminal, `promptpro use rev` and Tab finds "Review this pull req
 - If a value is missing, misspelt or not one of the choices, the command prints what is wrong, prints no text and exits with status 2.
 - If `[DATE]` or `[DATETIME]` in the prompt has a format that does not exist, such as `[DATE FORMAT="%Q"]`, the command names it and exits with status 2. In the app, it stays in the text as written.
 - If the prompt uses the clipboard or the selection, pipe the text in, or add `--clipboard` to use what is on the clipboard. Give one of them, not both. One line break at the end of piped text is dropped, so `echo text |` fits into a sentence. Without either, or when the text is empty, the command stops and says so. A clipboard that looks like a secret is replaced with `[PROTECTED_SECRET]`, as in the app.
+- Each `[POPCLIP]` or `{{popclip}}` in the prompt takes one clip. Give each clip with `--clip FILE`, in order, for example `promptpro use compare --clip old.txt --clip new.txt`; `--clip -` reads one from standard input. With too few or too many clips the command says so and exits with status 2 (W-144). Without `--clip`, piped text or `--clipboard` counts as one clip. The app's own [clip queue](clip-queue.md) is not used.
 - Prompts included in the prompt are filled in, and so are the date, time and other values the app fills in.
 
 ![promptpro use in Terminal, with values and with piped text](images/cli-use.png)
@@ -192,6 +193,8 @@ claude mcp add -s user promptpro -- /Applications/PromptPro.app/Contents/MacOS/p
 `-s user` adds the tools in every project. Without it, Claude Code adds them only in the folder you run the command from. If PromptPro is not in Applications, use the path of `promptpro-cli` inside your copy. Restart Claude Code to load the tools; `claude mcp list` shows whether it connects. After you add or change prompts, type `/mcp`, choose **promptpro** and **Reconnect** to load them without a restart.
 
 Any MCP client that starts a server as a command can use the same command and the argument `mcp`.
+
+For a prompt with `[POPCLIP]`, `use_prompt` takes the clips as a list in its `clips` argument.
 
 The server also offers every prompt in your library as an MCP prompt, so you can pick one yourself instead of asking the agent to call a tool. This works with any model, including one that is poor at calling tools. In Claude Code, type `/promptpro` to see them. The list shows each prompt as `/promptpro:` followed by a name made from its first line, with its category and its blanks:
 

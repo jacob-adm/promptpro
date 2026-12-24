@@ -786,15 +786,8 @@
       input.setAttribute('data-var', v);
       input.placeholder = `Value for ${v}...`;
 
-      let val = '';
-      if (v.toLowerCase() === 'selection' && currentSelection) {
-        val = currentSelection;
-      } else if (spec?.default_value) {
-        val = spec.default_value;
-      } else if (spec?.defaultValue) {
-        val = spec.defaultValue;
-      }
-      input.value = val;
+      input.value = v.toLowerCase() === 'selection' && currentSelection ? currentSelection : PromptProBlanks.startValue(spec);
+      PromptProBlanks.setUp(input, spec);
 
       input.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') {
@@ -916,6 +909,7 @@
   function submitVarsForm() {
     if (!activePromptForVars) return;
     const inputs = shadowRoot.querySelectorAll('.promptpro-vars-form input');
+    if (!PromptProBlanks.filled(inputs)) return;
     const values = {};
     inputs.forEach(input => {
       const varName = input.getAttribute('data-var');

@@ -37,7 +37,7 @@ function registeredCommands(): Set<string> {
 /** Command name → top-level parameter names (camelCase) and the input struct, if any. */
 function commandSignatures() {
   const sigs = new Map<string, { params: string[]; inputStruct?: string }>()
-  const re = /#\[tauri::command\]\s*(?:pub\s+)?async\s+fn\s+(\w+)\s*\(([^)]*)\)\s*(?:->|\{)/g
+  const re = /#\[tauri::command\]\s*(?:pub\s+)?(?:async\s+)?fn\s+(\w+)\s*\(([^)]*)\)\s*(?:->|\{)/g
   for (const m of COMMAND_RS.matchAll(re)) {
     const params: string[] = []
     let inputStruct: string | undefined

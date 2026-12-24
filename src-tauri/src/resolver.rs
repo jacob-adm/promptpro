@@ -824,7 +824,7 @@ pub fn needs_clipboard(text: &str) -> bool {
 
 pub static CLIPBOARD_MUTEX: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TemplateResolution {
     pub text: String,
     pub auto_submit: bool,
@@ -837,6 +837,10 @@ pub struct TemplateResolution {
     /// Date tokens left as written because their format does not exist.
     pub bad_dates: Vec<String>,
     pub file_writes: Vec<String>,
+    /// The clips that [POPCLIP] and {{popclip}} took, in the order they appear in the prompt.
+    pub popped: Vec<String>,
+    /// How many of those codes the prompt has; more than `popped` when there were too few clips.
+    pub clips_needed: usize,
 }
 
 /// Whether resolving may touch the file system. A preview never does: it only lists the files.
@@ -858,7 +862,7 @@ pub fn resolve_template_context(
     page_title: Option<&str>,
     active_domain: Option<&str>,
 ) -> TemplateResolution {
-    resolve_with(template, variables, selection, clip_queue, db, page_url, page_title, active_domain, FileAccess::Allowed)
+    resolve_with(template, variables, selection, clip_queue, db, page_url, page_title, active_domain, None, FileAccess::Allowed)
 }
 
 /// Resolves like `resolve_template_context` but reads and writes no file: `{{file:path}}` shows as
@@ -874,7 +878,25 @@ pub fn preview_template_context(
     page_title: Option<&str>,
     active_domain: Option<&str>,
 ) -> TemplateResolution {
-    resolve_with(template, variables, selection, clip_queue, db, page_url, page_title, active_domain, FileAccess::None)
+    resolve_with(template, variables, selection, clip_queue, db, page_url, page_title, active_domain, None, FileAccess::None)
+}
+
+/// Resolves a prompt whose [POPCLIP] and {{popclip}} take `clips` in order. The clipboard stays its own
+/// text, and a code with no clip left stays as written: the caller compares `popped` with `clips_needed`.
+pub fn resolve_with_clips(template: &str, variables: &HashMap<String, String>, clips: &[String], db: Option<&Database>) -> TemplateResolution {
+    resolve_with(template, variables, None, None, db, None, None, None, Some(clips), FileAccess::Allowed)
+}
+
+/// Like `resolve_with_clips` but reads and writes no file. `clipboard` is used in place of the real one.
+pub fn preview_with_clips(
+    template: &str,
+    variables: &HashMap<String, String>,
+    selection: Option<&str>,
+    clipboard: Option<&[String]>,
+    clips: &[String],
+    db: Option<&Database>,
+) -> TemplateResolution {
+    resolve_with(template, variables, selection, clipboard, db, None, None, None, Some(clips), FileAccess::None)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -887,6 +909,7 @@ fn resolve_with(
     page_url: Option<&str>,
     page_title: Option<&str>,
     active_domain: Option<&str>,
+    clips: Option<&[String]>,
     files: FileAccess,
 ) -> TemplateResolution {
     let mut file_reads: Vec<String> = Vec::new();
@@ -1147,6 +1170,8 @@ fn resolve_with(
 
     // 3. Fetch clipboard content and clip queue
     let mut queue: Vec<String> = clip_queue.map(|q| q.to_vec()).unwrap_or_default();
+    // What the prompt itself adds with [NEWCLIP] or [PUSHCLIPBOARD] is popped before the given clips.
+    let mut own_clips: Vec<String> = Vec::new();
     let needs_clipboard = needs_clipboard(&current_text);
 
     let mut raw_clipboard = if !queue.is_empty() {
@@ -1179,6 +1204,7 @@ fn resolve_with(
         for cap in re_newclip.captures_iter(&current_text.clone()) {
             let clip_text = &cap[1];
             queue.insert(0, clip_text.to_string());
+            own_clips.insert(0, clip_text.to_string());
         }
         current_text = re_newclip.replace_all(&current_text, "").to_string();
     }
@@ -1186,6 +1212,7 @@ fn resolve_with(
     // ArsClip [PUSHCLIPBOARD] - pushes active clipboard to top of queue
     if current_text.contains("[PUSHCLIPBOARD]") {
         queue.insert(0, raw_clipboard.clone());
+        own_clips.insert(0, raw_clipboard.clone());
         current_text = current_text.replace("[PUSHCLIPBOARD]", "");
     }
 
@@ -1546,18 +1573,39 @@ fn resolve_with(
         }
     }
 
-    let mut pop_cursor = 0;
+    // [POPCLIP] and {{popclip}} take the clips in the order they appear. A mark stands for each clip until
+    // everything else is filled in, so codes inside a clip stay the person's text.
+    let to_pop: Vec<String> = clips.map_or_else(|| queue.clone(), |c| own_clips.iter().chain(c).cloned().collect());
+    let mut clips_needed = 0;
+    let mut popped: Vec<String> = Vec::new();
+    let mut marked: Vec<String> = Vec::new();
+    let mark = |n: usize| format!("\u{E000}clip{n}\u{E001}");
+    static POP: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    let pop = POP.get_or_init(|| Regex::new(r"\[POPCLIP\]|\{\{([^{}]*)\}\}").expect("pop pattern compiles"));
+    current_text = pop
+        .replace_all(&current_text, |caps: &regex::Captures| {
+            let spec = caps.get(1).and_then(|m| parse_variable_spec(m.as_str()));
+            if caps.get(1).is_some() && !spec.as_ref().is_some_and(|s| s.name.eq_ignore_ascii_case("popclip")) {
+                return caps[0].to_string();
+            }
+            let clip = to_pop.get(clips_needed);
+            clips_needed += 1;
+            popped.extend(clip.cloned());
+            marked.push(match (clip, spec.and_then(|s| s.filter)) {
+                (Some(c), Some(filter)) => apply_filter(c, &filter),
+                (Some(c), None) => c.clone(),
+                (None, _) if clips.is_some() => caps[0].to_string(),
+                (None, _) => String::new(),
+            });
+            mark(marked.len() - 1)
+        })
+        .to_string();
 
     for raw_token in tokens_to_replace {
         let full_pattern = format!("{{{{{}}}}}", raw_token);
         if let Some(spec) = parse_variable_spec(&raw_token) {
             let lower_name = spec.name.to_lowercase();
-            let is_pop = lower_name == "popclip";
-            let base_val = if is_pop {
-                let val = queue.get(pop_cursor).cloned().unwrap_or_default();
-                pop_cursor += 1;
-                Some(val)
-            } else if let Some(idx_str) = lower_name.strip_prefix("clip:") {
+            let base_val = if let Some(idx_str) = lower_name.strip_prefix("clip:") {
                 let idx = idx_str.trim().parse::<usize>().unwrap_or(0);
                 Some(queue.get(idx).cloned().unwrap_or_default())
             } else if let Some(rand_spec) = lower_name.strip_prefix("random:") {
@@ -1592,22 +1640,12 @@ fn resolve_with(
                 } else {
                     val
                 };
-                if is_pop {
-                    current_text = current_text.replacen(&full_pattern, &final_val, 1);
-                } else {
-                    current_text = current_text.replace(&full_pattern, &final_val);
-                }
+                current_text = current_text.replace(&full_pattern, &final_val);
             }
         }
     }
 
     // 9. ArsClip legacy tokens and multi-clip bracket references
-    while current_text.contains("[POPCLIP]") {
-        let val = queue.get(pop_cursor).cloned().unwrap_or_default();
-        pop_cursor += 1;
-        current_text = current_text.replacen("[POPCLIP]", &val, 1);
-    }
-
     if let Ok(re_cb_idx) = Regex::new(r#"\[CLIPBOARD\((\d+)\)\]"#) {
         current_text = re_cb_idx.replace_all(&current_text, |caps: &regex::Captures| {
             let idx: usize = caps[1].parse().unwrap_or(0);
@@ -1640,6 +1678,10 @@ fn resolve_with(
         }
     }
 
+    for (n, clip) in marked.iter().enumerate() {
+        current_text = current_text.replacen(&mark(n), clip, 1);
+    }
+
     // Write resolved text to any requested [TOTEXTFILE] destinations (never in a preview). A relative
     // path is never written, and a protected one only once the person confirmed that exact path.
     for target_path in to_text_files.iter().filter(|_| files == FileAccess::Allowed) {
@@ -1660,6 +1702,8 @@ fn resolve_with(
         file_reads,
         bad_dates,
         file_writes: to_text_files,
+        popped,
+        clips_needed,
     }
 }
 

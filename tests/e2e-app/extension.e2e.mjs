@@ -9,7 +9,7 @@ import { createServer } from 'node:http'
 import { dirname, join, resolve } from 'node:path'
 import { launch, resetData, startDriver, stopDriver } from './app.mjs'
 import { devtools, EXTENSION_ID, openExtension, sleep, withPage } from './chromium.mjs'
-import { blockedSite, clipStream, ownBlockedSites, panelFollowsSaves, commandBar, copyAndInsertFromCard, pickerAlwaysStrip, pickerByKeyboard, pickerHiddenChars, PICKER_STACKED, withoutTheApp } from './extensionFlows.mjs'
+import { blockedSite, clipStream, ownBlockedSites, panelFollowsSaves, commandBar, copyAndInsertFromCard, pickerAlwaysStrip, pickerBlanks, pickerByKeyboard, pickerHiddenChars, PICKER_STACKED, withoutTheApp } from './extensionFlows.mjs'
 
 before(startDriver)
 after(stopDriver)
@@ -429,6 +429,7 @@ test('W-106 Search the in-page picker and choose a prompt with the keyboard', as
       worker.close()
     }
     await pickerByKeyboard(browser, url, seed)
+    await pickerBlanks(browser, url, seed)
   }))
 })
 

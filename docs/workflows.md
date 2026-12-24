@@ -123,6 +123,9 @@ Both runs also check the Privacy page's two facts on the running app (`privacy.e
 | W-139 | A/B testing | Pick the answers of a saved comparison without being told which prompt wrote them, across a restart, and get a result | verified | tests/e2e-app/abtest.e2e.mjs |
 | W-140 | Extension | In Chromium's developer tools, find what is wrong on a page, record the steps that lead to it, copy a prompt about it, and check the page again after a change | verified | tests/e2e-app/devtools.e2e.mjs |
 | W-141 | Extension | The same in the developer tools of Firefox and Google Chrome on macOS | verified | tests/macos/devtools.macos.mjs |
+| W-142 | Clip queue | Use a prompt with two `[POPCLIP]`: it takes the next two clips, and only those leave the queue | verified | tests/e2e-app/queue.e2e.mjs |
+| W-143 | Clip queue | Use a prompt that needs more clips than the queue has: it is refused with both numbers, and no clip is lost | verified | tests/e2e-app/queue.e2e.mjs |
+| W-144 | Command line | From a terminal, fill each `[POPCLIP]` of a prompt with its own file | verified | tests/e2e-app/cli.e2e.mjs |
 
 W-64: the real-app test sets the folder through the same command the folder dialog calls. Picking the folder in GTK's Select Folder dialog is checked by hand, because that dialog takes no input under Xvfb.
 

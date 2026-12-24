@@ -1060,7 +1060,8 @@
       input.placeholder = `Value for ${v}...`;
       input.dataset.var = v;
 
-      let initialVal = spec?.default_value || spec?.defaultValue || '';
+      PromptProBlanks.setUp(input, spec);
+      let initialVal = PromptProBlanks.startValue(spec);
       if (v.toLowerCase() === 'selection' && currentSelection) {
         initialVal = currentSelection;
       }
@@ -1190,7 +1191,10 @@
 
     updateLivePreview(prompt.text, varValues);
 
+    const allFilled = () => PromptProBlanks.filled(variableInputsContainer.querySelectorAll('.var-field'));
+
     varModalInject.onclick = async () => {
+      if (!allFilled()) return;
       const { resolved, autoSubmit, needsPermission } = await resolveTemplateDirect(prompt.text, varValues);
       closeVariableModal();
       if (needsPermission) { showToast(NEEDS_PERMISSION, 'error'); return; }
@@ -1198,6 +1202,7 @@
     };
 
     varModalCopy.onclick = async () => {
+      if (!allFilled()) return;
       const { resolved } = await resolveTemplateDirect(prompt.text, varValues);
       closeVariableModal();
       await copyToClipboard(resolved);

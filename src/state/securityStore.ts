@@ -17,6 +17,11 @@ export function pastePosition(index: number, length: number, mode: 'FIFO' | 'LIF
   return mode === 'FIFO' ? length - 1 - index : index;
 }
 
+/** The queue in paste order: the clip pasted next comes first. */
+export function inPasteOrder(queue: string[], mode: 'FIFO' | 'LIFO'): string[] {
+  return mode === 'FIFO' ? [...queue].reverse() : queue;
+}
+
 export interface RemovedClip {
   id: string;
   text: string;
@@ -40,6 +45,8 @@ interface SecurityState {
   scanForSecrets: (text: string) => SecretIssue[];
   addClipToQueue: (clip: string, meta?: { appName?: string; mediaType?: 'text' | 'html' | 'richText' | 'files' | 'images' }) => boolean;
   popClipFromQueue: () => string | null;
+  /** Takes clips that a prompt used off the queue, each at the place nearest to being pasted next. */
+  takeUsedClips: (used: string[]) => void;
   clearClipQueue: () => void;
   removeClipAt: (index: number) => void;
   pinClip: (clip: string) => Promise<void>;
@@ -185,6 +192,16 @@ export const useSecurityStore = create<SecurityState>((set, get) => {
       const next = queue.findIndex((_, i) => pastePosition(i, queue.length, mode) === 0);
       set({ clipQueue: queue.filter((_, i) => i !== next) });
       return queue[next];
+    },
+
+    takeUsedClips: (used: string[]) => {
+      const mode = get().queueMode;
+      const left = [...inPasteOrder(get().clipQueue, mode)];
+      for (const clip of used) {
+        const i = left.indexOf(clip);
+        if (i >= 0) left.splice(i, 1);
+      }
+      set({ clipQueue: inPasteOrder(left, mode), selectedClipIndices: [] });
     },
 
     clearClipQueue: () => {

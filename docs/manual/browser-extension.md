@@ -16,14 +16,14 @@ The extension lists the prompts in your desktop library, inserts them into web p
 
 - Click the PromptPro button in the browser's toolbar to open the side panel, or press **Cmd+Shift+P** (macOS) or **Alt+Shift+P** (Linux).
 - In the extension's side panel, **New** adds a prompt to your library (in a narrow panel it shows only its **+**), and each card's star, pencil and bin mark it as a favourite, edit it and delete it (after asking). The search box and the category pills narrow the list (W-102).
-- A card's **Insert** types the prompt into the page's text box and **Copy** puts it on the clipboard. A prompt with variables asks for them first; Enter in a field does what the form's main button does (W-103).
+- A card's **Insert** types the prompt into the page's text box and **Copy** puts it on the clipboard. A prompt with variables asks for them first: a choice starts on its first option, and nothing is inserted or copied while a blank with no default is empty. Enter in a field does what the form's main button does (W-103).
 - The side panel's **Stream** view starts empty and keeps only clips you grab from the clipboard; text that looks like a secret, such as an access token, is not grabbed. Select clips to merge them with new lines or commas, into a JSON array, or to clean their whitespace; each clip can be copied, inserted or deleted, **Pop** inserts the newest one and removes it, and **Purge** empties the stream (W-104).
 - The side panel's command bar finds a prompt as you type and runs it with Enter (W-105).
 
 ## In-page picker
 
 - Click in a text box and press **Cmd+Shift+K** (macOS) or **Alt+Shift+K** (Linux) to open the picker, or right-click the text box and choose **PromptPro: Insert Prompt...**. It opens on these sites: chatgpt.com, chat.openai.com, claude.ai, gemini.google.com, aistudio.google.com, perplexity.ai, copilot.microsoft.com, poe.com, chat.deepseek.com, chat.mistral.ai, grok.com, x.com, github.com, huggingface.co, and pages on your own computer (localhost).
-- In the in-page picker, type to search and press Enter to insert the highlighted prompt (W-106).
+- In the in-page picker, type to search and press Enter to insert the highlighted prompt. It asks for blanks by the same rule as a card (W-106).
 - The extension's in-page prompt picker opens in its own extension frame. The web page cannot read the prompts it lists, the variables you fill in or your clipboard text; the page receives only the text you insert (W-101).
 
 ## Developer tools tab

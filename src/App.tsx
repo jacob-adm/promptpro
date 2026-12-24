@@ -7,6 +7,7 @@ import { Tooltip } from './components/Tooltip';
 import { ClipQueuePage } from './pages/ClipQueuePage';
 import { SettingsPage, describeHidden } from './pages/SettingsPage';
 import { usePromptStore } from './state/promptStore';
+import { inPasteOrder, useSecurityStore } from './state/securityStore';
 import { invoke } from '@tauri-apps/api/tauri';
 import { sound } from './utils/audioFeedback';
 import { InboxPage } from './pages/InboxPage';
@@ -52,6 +53,21 @@ function AppContent() {
   useEffect(() => {
     const unlisten = listen<boolean>('inbox://captured', e => { if (e.payload) sound.play('pop'); });
     return () => { unlisten.then(f => f()); };
+  }, []);
+
+  // The Deck, hotkeys and the tray insert from the backend, so it gets each change of the clip queue
+  // and says which clips a prompt used.
+  useEffect(() => {
+    const send = () => {
+      const { clipQueue, queueMode } = useSecurityStore.getState();
+      invoke('set_clip_queue', { clips: inPasteOrder(clipQueue, queueMode) }).catch(e => toast.error(`Prompts cannot use the clip queue: ${e}`));
+    };
+    send();
+    const unsubscribe = useSecurityStore.subscribe((now, before) => {
+      if (now.clipQueue !== before.clipQueue || now.queueMode !== before.queueMode) send();
+    });
+    const used = listen<string[]>('clips://used', e => useSecurityStore.getState().takeUsedClips(e.payload));
+    return () => { unsubscribe(); used.then(f => f()); };
   }, []);
 
   // Prompt files edited outside the app: reload, and report sync problems once each.

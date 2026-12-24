@@ -7,7 +7,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from
 import { spawn, spawnSync } from 'node:child_process'
 import { join } from 'node:path'
 import { openExtension, readClipboard, sleep, withPage, writeClipboard } from '../e2e-app/chromium.mjs'
-import { blockedSite, clipStream, ownBlockedSites, panelFollowsSaves, commandBar, copyAndInsertFromCard, pickerByKeyboard, withoutTheApp } from '../e2e-app/extensionFlows.mjs'
+import { blockedSite, clipStream, ownBlockedSites, panelFollowsSaves, commandBar, copyAndInsertFromCard, pickerBlanks, pickerByKeyboard, withoutTheApp } from '../e2e-app/extensionFlows.mjs'
 
 const APP = process.env.PROMPTPRO_APP
 const HOST = join(APP ?? '', 'Contents/MacOS/promptpro-host')
@@ -103,7 +103,10 @@ test('W-105 on macOS: run a prompt from the side panel command bar, and switch v
 })
 
 test('W-106 on macOS: search the in-page picker and choose a prompt with the keyboard', async () => {
-  await withPage(url => withExtension(browser => pickerByKeyboard(browser, url, seed)))
+  await withPage(url => withExtension(async browser => {
+    await pickerByKeyboard(browser, url, seed)
+    await pickerBlanks(browser, url, seed)
+  }))
 })
 
 test('W-109 on macOS: Save Selection on a password manager, bank or sign-in site saves nothing and says why', async () => {

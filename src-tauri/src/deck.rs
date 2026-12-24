@@ -4,7 +4,7 @@
 use enigo::{Direction, Enigo, Key, Keyboard, Mouse, Settings};
 use promptpro_lib::db::Database;
 use promptpro_lib::permissions;
-use promptpro_lib::resolver::{extract_variable_specs, preview_template_context, resolve_template_context, TemplateResolution, VariableSpec, CLIPBOARD_MUTEX};
+use promptpro_lib::resolver::{extract_variable_specs, preview_with_clips, resolve_with_clips, TemplateResolution, VariableSpec, CLIPBOARD_MUTEX};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::thread;
@@ -221,7 +221,51 @@ fn prompt_text(db: &Database, prompt_id: &str) -> Result<String, String> {
 }
 
 fn resolve(db: &Database, prompt_id: &str, answers: &HashMap<String, String>) -> Result<TemplateResolution, String> {
-    Ok(resolve_template_context(&prompt_text(db, prompt_id)?, answers, None, None, Some(db), None, None, None))
+    let text = prompt_text(db, prompt_id)?;
+    let clips = queued_clips();
+    // Counted before anything runs, so a prompt that is refused writes no file.
+    let plan = preview_with_clips(&text, answers, None, None, &clips, Some(db));
+    if plan.popped.len() < plan.clips_needed {
+        return Err(too_few_clips(plan.clips_needed, plan.popped.len()));
+    }
+    Ok(resolve_with_clips(&text, answers, &clips, Some(db)))
+}
+
+/// The clip queue as the main window last sent it, the clip pasted next first. The window keeps the queue;
+/// the Deck, a hotkey and the tray insert from here.
+static CLIPS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+fn queued_clips() -> Vec<String> {
+    CLIPS.lock().unwrap_or_else(|p| p.into_inner()).clone()
+}
+
+/// Not async: such commands run one after the other, so an older queue never replaces a newer one.
+#[tauri::command]
+pub fn set_clip_queue(clips: Vec<String>) {
+    *CLIPS.lock().unwrap_or_else(|p| p.into_inner()) = clips;
+}
+
+/// Takes clips that were inserted off the queue, here and in the main window.
+fn take_clips(used: &[String]) {
+    if used.is_empty() {
+        return;
+    }
+    let mut clips = CLIPS.lock().unwrap_or_else(|p| p.into_inner());
+    for clip in used {
+        if let Some(i) = clips.iter().position(|c| c == clip) {
+            clips.remove(i);
+        }
+    }
+    drop(clips);
+    if let Some(app) = APP.get() {
+        let _ = app.emit_all("clips://used", used);
+    }
+}
+
+fn too_few_clips(needed: usize, has: usize) -> String {
+    let clips = if needed == 1 { "a clip".to_string() } else { format!("{needed} clips") };
+    let which = if has == 0 { "is empty".to_string() } else { format!("has {has}") };
+    format!("This prompt takes {clips} from the clip queue, which {which}. Add clips on the Clip queue page.")
 }
 
 /// The blanks a prompt has for the person to fill in, with their defaults and choices: what the Deck asks for.
@@ -242,7 +286,7 @@ pub fn unfilled(text: &str, answers: &HashMap<String, String>) -> Vec<String> {
 
 /// What the Deck shows for a highlighted prompt: resolved without reading or writing any file.
 fn preview(db: &Database, prompt_id: &str) -> Result<TemplateResolution, String> {
-    Ok(preview_template_context(&prompt_text(db, prompt_id)?, &HashMap::new(), None, None, Some(db), None, None, None))
+    Ok(preview_with_clips(&prompt_text(db, prompt_id)?, &HashMap::new(), None, None, &queued_clips(), Some(db)))
 }
 
 pub fn set_clipboard(text: &str) -> Result<(), String> {
@@ -459,13 +503,14 @@ pub fn preview_text(
     variables: &HashMap<String, String>,
     selection: Option<&str>,
     clipboard: Option<&str>,
+    clips: &[String],
     db: Option<&Database>,
 ) -> TemplatePreview {
     let lower = text.to_lowercase();
     let uses = |token: &str| lower.contains(&format!("{{{{{token}")) || lower.contains(&format!("[{token}"));
     let test_clip: Vec<String> = clipboard.filter(|c| !c.is_empty()).map(|c| vec![c.to_string()]).unwrap_or_default();
     let queue = (!test_clip.is_empty()).then_some(test_clip.as_slice());
-    let r = preview_template_context(text, variables, selection, queue, db, None, None, None);
+    let r = preview_with_clips(text, variables, selection, queue, clips, db);
     TemplatePreview {
         text: r.text,
         sample_clipboard: queue.is_some() && uses("clipboard"),
@@ -482,7 +527,7 @@ pub async fn preview_template(
     clipboard: Option<String>,
 ) -> Result<TemplatePreview, String> {
     let db = Database::new(&app_handle).map_err(|e| e.to_string())?;
-    Ok(preview_text(&text, &variables, selection.as_deref(), clipboard.as_deref(), Some(&db)))
+    Ok(preview_text(&text, &variables, selection.as_deref(), clipboard.as_deref(), &queued_clips(), Some(&db)))
 }
 
 /// A prompt card's Copy: fills the prompt exactly as the Deck's Alt+Enter copy does.
@@ -620,6 +665,7 @@ fn deliver_prompt(db: &Database, prompt_id: &str, method: InjectMethod, answers:
     let method = effective_method(&res, method);
     before();
     deliver(&res, method)?;
+    take_clips(&res.popped);
     db.update_last_used(prompt_id).map_err(|e| e.to_string())
 }
 
@@ -707,17 +753,7 @@ pub fn deliver_clip(app: &AppHandle, item: &promptpro_lib::db::InboxItem, method
 }
 
 pub fn deliver_raw(text: &str, method: InjectMethod) -> Result<(), String> {
-    let res = TemplateResolution {
-        text: text.to_string(),
-        auto_submit: false,
-        clipboard_only: false,
-        disable_monitoring: false,
-        mimic: false,
-        mimic_delay_ms: None,
-        file_reads: Vec::new(),
-        bad_dates: Vec::new(),
-        file_writes: Vec::new(),
-    };
+    let res = TemplateResolution { text: text.to_string(), ..Default::default() };
     deliver(&res, method)
 }
 
@@ -949,17 +985,7 @@ mod tests {
 
     #[test]
     fn prompt_tokens_override_the_picked_method() {
-        let base = TemplateResolution {
-            text: "x".into(),
-            auto_submit: false,
-            clipboard_only: false,
-            disable_monitoring: false,
-            mimic: false,
-            mimic_delay_ms: None,
-            file_reads: Vec::new(),
-            bad_dates: Vec::new(),
-            file_writes: Vec::new(),
-        };
+        let base = TemplateResolution { text: "x".into(), ..Default::default() };
         assert_eq!(effective_method(&base, InjectMethod::Paste), InjectMethod::Paste);
         let mimic = TemplateResolution { mimic: true, ..base.clone() };
         assert_eq!(effective_method(&mimic, InjectMethod::Paste), InjectMethod::Type);
@@ -1017,6 +1043,31 @@ mod tests {
         assert!(!ran && !out.exists(), "nothing happens before the prompt is allowed");
     }
 
+    #[test]
+    fn a_prompt_takes_clips_off_the_queue_only_when_it_was_filled() {
+        let clips = |c: &[&str]| c.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let (dir, db) = prompt_db("");
+        let out = dir.path().join("written.txt");
+        let now = chrono::Utc::now();
+        db.create_prompt(&promptpro_lib::db::Prompt {
+            id: "pops".into(), user_id: "local".into(), text: format!("[POPCLIP] and {{{{popclip}}}} [TOTEXTFILE=\"{}\"]", out.display()),
+            category: "General".into(), context_id: "default".into(), created_at: now, updated_at: now,
+            is_favorite: false, last_used: None,
+        }).unwrap();
+        set_clip_queue(clips(&["one"]));
+        assert_eq!(resolve(&db, "pops", &HashMap::new()).unwrap_err(), "This prompt takes 2 clips from the clip queue, which has 1. Add clips on the Clip queue page.");
+        assert!(!out.exists(), "a refused prompt writes no file");
+        assert_eq!(queued_clips(), clips(&["one"]));
+        set_clip_queue(clips(&["one", "two", "three", "two"]));
+        let res = resolve(&db, "pops", &HashMap::new()).unwrap();
+        assert_eq!(res.text.trim(), "one and two");
+        assert_eq!(queued_clips().len(), 4, "filling alone takes nothing");
+        take_clips(&res.popped);
+        assert_eq!(queued_clips(), clips(&["three", "two"]));
+        set_clip_queue(Vec::new());
+        assert_eq!(too_few_clips(1, 0), "This prompt takes a clip from the clip queue, which is empty. Add clips on the Clip queue page.");
+    }
+
     fn prompt_db(text: &str) -> (tempfile::TempDir, Database) {
         let dir = tempfile::tempdir().unwrap();
         let db = Database::from_path(dir.path().join("t.db")).unwrap();
@@ -1067,13 +1118,13 @@ mod tests {
     #[test]
     fn the_editor_preview_uses_test_values_only_when_given_and_says_so() {
         let vars = HashMap::new();
-        let p = preview_text("Summarise: {{clipboard}}", &vars, None, Some("test clip"), None);
+        let p = preview_text("Summarise: {{clipboard}}", &vars, None, Some("test clip"), &[], None);
         assert_eq!(p.text, "Summarise: test clip");
         assert!(p.sample_clipboard && !p.sample_selection);
-        let p = preview_text("Fix: [SELECTION]", &vars, Some("fn main() {}"), None, None);
+        let p = preview_text("Fix: [SELECTION]", &vars, Some("fn main() {}"), None, &[], None);
         assert_eq!(p.text, "Fix: fn main() {}");
         assert!(p.sample_selection && !p.sample_clipboard);
-        let p = preview_text("No tokens", &vars, Some("x"), Some("y"), None);
+        let p = preview_text("No tokens", &vars, Some("x"), Some("y"), &[], None);
         assert!(!p.sample_clipboard && !p.sample_selection, "unused samples are not mentioned");
     }
 
@@ -1082,8 +1133,8 @@ mod tests {
         let mut vars = HashMap::new();
         vars.insert("who".to_string(), "Ada".to_string());
         for t in ["Hi {{who|upper}}", "{{name=ada lovelace|upper}}", "[DATE FORMAT=\"yyyy\"]", "Hello {{who}} and {{missing}}"] {
-            let inserted = resolve_template_context(t, &vars, None, None, None, None, None, None).text;
-            assert_eq!(preview_text(t, &vars, None, None, None).text, inserted, "{t}");
+            let inserted = resolve_with_clips(t, &vars, &[], None).text;
+            assert_eq!(preview_text(t, &vars, None, None, &[], None).text, inserted, "{t}");
         }
     }
 

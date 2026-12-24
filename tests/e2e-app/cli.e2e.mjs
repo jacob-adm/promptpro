@@ -57,6 +57,25 @@ test('W-133 From a terminal, add, edit, favourite and delete a prompt; the open 
   }
 })
 
+test('W-144 From a terminal, fill each [POPCLIP] of a prompt with its own file', async () => {
+  resetData()
+  const app = await launch()
+  try {
+    await app.seeText('No prompts found')
+    const id = cli(['add'], 'Compare [POPCLIP] with {{popclip}}')
+    const dir = mkdtempSync(join(tmpdir(), 'clips-'))
+    const [old, now] = ['old', 'new'].map(n => { const f = join(dir, `${n}.txt`); writeFileSync(f, `the ${n} text\n`); return f })
+    assert.equal(cli(['use', id, '--clip', old, '--clip', now]), 'Compare the old text with the new text')
+    assert.equal(cli(['use', id, '--clip', now, '--clip', '-'], 'piped text\n'), 'Compare the new text with piped text')
+    const few = spawnSync(join(dirname(BIN), 'promptpro-cli'), ['use', id, '--clip', old], { env, input: '', timeout: 15000 })
+    assert.equal(few.status, 2)
+    assert.equal(few.stdout.toString(), '')
+    assert.match(few.stderr.toString(), /takes 2 clips, and 1 was given\. Give each with --clip FILE, in order/)
+  } finally {
+    await app.quit()
+  }
+})
+
 test('W-134 An agent given write access adds and edits a prompt; the open app shows it, keeps the text it replaced, and without that access refuses both', async () => {
   resetData()
   const first = `Added by an agent ${Date.now()}`

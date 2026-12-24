@@ -32,6 +32,21 @@ export async function copyAndInsertFromCard(browser, url, seed) {
   await ui.type('.var-field', 'Bo')
   await ui.key('Enter') // Enter in the field does what the form's main button does: Copy here
   await clipboardHolds(filled.replace('{{name}}', 'Bo'))
+
+  // As in the Command Deck: a choice starts on its first option, and a blank with no default must be filled.
+  const asks = `Tests for {{part}} in {{language:Python|Go}}, card ${Date.now()}`
+  await seed(browser, asks)
+  await ui.click('#btn-sync')
+  await ui.until(`!!${cardWith('Tests for')}`, 'the card with a choice')
+  await focusBox(page)
+  await ui.clickWithin(cardWith('Tests for'), '.btn-inject')
+  await ui.until(`getComputedStyle(document.querySelector('#variable-modal')).display !== 'none'`, 'the variables form with a choice')
+  await ui.click('#var-modal-inject')
+  await sleep(500)
+  assert.equal(await ui.value(`getComputedStyle(document.querySelector('#variable-modal')).display !== 'none' && document.activeElement.dataset.var`), 'part', 'an empty blank was let through')
+  await ui.type('.var-field[data-var="part"]', 'login')
+  await ui.click('#var-modal-inject')
+  await boxHolds(page, asks.replace('{{part}}', 'login').replace('{{language:Python|Go}}', 'Python'))
 }
 
 /** W-104 */
@@ -203,6 +218,35 @@ async function pickOnly(browser, query) {
     await picker.call('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 })
   }
   return picker
+}
+
+/** W-106: the picker's form starts a choice on its first option and inserts nothing while a blank with no default is empty. */
+export async function pickerBlanks(browser, url, seed) {
+  const text = `Picker blanks ${Date.now()}: test {{part}} in {{language:Python|Go}}`
+  await seed(browser, text)
+  const page = await browser.openTab(url)
+  await focusBox(page)
+  const picker = await pickOnly(browser, 'Picker blanks')
+  const enter = async () => {
+    for (const type of ['keyDown', 'keyUp']) {
+      await picker.call('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 })
+    }
+  }
+  const field = name => `document.querySelector('.promptpro-vars-form input[data-var="${name}"]')`
+  try {
+    for (let i = 0; i < 40 && !(await picker.value(`!!${field('part')}`)); i++) await sleep(250)
+    assert.equal(await picker.value(`${field('language')}.value`), 'Python', 'the choice does not start on its first option')
+    await picker.value(`${field('language')}.focus()`)
+    await enter()
+    await sleep(500)
+    assert.equal(await page.value(`document.querySelector('#box').value`), '', 'inserted with an empty blank')
+    assert.equal(await picker.value(`document.activeElement.dataset.var`), 'part', 'the empty blank is not pointed out')
+    await picker.call('Input.insertText', { text: 'login' })
+    await enter()
+  } finally {
+    picker.close()
+  }
+  await boxHolds(page, text.replace('{{part}}', 'login').replace('{{language:Python|Go}}', 'Python'))
 }
 
 const waitForDialog = async picker => {

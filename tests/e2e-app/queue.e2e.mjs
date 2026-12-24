@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { answerDialog, launch, readClipboard, resetData, startDriver, stopDriver, writeClipboard } from './app.mjs'
+import { answerDialog, launch, openAgain, readClipboard, resetData, startDriver, stopDriver, writeClipboard } from './app.mjs'
 
 before(startDriver)
 after(stopDriver)
@@ -268,6 +268,72 @@ test('W-118 Add what is on the clipboard to the queue, never a secret', async ()
     await app.clickButton('Add clipboard')
     await app.seeText('Clipboard was empty or contained a shielded secret')
     await app.seeText('Active Queue (1)')
+  } finally {
+    await app.quit()
+  }
+})
+
+const DECK_SEARCH = 'input[aria-label="Search prompts"]'
+
+/** Opens the Deck, finds a prompt by its first words and copies it filled (Alt+Enter). */
+async function useFromDeck(app, words) {
+  const known = await app.windows()
+  assert.equal(openAgain('--deck'), 0, 'promptpro --deck exits 0')
+  await app.switchToNew(known)
+  await app.fill(DECK_SEARCH, words)
+  await app.seeText(words)
+  await app.press(DECK_SEARCH, 'Enter', { altKey: true })
+}
+
+async function clipboardHolds(app, text) {
+  await app.step(`the clipboard holds ${JSON.stringify(text)}`, async () => {
+    for (let i = 0; i < 50 && readClipboard() !== text; i++) await sleep(200)
+    assert.equal(readClipboard(), text)
+  })
+}
+
+test('W-142 A prompt with two [POPCLIP] takes the next two clips, and only those leave the queue', async () => {
+  resetData()
+  const n = Date.now()
+  const app = await launch()
+  try {
+    await app.clickButton('New')
+    await app.fill('#prompt-main-textarea', `Compare ${n}: [POPCLIP] with {{popclip}}, copied: [CLIPBOARD]`)
+    await app.clickCss('form button[type="submit"]')
+    await app.seeText(`Compare ${n}`)
+    await openEmptyQueue(app)
+    for (const clip of ['one', 'two', 'three']) await addClip(app, `${clip} ${n}`)
+    writeClipboard(`mine ${n}`)
+    const [main] = await app.windows()
+    await useFromDeck(app, `Compare ${n}`)
+    await clipboardHolds(app, `Compare ${n}: one ${n} with two ${n}, copied: mine ${n}`)
+    await app.switchTo(main)
+    await app.seeText('Active Queue (1)')
+    await seeNextToPaste(app, `three ${n}`)
+  } finally {
+    await app.quit()
+  }
+})
+
+test('W-143 A prompt that needs more clips than the queue has is not used, and no clip is lost', async () => {
+  resetData()
+  const n = Date.now()
+  const app = await launch()
+  try {
+    await app.clickButton('New')
+    await app.fill('#prompt-main-textarea', `Compare ${n}: [POPCLIP] with [POPCLIP]`)
+    await app.clickCss('form button[type="submit"]')
+    await app.seeText(`Compare ${n}`)
+    await openEmptyQueue(app)
+    await addClip(app, `only ${n}`)
+    writeClipboard(`mine ${n}`)
+    const [main] = await app.windows()
+    await useFromDeck(app, `Compare ${n}`)
+    await app.seeText('This prompt takes 2 clips from the clip queue, which has 1.')
+    assert.equal(readClipboard(), `mine ${n}`, 'nothing was copied')
+    await app.switchTo(main)
+    await app.seeText('Active Queue (1)')
+    await seeNextToPaste(app, `only ${n}`)
   } finally {
     await app.quit()
   }

@@ -13,6 +13,14 @@ The **Clip queue** page holds clips that you copy back out one at a time.
 7. **Export JSON** and **Export TXT** save the queue to a file. **Import clips** takes pasted JSON or text, and **Import Clips** adds it to the queue (W-36).
 8. **Search clips** filters the queue. While it does, a clip's buttons act on that clip, and **Select All** selects only the clips shown, so **Delete All** never removes a hidden clip. Changing the search clears the selection (W-37).
 
+## Use clips in a prompt
+
+Write `[POPCLIP]` or `{{popclip}}` in a prompt wherever a clip should go, for example `Compare [POPCLIP] with [POPCLIP]`. When you use the prompt from the Command Deck, a hotkey, the menu bar menu or a prompt's Copy button, each one takes the next clip, oldest or newest first as the page is set. Those clips leave the queue once the text is inserted or copied (W-142). A clip goes in as it is: codes inside it, such as `[DATE]`, are not filled in. `[CLIPBOARD]` in the same prompt is still what is on the clipboard.
+
+If the queue has too few clips, the prompt is not used. The message says how many clips the prompt takes and how many there are, and no clip is lost (W-143).
+
+The command line program does not see the app's queue; give it clips [as files](command-line.md#fill-a-prompt). The browser extension does not take clips from the app's queue either.
+
 ---
 
 [← Capture and the Inbox](capture.md) · [Manual home](README.md) · [Text inspector →](text-inspector.md)

@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { invoke } from '@tauri-apps/api/tauri';
-import { pastePosition, useSecurityStore } from '../securityStore';
+import { inPasteOrder, pastePosition, useSecurityStore } from '../securityStore';
 
 /** In-memory stand-in for the pin commands: pins live in the database, newest first. */
 let dbPins: string[] = [];
@@ -370,5 +370,17 @@ describe('pushClipboardToQueue (Add clipboard)', () => {
   it('queues given text without reading the clipboard', async () => {
     expect(await useSecurityStore.getState().pushClipboardToQueue('npm test')).toBe('npm test');
     expect(vi.mocked(invoke)).not.toHaveBeenCalledWith('read_text');
+  });
+
+  it('takes the clips a prompt used from the end that is pasted next', () => {
+    const { setQueueMode, takeUsedClips } = useSecurityStore.getState();
+    for (const [mode, order, left] of [['FIFO', ['a', 'b', 'c', 'a'], ['a', 'c']], ['LIFO', ['a', 'c', 'b', 'a'], ['c', 'a']]] as const) {
+      setQueueMode(mode);
+      useSecurityStore.setState({ clipQueue: ['a', 'c', 'b', 'a'] });
+      expect(inPasteOrder(useSecurityStore.getState().clipQueue, mode)).toEqual(order);
+      takeUsedClips(['a', 'b', 'not in the queue']);
+      expect(useSecurityStore.getState().clipQueue).toEqual(left);
+    }
+    setQueueMode('FIFO');
   });
 });
