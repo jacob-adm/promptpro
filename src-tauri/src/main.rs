@@ -9,6 +9,7 @@ mod data;
 mod deck;
 mod dock;
 mod files;
+mod prompt_file;
 mod instance;
 mod native_host;
 mod tray;

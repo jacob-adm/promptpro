@@ -2,8 +2,9 @@
 (() => {
   // Runs before the page's own scripts, only after a click on "Reload and watch". The console is
   // handed back as it was when the watch ends, so the browser's own Console shows the right places.
-  function watch() {
+  function watch(ms = 60000) {
     let list = []
+    if (window.__promptproWatch) window.__promptproWatch.stop()
     try { if (window.top !== window && window.top.__promptproWatch) list = window.top.__promptproWatch.list } catch { /* another site's frame */ }
     const seen = new Map(list.map(e => [e.id, e]))
     const text = v => { try { return v instanceof Error ? `${v.name}: ${v.message}` : typeof v === 'object' && v ? JSON.stringify(v) : String(v) } catch { return 'unreadable value' } }
@@ -11,9 +12,9 @@
       const m = text(message).slice(0, 600)
       const id = `${kind}|${m.replace(/\d+/g, '#')}|${file || ''}|${line || 0}`
       const old = seen.get(id)
-      if (old) { old.count++; return }
+      if (old) { old.count++; if (old.times.length < 50) old.times.push(Date.now()); return }
       if (list.length >= 300) return
-      const e = { id, kind, message: m, file: String(file || ''), line: line || 0, count: 1 }
+      const e = { id, kind, message: m, file: String(file || ''), line: line || 0, count: 1, times: [Date.now()] }
       seen.set(id, e)
       list.push(e)
     }
@@ -34,7 +35,7 @@
       removeEventListener('error', onError, true); removeEventListener('unhandledrejection', onReject); removeEventListener('securitypolicyviolation', onPolicy)
       for (const k of ['error', 'warn']) if (console[k] === own[`${k}Ours`]) console[k] = own[k]
     }
-    setTimeout(stop, 60000)
+    setTimeout(stop, ms)
     Object.defineProperty(window, '__promptproWatch', { value: { list, stop }, configurable: true })
   }
 
@@ -65,6 +66,75 @@
       setTimeout(() => clearInterval(m.timer), 60000)
     }
     Object.defineProperty(window, '__promptproTimes', { value: m, configurable: true })
+    return 1
+  }
+
+  // Notes what the user does on the page, from "Record steps" until "Stop": which control was clicked, typed
+  // in or chosen from, never what was typed or chosen. Clicks made by scripts are left out.
+  function record(ms) {
+    const KEY = 'promptpro-steps', loaded = Math.round(performance.timeOrigin)
+    const CONTROLS = 'a[href],button,input,select,textarea,summary,label,[role=button],[role=link],[role=tab],[role=menuitem],[role=option],[role=checkbox],[role=radio],[role=switch],[contenteditable]:not([contenteditable=false]),[onclick]'
+    const steps = []
+    let before = null, place = '', node = null, entered = 0, away = false
+    const bare = () => location.href.split('#')[0]
+    const squeeze = s => String(s || '').trim().replace(/\s+/g, ' ').slice(0, 40)
+    const holdsText = e => e.isContentEditable || e.matches('textarea,select') || (e.matches('input') && !/^(?:button|submit|reset|image)$/.test(e.type))
+    /** A label's own words, without the choices or the text of a field inside it. */
+    const labelText = l => [...l.childNodes].filter(n => n.nodeType === 3 || (n.nodeType === 1 && !n.matches('input,select,textarea,button') && !n.querySelector('input,select,textarea,button'))).map(n => n.textContent).join(' ')
+    const labelOf = e => squeeze(holdsText(e)
+      ? (e.labels && e.labels[0] && labelText(e.labels[0])) || e.getAttribute('aria-label') || e.getAttribute('placeholder') || e.getAttribute('name')
+      : e.getAttribute('aria-label') || (e.matches(CONTROLS) || !e.children.length ? e.innerText : '') || (e.matches('input') ? e.value : '') || e.title || e.querySelector('img[alt]')?.alt)
+    const selectorOf = e => { const c = typeof e.className === 'string' ? e.className.trim().split(/\s+/)[0] : ''; return `${e.tagName.toLowerCase()}${e.id ? `#${CSS.escape(e.id)}` : c ? `.${CSS.escape(c)}` : ''}` }
+    const moved = at => { if (bare() !== place) { place = bare(); node = null; steps.push({ kind: 'open', at: at || Date.now(), page: place, count: 1 }) } }
+    const add = (kind, e) => {
+      moved()
+      const last = steps[steps.length - 1]
+      if (e === node && last.kind === kind) { if (kind === 'click' || kind === 'Enter') last.count++; return }
+      if (e === node && last.kind === 'select' && kind === 'click') return // Firefox reports the click on a list after the choice
+      // Clicking into a field only leads up to typing in it, and Enter between two lines of text is part of the text.
+      if (e === node && last.kind === 'click' && /^(?:type|select|file)$/.test(kind)) { last.kind = kind; return }
+      if (e === node && kind === 'type' && last.kind === 'Enter' && steps[steps.length - 2]?.kind === 'type') { steps.pop(); return }
+      if (steps.length >= 200) return
+      node = e
+      const step = { kind, at: Date.now(), page: place, count: 1, el: '', label: '', nth: '' }
+      if (e && !/^(?:HTML|BODY)$/.test(e.tagName)) {
+        step.el = selectorOf(e); step.label = labelOf(e)
+        const like = [...e.getRootNode().querySelectorAll(step.el)].slice(0, 500).filter(x => labelOf(x) === step.label)
+        if (like.length > 1) step.nth = `${like.indexOf(e) + 1} of ${like.length}`
+      }
+      steps.push(step)
+    }
+    const path = e => e.composedPath().filter(x => x.nodeType === 1)
+    const own = f => e => { if (e.isTrusted) try { f(e) } catch { /* the page's own work goes on */ } }
+    const heard = {
+      click: own(e => {
+        const all = path(e), hit = all.find(x => x.matches(CONTROLS)), link = all.find(x => x.matches('a[href]'))
+        away = !!link && /^https?:/.test(link.href) && link.origin !== location.origin
+        if (e.detail === 0 && Date.now() - entered < 100) return // the browser's own click after Enter
+        if (hit && hit.tagName === 'LABEL' && hit.control && !hit.control.disabled) return // its field gets a click of its own
+        if (hit || (all[0] && !/^(?:HTML|BODY)$/.test(all[0].tagName))) add('click', hit || all[0])
+      }),
+      input: own(e => { const t = path(e)[0]; if (!/^(?:checkbox|radio)$/.test(t.type)) add(t.tagName === 'SELECT' ? 'select' : t.type === 'file' ? 'file' : 'type', t) }),
+      keydown: own(e => { if (/^(?:Enter|Escape)$/.test(e.key) && !e.repeat && !e.isComposing) { if (e.key === 'Enter') entered = Date.now(); add(e.key, path(e)[0]) } }),
+      // The page can be gone before the tab has read the last step, so the next page of the site hands the steps over.
+      pagehide: () => { if (!away) try { moved(); sessionStorage.setItem(KEY, JSON.stringify({ loaded, steps })) } catch { /* the page may not store */ } },
+      pageshow: e => { if (e.persisted) { fetchBefore(); place = ''; moved() } },
+    }
+    const fetchBefore = () => { try { before = JSON.parse(sessionStorage.getItem(KEY)) || before; sessionStorage.removeItem(KEY) } catch { /* nothing was handed over */ } }
+    const stop = () => { for (const k of Object.keys(heard)) removeEventListener(k, heard[k], true) }
+    fetchBefore()
+    // On a page just opened, what failed since its start belongs to it; elsewhere the recording starts now.
+    moved(before || performance.now() < 3000 ? Math.max(Date.now() - performance.now(), before?.steps.at(-1)?.at || 0) : 0)
+    for (const k of Object.keys(heard)) addEventListener(k, heard[k], true)
+    setTimeout(stop, ms)
+    Object.defineProperty(window, '__promptproSteps', { configurable: true, value: { stop, take: () => { moved(); return { page: location.href, loaded, steps, before } } } })
+  }
+
+  /** Ends a recording and takes everything it put into the page away again. */
+  function unrecord() {
+    if (window.__promptproSteps) window.__promptproSteps.stop()
+    delete window.__promptproSteps
+    if (window.__promptproWatch) window.__promptproWatch.stop()
     return 1
   }
 
@@ -201,6 +271,15 @@
       const top = document.elementFromPoint(x, y)
       return !!top && top.contains(e)
     }
+    /** Whether what is clicked is the place around the element: it holds nothing else and shows a pointer, as a calendar's arrows do. */
+    const lent = e => { const p = e.parentElement, r = p.getBoundingClientRect(); return p.children.length === 1 && r.width >= 8 && r.height >= 8 && getComputedStyle(p).cursor === 'pointer' && p.innerText.trim() === e.innerText.trim() }
+    /** Whether an element without a size still shows its contents, which then take the clicks for it. */
+    const spills = (e, s) => {
+      if (s.display !== 'contents' && s.overflow !== 'visible') return false
+      const range = document.createRange()
+      range.selectNodeContents(e)
+      return [...range.getClientRects()].some(r => r.width >= 1 && r.height >= 1 && drawn(e, r.left + r.width / 2, r.top + r.height / 2))
+    }
     function faults(e, picked) {
       const r = e.getBoundingClientRect(), s = getComputedStyle(e), out = [], base = { name: name(e), w: px(r.width), h: px(r.height) }
       const gone = s.display === 'none' ? 'display' : s.visibility !== 'visible' ? 'visibility' : +s.opacity === 0 ? 'opacity' : ''
@@ -208,6 +287,8 @@
       if (!gone && !e.getClientRects().length && s.display !== 'contents') return picked ? [{ ...base, fault: 'hidden', why: 'something around it is not displayed' }] : []
       if (gone) return picked ? [{ ...base, fault: 'hidden', why: `${gone} is ${s[gone]}`, ...blame(e, gone) }] : []
       const words = (e.innerText || '').trim()
+      if ((r.width < 1 || r.height < 1) && (spills(e, s) || (!picked && lent(e)))) return []
+      if (s.display === 'contents') return picked ? [{ ...base, fault: 'hidden', why: 'something around it is not displayed' }] : []
       if (r.width < 1 || r.height < 1) return picked || (words && e.matches('button')) ? [{ ...base, fault: 'empty', ...blame(e, r.width < 1 ? 'width' : 'height') }] : []
       // Text for screen readers is squeezed into a dot on purpose.
       const forReaders = r.width <= 2 || r.height <= 2 || /^(?:rect\((?:0|1)px[, ]+(?:0|1)px[, ]+(?:0|1)px[, ]+(?:0|1)px\)|inset\((?:50|100)%.*\))$/.test(s.clip !== 'auto' ? s.clip : s.clipPath)
@@ -324,5 +405,9 @@
   }
 
   const missing = 'typeof $0 === "undefined" ? null : $0'
-  self.PromptProPage = { measure: `(${measure})()`, watch: `(${watch})();(${measure})(true)`, read: names => `(${read})(${missing}, ${JSON.stringify(names || [])})`, stop: 'window.__promptproWatch && window.__promptproWatch.stop(), 1' }
+  const RECORD_MS = 600000
+  self.PromptProPage = { RECORD_MS, unrecord: `(${unrecord})()`,
+    // Starts the recording where it is not running yet, such as on a page just opened, and returns what there is so far.
+    steps: `(() => { if (!window.__promptproSteps) { (${watch})(${RECORD_MS}); (${record})(${RECORD_MS}) } return { ...window.__promptproSteps.take(), errors: window.__promptproWatch.list } })()`,
+    measure: `(${measure})()`, watch: `(${watch})();(${measure})(true)`, read: names => `(${read})(${missing}, ${JSON.stringify(names || [])})`, stop: 'window.__promptproWatch && window.__promptproWatch.stop(), 1' }
 })()

@@ -10,6 +10,9 @@ set -euo pipefail
   { echo "Give this terminal Accessibility permission: System Settings > Privacy & Security > Accessibility" >&2; exit 1; }
 repo=${1:-$(cd "$(dirname "$0")/../.." && pwd)} ref=${2:-HEAD}
 source "$(dirname "$0")/../lock.sh"
+# The checks find the app by its name: with another PromptPro open they would read that one's window, and it could
+# save the texts they copy.
+if pgrep -xq PromptPro; then echo "Quit PromptPro first: the checks would mix it up with the build under test" >&2; exit 1; fi
 lock="$(gate_lock_dir)/promptpro-ci-macos.lock"
 gate_lock "$lock" "macOS gate"
 work=$(mktemp -d)

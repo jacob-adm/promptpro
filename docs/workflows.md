@@ -121,7 +121,7 @@ Both runs also check the Privacy page's two facts on the running app (`privacy.e
 | W-137 | Command line | Press Tab in a terminal to finish a command, a prompt name, a blank or one of its choices | verified | tests/e2e-app/cli.e2e.mjs |
 | W-138 | Command line | Compare two prompts on a model in a terminal: pick answers without being told which prompt wrote them, and get a result | verified | tests/e2e-app/cli.e2e.mjs |
 | W-139 | A/B testing | Pick the answers of a saved comparison without being told which prompt wrote them, across a restart, and get a result | verified | tests/e2e-app/abtest.e2e.mjs |
-| W-140 | Extension | In Chromium's developer tools, find what is wrong on a page, copy a prompt about it, and check the page again after a change | verified | tests/e2e-app/devtools.e2e.mjs |
+| W-140 | Extension | In Chromium's developer tools, find what is wrong on a page, record the steps that lead to it, copy a prompt about it, and check the page again after a change | verified | tests/e2e-app/devtools.e2e.mjs |
 | W-141 | Extension | The same in the developer tools of Firefox and Google Chrome on macOS | verified | tests/macos/devtools.macos.mjs |
 
 W-64: the real-app test sets the folder through the same command the folder dialog calls. Picking the folder in GTK's Select Folder dialog is checked by hand, because that dialog takes no input under Xvfb.

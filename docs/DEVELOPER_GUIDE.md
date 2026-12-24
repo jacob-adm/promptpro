@@ -71,6 +71,22 @@ The three `ci/` scripts test a committed revision (`git archive`), and keep carg
 
 Cargo never trims that build output, and it grows with every revision built. While it holds its lock, each gate measures its own cache (`promptpro-ci-target`, `promptpro-ci-windows-target`, or `~/Library/Caches/promptpro-ci-macos-target`) and removes it when it is larger than `PROMPTPRO_CI_CACHE_MB` megabytes (default 20480), saying how large it was; that run then builds from scratch.
 
+### Known library alerts
+
+GitHub lists two alerts for `src-tauri/Cargo.lock`, and `cargo audit` prints both as warnings. Neither library can be updated while the app is on Tauri 1, whose last version (1.8.3) needs the old ones. Checked on 23 December 2026, neither fault can be reached in PromptPro:
+
+| Library | Fault | Why it is not reached |
+| --- | --- | --- |
+| `glib` 0.15.12 (fixed in 0.20.0) | [Reading a list of strings with `VariantStrIter` can crash](https://github.com/advisories/GHSA-wrw7-89jp-8q8g) | Nothing outside `glib` names that iterator or the function that returns it, in PromptPro or in any locked crate. `glib` is part of the Linux build only. |
+| `rand` 0.7.3 (fixed in 0.8.6) | [Random numbers drawn inside a custom logger](https://github.com/advisories/GHSA-cq8v-f236-94qc) | It runs only while the app is being built and is not in the app. The fault also needs its `log` feature, which is off. PromptPro's own random numbers come from 0.8.8, which has the fix. |
+
+To check again after a dependency change, run in `src-tauri`:
+
+- `cargo tree --target all -e normal,no-proc-macro -i rand@0.7.3` prints no tree while `rand` 0.7.3 stays out of the app.
+- `grep -rlE "VariantStrIter|array_iter_str" src ~/.cargo/registry/src` lists only files of `glib` itself. The registry folder also holds crates of other projects, so check any other name against `Cargo.lock`.
+
+The current Tauri 2 (2.13.1) needs `glib` 0.22, which has the fix. Moving the app to it has not been tried.
+
 ## Workflows and documentation guards
 
 [`docs/workflows.md`](workflows.md) lists every user workflow with an ID (`W-01`, `W-02`, ...). A workflow is `verified` only when an end-to-end test drives it in the real app; otherwise it is `manual`, with the reason stated. The [manual](manual/README.md) describes every verified workflow and gives its ID; a statement there without an ID claims no end-to-end test.

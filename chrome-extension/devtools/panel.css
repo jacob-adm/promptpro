@@ -14,6 +14,10 @@ main { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; }
 section { padding: 10px 14px; overflow: auto; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 section + section { border-left: 1px solid var(--line); }
 h2 { font-size: 12px; font-weight: 600; color: var(--soft); }
+ol { padding-left: 22px; margin-top: 4px; }
+ol li { overflow-wrap: anywhere; }
+ol small { display: block; }
+#record.on { background: #b91c1c; border-color: #b91c1c; color: #fff; }
 ul { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 li label { display: flex; gap: 9px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; cursor: pointer; }
 li input { margin-top: 3px; accent-color: var(--accent); flex: none; }

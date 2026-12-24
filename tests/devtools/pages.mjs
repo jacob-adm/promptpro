@@ -36,6 +36,16 @@ export const more = {
   cookie: { finds: /The browser refuses the cookie "cart_id".*SameSite=None needs Secure/s, body: `<h1>Sign in</h1><script>fetch('/api/login', { method: 'POST' })</script>` },
   insecure: { finds: /http:\/\/shop\.example\/widget\.js was not loaded.*over http/s, https: true, look: true, body: `<h1>Chat</h1><script src="http://shop.example/widget.js"></script>` },
 }
+// Two pages a tester goes through: what they do on them is recorded. The first call fails without a word from the page.
+export const steps = {
+  basket: `<h1>Basket</h1><label>Card number <input id="card" type="text"></label> <label>Country <select id="land"><option>France</option><option>secretChoice55</option></select></label>
+<label><input type="checkbox" id="terms"> I agree</label> <select id="many" size="2"><option>One</option><option id="two">secretList66</option></select> <button class="add">Add</button> <button class="add">Add</button> <p><a id="go" href="/page/steps-pay">Go to payment</a></p>
+<script>for (const b of document.querySelectorAll('.add')) b.onclick = () => fetch('/api/gone'); setTimeout(() => document.querySelector('.add').click(), 50)</script>`,
+  pay: `<h1>Payment</h1><form id="f"><input id="code" type="password" placeholder="Card code"><button id="pay">Pay now</button></form><p id="p"></p>
+<script>f.onsubmit = e => { e.preventDefault(); fetch('/api/pay', { method: 'POST', body: '{"amount":4}' }).then(r => { if (!r.ok) { p.textContent = 'Something went wrong'; throw new Error('payment failed') } }) }</script>`,
+}
+export const typed = ['4111secret22', 'code9secret', 'secretChoice55', 'secretList66']
+
 // Values that must never be shown: stored items, a cookie, and a header of the same answer.
 export const moreSecrets = ['stored91Half', 'plain77Text', 'cookie42Value', 'header43Value']
 
@@ -71,6 +81,9 @@ export const clean = {
   worker: `<h1>Map</h1><script>const u = URL.createObjectURL(new Blob(['1'])); fetch(u).then(r => r.text()); new Worker(URL.createObjectURL(new Blob(['postMessage(1)'])))</script>`,
   // An answer that keeps coming, and a request without one: both are still under way, not faults.
   open: `<h1>Live prices</h1><script>fetch('/api/stream').then(a => { window.kept = a }); fetch('/api/never')</script>`,
+  // Buttons without a box of their own: their text is shown and takes the clicks, or the cell around them does.
+  boxless: `<p><button onclick="1" style="display:contents">Next month</button> <button style="width:0;height:0;padding:0;border:0;overflow:visible">Back</button></p>
+<table><tr><th style="width:46px;height:26px;cursor:pointer"><button style="all:unset;font-size:0"><span style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)">Earlier</span></button></th></tr></table>`,
   form: `<form><label>Name <input name="n"></label><label>Mail <input type="email"></label><button>Send</button></form>`,
   article: `<header style="position:sticky;top:0;background:#fff">News</header><h1>Title</h1><p>Text <a href="#a">link</a></p><span style="position:absolute;width:1px;height:1px;overflow:hidden">Skip to content</span>`,
   app: `<div id="x"></div><script>fetch('/api/ok').then(r => r.json()).then(d => { x.textContent = d.ok })</script>`,
@@ -98,6 +111,6 @@ console.error('login failed token=${s[19]} password: ${s[20]} key ${s[29]}'); Pr
 }
 export const pageFor = (name, other, fixed) => {
   const f = faulty[name] || more[name]
-  const body = f ? noise + (fixed && mended[name] || f.body) : clean[name] || moreClean[name] || special[name]
+  const body = f ? noise + (fixed && mended[name] || f.body) : clean[name] || moreClean[name] || special[name] || steps[name.replace(/^steps-/, '')]
   return { csp: fixed ? undefined : f?.csp, html: html(body).replaceAll('OTHER', other) }
 }

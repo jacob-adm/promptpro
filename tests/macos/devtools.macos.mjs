@@ -15,7 +15,7 @@ const chromeParts = chrome ? parts('chrome', { E2E_CHROME: CHROME }, 5) : []
 
 async function passes(started) {
   const all = await started
-  assert.equal(all.length, 12)
+  assert.equal(all.length, 13)
   for (const { code, out } of all) {
     console.log(out)
     assert.equal(code, 0, out)

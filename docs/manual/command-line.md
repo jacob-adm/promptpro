@@ -278,4 +278,4 @@ Add `--help` to any command, such as `promptpro use --help`, to see that command
 
 ---
 
-[← Browser extension](browser-extension.md) · [Manual home](README.md) · [Hidden characters →](hidden-characters.md)
+[← iPhone](iphone.md) · [Manual home](README.md) · [Hidden characters →](hidden-characters.md)

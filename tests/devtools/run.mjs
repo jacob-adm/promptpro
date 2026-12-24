@@ -11,11 +11,12 @@ import { execFileSync } from 'node:child_process'
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { clean, faulty, more, moreClean, moreSecrets, pageFor, secrets, special } from './pages.mjs'
+import { clean, faulty, more, moreClean, moreSecrets, pageFor, secrets, special, typed } from './pages.mjs'
 
 const which = process.argv[2]
 // The checks split into parts that can run side by side: 1 and 2 faulty pages, 3 clean pages, 4 special
-// ones, 5 to 8 "Check again" on repaired and unrepaired pages, 9 to 12 load times, stored items, headers and cookies.
+// ones, 5 to 8 "Check again" on repaired and unrepaired pages, 9 to 12 load times, stored items, headers and cookies,
+// 13 recorded steps and what is covered for a moment only.
 const part = process.argv[3]
 const only = Number(part) ? undefined : part
 const runs = n => !Number(part) || Number(part) === n
@@ -67,6 +68,7 @@ const site = port => async (q, res) => {
     if (pathname === '/api/login') { res.setHeader('set-cookie', 'cart_id=cookie42Value; SameSite=Lax'); return send(200, 'application/json', '{}') }
     if (pathname === '/missing.png') return send(200, 'image/png', PIXEL)
   }
+  if (pathname.startsWith('/left/')) return send(204, 'text/plain', '')
   if (pathname === '/app.js') return send(200, 'text/html', '<!doctype html><title>Shop</title>')
   if (pathname === '/busy.js') return send(200, 'text/javascript', 'const t = performance.now(); while (performance.now() - t < 1500);')
   if (pathname === '/big.png') return send(200, 'image/png', picture(2400, 1500))
@@ -95,7 +97,7 @@ const wait = ms => new Promise(r => setTimeout(r, ms))
 const d = document
 const rows = id => [...d.querySelectorAll('#' + id + ' li')].map(l => [l.querySelector('b').textContent, l.querySelector('small').textContent, l.querySelector('label > span:last-child').textContent])
 const idle = async () => { for (let i = 0; i < 300 && d.getElementById('look').disabled; i++) await wait(100) }
-const state = () => { return { summary: d.getElementById('summary').textContent, state: d.getElementById('state').textContent, limits: d.getElementById('limits').textContent, site: rows('site'), minor: rows('minor'), result: [...d.querySelectorAll('#result li')].map(l => [...l.querySelectorAll('.tag, b, small')].map(x => x.textContent)), elsewhere: rows('elsewhere'), text: d.getElementById('text').value, shown: d.body.innerText, hacked: !!window.hacked } }
+const state = () => { return { summary: d.getElementById('summary').textContent, state: d.getElementById('state').textContent, limits: d.getElementById('limits').textContent, site: rows('site'), minor: rows('minor'), steps: d.getElementById('steps-box').hidden ? '' : d.getElementById('steps').innerText, record: d.getElementById('record').textContent, result: [...d.querySelectorAll('#result li')].map(l => [...l.querySelectorAll('.tag, b, small')].map(x => x.textContent)), elsewhere: rows('elsewhere'), text: d.getElementById('text').value, shown: d.body.innerText, hacked: !!window.hacked } }
 addEventListener('load', async () => {
   for (;;) {
     const job = await (await fetch('${SITE}/__next')).json()
@@ -108,8 +110,10 @@ addEventListener('load', async () => {
       if (job.click === 'look') d.getElementById('look').click()
       if (job.click === 'watch') { d.getElementById('watch').click(); out.asked = !d.getElementById('ask').hidden; d.getElementById('ask-yes').click() }
       if (job.click === 'again') { d.getElementById('again').click(); out.asked = !d.getElementById('ask').hidden; if (out.asked) d.getElementById('ask-yes').click() }
+      if (job.begin) { d.getElementById(job.begin).click(); await wait(900); Object.assign(out, state()) }
+      if (job.click === 'stop') d.getElementById('record').click()
       if (job.click === 'save') { d.getElementById('save').click(); await wait(1500) }
-      await wait(50); await idle(); out.ms = Math.round(performance.now() - t); Object.assign(out, state())
+      await wait(50); if (!job.begin) await idle(); out.ms = Math.round(performance.now() - t); Object.assign(out, state())
     } catch (e) { out.failed = String(e && e.stack || e) }
     await fetch('${SITE}/__done', { method: 'POST', body: JSON.stringify(out) })
   }
@@ -144,7 +148,19 @@ if (runs(10) || only === 'insecure') {
   servers.push(createSecure({ key: readFileSync(join(home, 'key.pem')), cert: readFileSync(join(home, 'cert.pem')) }, site(BASE + 400)).listen(BASE + 400, '127.0.0.1'))
 }
 const env = { ...process.env, HOME: home }
+/** Real input through the browser's debugging protocol. */
+const byHand = call => async (selector, text) => {
+  const at = (await call('Runtime.evaluate', { returnByValue: true, expression: `(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2] })()` })).result.result.value
+  if (text === 'secretChoice55') { // the list of a select opens outside the page, so the letter chooses
+    await call('Runtime.evaluate', { expression: `document.querySelector(${JSON.stringify(selector)}).focus()` })
+    for (const type of ['keyDown', 'keyUp']) await call('Input.dispatchKeyEvent', { type, key: 's', code: 'KeyS', ...(type === 'keyDown' ? { text: 's' } : {}) })
+    return
+  }
+  for (const type of ['mousePressed', 'mouseReleased']) await call('Input.dispatchMouseEvent', { type, x: at[0], y: at[1], button: 'left', clickCount: 1 })
+  if (text) for (const c of text) await call('Input.insertText', { text: c })
+}
 let program, session, reopen = async () => {}
+let act // clicks and types on the page as a person would: the browser marks such input as real
 if (which === 'chrome') {
   // Google Chrome takes an unpacked extension only over the DevTools pipe. The page is opened after
   // that, so its developer tools start with the extension; the empty first tab is closed.
@@ -157,16 +173,29 @@ if (which === 'chrome') {
     rest = parts.pop()
     for (const m of parts.map(x => JSON.parse(x))) replies.get(m.id)?.(m)
   })
-  const call = (method, params = {}) => new Promise(r => { replies.set(++id, r); program.stdio[3].write(`${JSON.stringify({ id, method, params })}\0`) })
+  const call = (method, params = {}, sessionId) => new Promise(r => { replies.set(++id, r); program.stdio[3].write(`${JSON.stringify({ id, method, params, sessionId })}\0`) })
   const first = (await call('Target.getTargets')).result.targetInfos.filter(x => x.type === 'page')
   const loaded = await call('Extensions.loadUnpacked', { path: ext })
   if (loaded.error) throw new Error(`Chrome did not load the extension: ${loaded.error.message}`)
-  await call('Target.createTarget', { url: `${SITE}/page/form` })
+  const { targetId } = (await call('Target.createTarget', { url: `${SITE}/page/form` })).result
+  const { sessionId } = (await call('Target.attachToTarget', { targetId, flatten: true })).result
+  act = byHand((method, params) => call(method, params, sessionId))
   for (const x of first.filter(x => x.url === 'about:blank')) await call('Target.closeTarget', { targetId: x.targetId })
   console.log(`Google Chrome ${(await call('Browser.getVersion')).result.product}`)
 } else if (which === 'chromium') {
   program = spawn(process.env.E2E_CHROMIUM, ['--headless=new', '--ignore-certificate-errors', '--no-first-run', '--use-mock-keychain', ...(process.platform === 'linux' ? ['--no-sandbox'] : []), `--user-data-dir=${join(home, 'profile')}`,
-    '--auto-open-devtools-for-tabs', `--load-extension=${ext}`, `--disable-extensions-except=${ext}`, `${SITE}/page/form`], { stdio: 'ignore', env })
+    '--auto-open-devtools-for-tabs', `--remote-debugging-port=${DRIVER_PORT}`, '--remote-allow-origins=*', `--load-extension=${ext}`, `--disable-extensions-except=${ext}`, `${SITE}/page/form`], { stdio: 'ignore', env })
+  let socket, id = 0
+  const replies = new Map()
+  act = byHand(async (method, params) => {
+    if (!socket) {
+      const page = (await (await fetch(`http://127.0.0.1:${DRIVER_PORT}/json/list`)).json()).find(t => t.type === 'page' && t.url.startsWith(SITE))
+      socket = new WebSocket(page.webSocketDebuggerUrl)
+      socket.onmessage = m => { const got = JSON.parse(m.data); replies.get(got.id)?.(got) }
+      await new Promise(r => { socket.onopen = r })
+    }
+    return new Promise(r => { replies.set(++id, r); socket.send(JSON.stringify({ id, method, params })) })
+  })
 } else {
   program = spawn(process.env.E2E_GECKODRIVER, ['--port', String(DRIVER_PORT), '--marionette-port', String(BASE + 3), '--websocket-port', String(BASE + 4), '--allow-system-access'], { stdio: 'ignore', env })
   const wd = async (path, body) => {
@@ -180,6 +209,15 @@ if (which === 'chrome') {
   await wd(`${session}/moz/addon/install`, { path: ext, temporary: true })
   await wd(`${session}/url`, { url: `${SITE}/page/form` })
   await wd(`${session}/moz/context`, { context: 'chrome' })
+  act = async (selector, text) => {
+    await wd(`${session}/moz/context`, { context: 'content' })
+    try {
+      const find = async value => Object.values(await wd(`${session}/element`, { using: 'css selector', value }))[0]
+      if (text === 'secretChoice55') await wd(`${session}/element/${await find(`${selector} option:last-child`)}/click`, {})
+      else await wd(`${session}/element/${await find(selector)}/click`, {})
+      if (text && text !== 'secretChoice55') await wd(`${session}/element/${await find(selector)}/value`, { text })
+    } finally { await wd(`${session}/moz/context`, { context: 'chrome' }) }
+  }
   // Firefox stops answering an extension after some page changes in one tab, until its tools are
   // reopened (the panel says so). So each page here gets freshly opened tools.
   reopen = async () => { await wd(`${session}/execute/async`, { args: [], script: `const done = arguments[0]
@@ -305,6 +343,58 @@ try {
     await visit('slow-server', { click: 'look', settle: 3500 })
     const r = await ask({ click: 'again' })
     mark('a load time is not compared without a new load', r.result[0]?.[0] === 'Not seen', JSON.stringify(r.result))
+  }
+  if (only ? only === 'steps' : runs(13) && Number(part)) {
+    const pay = async () => { await act('#code', typed[1]); await act('#pay'); await sleep(700) }
+    await visit('steps-basket')
+    let r = await ask({ begin: 'record' })
+    mark('recording starts without a reload', r.record === 'Stop recording' && !r.failed && /^Do the steps/.test(r.state), `${r.record} ${r.state}`)
+    await act('#card', typed[0]); await act('#land', typed[2]); await act('#terms'); await act('#two'); await act('.add ~ .add')
+    await sleep(300)
+    await act('#go')
+    await sleep(1200)
+    await pay()
+    r = await ask({ click: 'stop' })
+    if (process.env.SHOW) console.log(r.text, r.limits)
+    const want = ['1. Open ', '2. Type in "Card number" (input#card)', '3. Choose an option in "Country" (select#land)', '4. Click "I agree" (input#terms)', '5. Choose an option in select#many', '6. Click "Add" (button.add, 2 of 2)', '   → GET /api/gone returned 404',
+      '7. Click "Go to payment" (a#go)', '   → /page/steps-pay opens', '8. Type in "Card code" (input#code)', '9. Click "Pay now" (button#pay)', '   → POST /api/pay returned 500']
+    const lines = r.text.split('\n'), missing = []
+    let from = 0
+    for (const w of want) { const i = lines.findIndex((l, n) => n >= from && l.startsWith(w)); if (i < 0) missing.push(w); else from = i + 1 }
+    mark('the steps on both pages are listed in order, each failure under its step', !missing.length && !lines.some(l => l.startsWith('10. ')), missing.length ? `missing ${JSON.stringify(missing)}\n${r.text}` : '')
+    const told = typed.filter(x => JSON.stringify(r).includes(x))
+    mark('nothing typed or chosen is in the report', !told.length, told.join(', '))
+    mark('the page\'s own error is recorded too', JSON.stringify([r.site, r.minor]).includes('payment failed'), JSON.stringify(line(r.site)))
+    log = []
+    await ask({ run: `fetch('/left/' + [typeof window.__promptproSteps, sessionStorage.length, /native code/.test(console.error)].join('-'))` })
+    mark('the finished recording leaves nothing in the page', log.some(l => l.endsWith('/left/undefined-0-true')), log.join(', '))
+    for (const repaired of [true, false]) {
+      fixed = false
+      await visit('steps-pay')
+      await ask({ begin: 'record' }); await pay(); await ask({ click: 'stop' })
+      fixed = repaired
+      const begun = await ask({ begin: 'again' })
+      await pay()
+      r = await ask({ click: 'stop' })
+      const said = r.result.find(x => /api\/pay/.test(x[1]))
+      mark(`${repaired ? 'repaired' : 'unrepaired'} fault after the steps were repeated`, begun.record === 'Stop and compare' && said?.[0] === (repaired ? 'Fixed' : 'Still there'), `${JSON.stringify(r.result)} ${r.state}`)
+      if (repaired) {
+        fixed = false
+        await visit('steps-pay')
+        await ask({ begin: 'record' }); await pay(); await ask({ click: 'stop' })
+        await ask({ begin: 'again' })
+        r = await ask({ click: 'stop' })
+        mark('without the steps nothing is called fixed or gone', r.result.length > 0 && r.result.every(x => x[0] === 'Not seen'), JSON.stringify(r.result))
+      }
+    }
+    const lid = ms => `{ const v = document.createElement('div'); v.id = 'lid'; v.style.cssText = 'position:fixed;inset:0'; document.body.append(v); ${ms ? `setTimeout(() => v.remove(), ${ms})` : ''} }`
+    await visit('form')
+    r = await ask({ run: lid(900), click: 'look' })
+    mark('what is covered for a moment is not listed', r.site.length === 0 && r.ms > 1000, `${JSON.stringify(line(r.site))} ${r.ms} ms`)
+    r = await ask({ run: lid(0), click: 'look' })
+    mark('what stays covered is', /cannot be clicked/.test(JSON.stringify(r.site)), JSON.stringify(line(r.site)))
+    r = await visit('boxless', { run: `for (const b of document.querySelectorAll('button')) b.style.cssText = 'width:0;height:0;padding:0;border:0;overflow:hidden'; document.querySelector('th').style.cursor = 'auto'`, click: 'look' })
+    mark('a button without a size that shows nothing is still listed', r.site.filter(x => /has no size/.test(x[0])).length === 3, JSON.stringify(line(r.site)))
   }
   console.log(`${which}: ${found} causes in the first three, ${wrong} false causes on clean pages, ${results.filter(Boolean).length} of ${results.length} checks passed`)
 } catch (e) { console.log(`FAIL ${e.message}`); results.push(false) } finally {

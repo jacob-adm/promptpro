@@ -8,6 +8,7 @@
 
 use chrono::{DateTime, Utc};
 use promptpro_lib::db::{Database, Prompt, Upsert};
+pub use crate::prompt_file::{parse, Parsed};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -101,40 +102,6 @@ pub fn without_extras(content: &str) -> String {
         }
     }
     format!("---\n{}{}", known.iter().map(|l| format!("{l}\n")).collect::<String>().trim_end_matches('\n'), body)
-}
-
-#[derive(Debug, Default, PartialEq, Eq)]
-pub struct Parsed {
-    pub id: Option<String>,
-    pub category: Option<String>,
-    pub context: Option<String>,
-    pub favorite: Option<bool>,
-    pub text: String,
-}
-
-/// Reads front matter if present; a file without it is all prompt text.
-pub fn parse(content: &str) -> Parsed {
-    let content = content.replace("\r\n", "\n");
-    let mut parsed = Parsed::default();
-    let body = match content.strip_prefix("---\n").and_then(|rest| rest.split_once("\n---\n").or_else(|| rest.split_once("\n---").filter(|(_, b)| b.is_empty()))) {
-        Some((head, body)) => {
-            for line in head.lines() {
-                let Some((k, v)) = line.split_once(':') else { continue };
-                let v = v.trim().to_string();
-                match k.trim() {
-                    "id" if !v.is_empty() => parsed.id = Some(v),
-                    "category" if !v.is_empty() => parsed.category = Some(v),
-                    "context" if !v.is_empty() => parsed.context = Some(v),
-                    "favorite" => parsed.favorite = v.parse().ok(),
-                    _ => {}
-                }
-            }
-            body.to_string()
-        }
-        None => content,
-    };
-    parsed.text = body.strip_suffix('\n').unwrap_or(&body).to_string();
-    parsed
 }
 
 /// File name for a new file: a slug of the first line plus the id's first 8 characters.

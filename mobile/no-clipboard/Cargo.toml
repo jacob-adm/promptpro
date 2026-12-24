@@ -1,0 +1,6 @@
+[package]
+name = "arboard"
+version = "3.0.0"
+edition = "2021"
+description = "Stands in for the desktop clipboard library on the phone, where the app passes the clipboard's text itself"
+publish = false

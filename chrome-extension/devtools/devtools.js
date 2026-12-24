@@ -4,6 +4,8 @@ const net = chrome.devtools.network
 const views = new Set() // open PromptPro tabs
 let requests = []
 let since = 0 // requests that started earlier belong to the page before
+let held = null // while steps are recorded, requests are kept from this time on, across pages
+const oldest = () => held ?? since
 
 const header = (list, name) => (list || []).find(h => h.name.toLowerCase() === name)?.value
 
@@ -98,9 +100,9 @@ async function note(q, ended = true) {
 
 net.onRequestFinished.addListener(async q => {
   const started = +new Date(q.startedDateTime)
-  if (started < since) return
+  if (started < oldest()) return
   if (!q.response.status && /ERR_FAILED/.test(q.response._error || '')) q = await later(q)
-  if (started < since) return
+  if (started < oldest()) return
   await note(q)
 })
 
@@ -114,7 +116,7 @@ async function catchUp() {
   const known = new Set(requests.map(r => key(r.url, r.method, r.started)))
   const missed = (log?.entries || []).filter(q => {
     const started = +new Date(q.startedDateTime)
-    return q.response?.status > 0 && started >= since && !known.has(key(q.request.url, q.request.method, started))
+    return q.response?.status > 0 && started >= oldest() && !known.has(key(q.request.url, q.request.method, started))
   })
   // The text of an answer can take long to come, or never does: what is known is enough by then.
   await Promise.race([Promise.all(missed.slice(-200).map(q => note(q, false))), new Promise(done => setTimeout(done, 700))])
@@ -124,13 +126,18 @@ async function catchUp() {
 net.onNavigated.addListener(url => {
   const page = requests.findLast(r => r.type === 'document' && r.url.split('#')[0] === String(url).split('#')[0])
   since = page ? page.started : Date.now() - 1000
-  requests = requests.filter(r => r.started >= since)
+  requests = requests.filter(r => r.started >= oldest())
   post({ promptpro: 'navigated', requests })
 })
 
 function attach(view) {
   views.add(view)
   view.catchUp = catchUp
+  view.hold = on => {
+    held = on ? since : null
+    requests = requests.filter(r => r.started >= oldest())
+    post({ promptpro: 'requests', requests })
+  }
   view.postMessage({ promptpro: 'requests', requests }, location.origin)
 }
 

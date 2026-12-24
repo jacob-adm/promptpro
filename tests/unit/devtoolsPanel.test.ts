@@ -8,6 +8,9 @@ interface Engine {
   causes: (r: object) => { site: Row[]; minor: Row[]; elsewhere: Row[] }
   compare: (before: Row[], after: object) => { state: string; title: string; detail: string }[]
   promptText: (rows: Row[], about?: object) => string
+  settle: (first: object, later: object) => { elements: object[]; again: Record<string, { faults: object[] }>; selected: { faults: object[] } | null }
+  story: (steps: object[], rows?: object[]) => { text: string; then: { text: string }[] }[]
+  repeated: (before: object[], now: object[]) => boolean
   intoPrompt: (template: string, report: string) => string
   clean: (text: unknown, max?: number) => string
   cleanUrl: (url: string) => string
@@ -17,7 +20,7 @@ const read = (f: string) => readFileSync(`chrome-extension/${f}`, 'utf8')
 const context = vm.createContext({ URL }) as { self: unknown; PromptProEngine: Engine }
 context.self = context
 for (const f of ['secret-rules.js', 'devtools/engine.js']) vm.runInContext(read(f), context)
-const { causes, compare, promptText, intoPrompt, clean, cleanUrl, reason } = context.PromptProEngine
+const { causes, compare, settle, story, repeated, promptText, intoPrompt, clean, cleanUrl, reason } = context.PromptProEngine
 const page = 'https://shop.example/cart'
 const request = (over: object) => ({ method: 'GET', url: 'https://shop.example/api/x', status: 200, ms: 20, type: 'fetch', mode: 'cors', allowOrigin: true, ...over })
 
@@ -350,4 +353,56 @@ it('the DevTools panel has no code that sends a request or writes page text as H
   for (const f of readdirSync('chrome-extension/devtools').filter(n => n.endsWith('.js'))) {
     expect(read(`devtools/${f}`), f).not.toMatch(/\bfetch\(|XMLHttpRequest|WebSocket|EventSource|sendBeacon|innerHTML|insertAdjacentHTML|document\.write/)
   }
+})
+
+describe('DevTools panel: a second look at what is covered', () => {
+  const lid = (name: string) => ({ fault: 'covered', name, by: 'div#lid' })
+
+  it('keeps only what is covered both times, and leaves other faults alone', () => {
+    const first = { elements: [lid('button#a'), lid('button#b'), { fault: 'empty', name: 'button#c' }], again: { 'button#a': { faults: [lid('button#a')] }, 'button#b': { faults: [lid('button#b')] } }, selected: { faults: [lid('button#b')] } }
+    const kept = settle(first, { elements: [lid('button#a')], again: { 'button#a': { faults: [lid('button#a')] } } })
+    expect(kept.elements).toEqual([lid('button#a'), { fault: 'empty', name: 'button#c' }])
+    expect([kept.again['button#a'].faults.length, kept.again['button#b'].faults.length, kept.selected?.faults.length]).toEqual([1, 0, 0])
+  })
+})
+
+describe('DevTools panel: recorded steps', () => {
+  const open = (at: number, url: string) => ({ kind: 'open', at, page: url, count: 1 })
+  const did = (kind: string, at: number, el: string, label = '', more = {}) => ({ kind, at, el, label, nth: '', page, count: 1, ...more })
+  const steps = [open(100, page), did('type', 200, 'input#mail', 'Mail'), did('click', 300, 'button.add', 'Add', { nth: '2 of 3', count: 2 }), open(500, 'https://shop.example/pay?key=abc'), did('Enter', 600, 'input#code')]
+
+  it('says what was done, and puts a page or a failure under the step it came after', () => {
+    const rows = causes({ page, requests: [request({ status: 500, started: 350 }), request({ status: 500, started: 650 }), request({ status: 404, url: 'https://shop.example/old', started: 50 })] }).site
+    expect(story(steps, rows).map(s => [s.text, ...s.then.map(t => t.text)])).toEqual([
+      ['Open https://shop.example/cart'],
+      ['Type in "Mail" (input#mail)'],
+      ['Click "Add" (button.add, 2 of 3), 2 times', 'GET /api/x returned 500', '/pay?key=… opens'],
+      ['Press Enter in input#code', 'GET /api/x returned 500'],
+    ])
+  })
+
+  it('removes secrets from labels, ignores unknown kinds and keeps the steps inside the marked block', () => {
+    const text = promptText([], { page, steps: [open(1, page), did('click', 2, 'a#x', '``` password: hunter22'), did('constructor', 3, 'b')] })
+    expect(text).not.toContain('hunter22')
+    expect(text.split('\n').filter(l => l.includes('```'))).toHaveLength(3)
+    expect(text).toContain('Steps to reproduce:\n1. Open https://shop.example/cart\n2. Click')
+    expect(text).not.toContain('\n3. ')
+  })
+
+  it('knows whether the steps were all repeated, in order', () => {
+    expect(repeated(steps, [...steps, did('click', 900, 'a#more')])).toBe(true)
+    expect(repeated(steps, [steps[0], steps[4], steps[2], steps[1]])).toBe(false)
+  })
+
+  it('does not call an error gone when the steps before it were not repeated', () => {
+    const before = causes({ page, errors: [{ kind: 'error', message: 'x is null', times: [400] }] }).site
+    expect(compare(before, { page, errors: [], repeated: false })[0].state).toBe('unseen')
+    expect(compare(before, { page, errors: [], repeated: true })[0].state).toBe('gone')
+  })
+
+  it('keeps a fault of an earlier page on another address among the likely causes', () => {
+    const requests = [request({ url: 'https://pay.example/x', status: 500, from: 'https://pay.example' })]
+    expect(causes({ page, requests }).site).toHaveLength(0)
+    expect(causes({ page, requests, visited: ['https://pay.example/start', page] }).site).toHaveLength(1)
+  })
 })

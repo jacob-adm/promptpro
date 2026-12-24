@@ -10,6 +10,7 @@
     <strong>PromptPro</strong>
     <button id="look" class="main" title="Reads the page as it is now. Nothing is loaded again.">What's wrong here?</button>
     <button id="watch" title="Loads the page again and records its errors from the first line">Reload and watch</button>
+    <button id="record" title="Notes what you do on the page until you stop, and what fails meanwhile">Record steps</button>
     <button id="again" title="Looks at the page once more and compares it with the first check" disabled>Check again</button>
     <span id="state" role="status"></span>
   </header>
@@ -21,6 +22,7 @@
   <main>
     <section aria-label="Likely causes">
       <div id="result-box" hidden><h2>Since the first check</h2><ul id="result"></ul></div>
+      <div id="steps-box" hidden><h2>Your steps</h2><ol id="steps"></ol></div>
       <h2 id="summary">Click What's wrong here? to check this page.</h2>
       <ul id="site"></ul>
       <details id="elsewhere-box" hidden><summary></summary><ul id="elsewhere"></ul></details>

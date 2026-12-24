@@ -217,6 +217,8 @@ pub fn is_system_or_include(spec: &VariableSpec) -> bool {
         || lower == "popclip"
         || lower.starts_with("clip:")
         || lower.starts_with("random:")
+        || lower.starts_with("#split")
+        || lower == "/split"
         || (lower.starts_with("clipboard(") && lower.ends_with(')'))
         || matches!(
             lower.as_str(),
@@ -302,6 +304,11 @@ pub fn extract_variable_specs(template: &str) -> Vec<VariableSpec> {
                 break;
             }
         }
+    }
+
+    // Inside a loop these are the piece and its number, filled in by the loop.
+    if template.contains("{{#split") || template.contains("[SPLITLOOP") {
+        specs.retain(|s| !matches!(s.name.as_str(), "item" | "index" | "index0"));
     }
 
     specs
@@ -1779,6 +1786,15 @@ mod bare_pipe_filter_tests {
         assert_eq!(fill("{{name=ada lovelace|upper}}", &[("name", "grace")]), "GRACE");
         assert_eq!(fill("{{name|upper}}", &[("name", "grace")]), "GRACE");
         assert_eq!(fill("{{name | upper}}", &[("name", "grace")]), "GRACE", "the spaced form still works");
+    }
+
+    #[test]
+    fn the_tags_of_a_loop_are_not_blanks() {
+        for t in ["{{#split}}{{who}}{{/split}}", r#"{{#split clipboard separator=","}}{{who}}{{/split}}"#, "{{#split clip:2}}{{who}}{{/split}}"] {
+            assert_eq!(super::extract_variables(t), vec!["who"], "{t}");
+        }
+        assert!(super::extract_variables("{{#split}}{{index}}. {{item}}{{/split}}").is_empty());
+        assert_eq!(super::extract_variables("Price of {{item}}"), vec!["item"], "outside a loop it is a blank");
     }
 
     #[test]
