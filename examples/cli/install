@@ -1,0 +1,9 @@
+#!/bin/bash
+# Add the prompts of these examples to your library, in the category Examples. A prompt you already have is left alone.
+cd "$(dirname "$0")" || exit 1
+have=$(promptpro list --json | jq -r '.prompts[].title') || exit 1
+for file in prompts/*.txt; do
+  title=$(head -1 "$file")
+  if grep -qxF -- "$title" <<<"$have"; then echo "kept   $title"
+  else promptpro add "$file" --category Examples >/dev/null && echo "added  $title"; fi
+done

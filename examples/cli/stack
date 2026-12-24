@@ -1,0 +1,4 @@
+#!/bin/bash
+# stack PROMPT PROMPT < FILE: put two saved prompts together and give them to an agent. The second one gets FILE.
+here=$(cd "$(dirname "$0")" && pwd)
+{ promptpro use "$1" </dev/null; echo; promptpro use "$2"; } | "$here/agent"

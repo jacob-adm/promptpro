@@ -1,0 +1,5 @@
+Harden this function
+
+{{clipboard}}
+
+Handle bad input and add type hints. Keep the name. At most 10 lines. Answer with the code only, no Markdown fences.

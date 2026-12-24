@@ -1,0 +1,15 @@
+#!/bin/bash
+# argue QUESTION [MODEL MODEL]: two models pick a number, then attack each other's answer for up to five rounds.
+here=$(cd "$(dirname "$0")" && pwd) q=$1 one=${2:-sonnet} two=${3:-haiku}
+[ "$q" ] || { echo "usage: argue QUESTION [MODEL MODEL]" >&2; exit 2; }
+ask() { local try reply prompt; prompt=$(promptpro use "$1")
+  for try in 1 2 3; do reply=$("$here/agent" --model "$2" <<<"$prompt" | tail -1); [[ $reply =~ ^[0-9]+\ \| ]] && break; done; echo "$reply"; }
+a=$(ask "pick a number" "$one" <<<"$q") b=$(ask "pick a number" "$two" <<<"$q")
+for round in 1 2 3 4 5; do
+  printf 'round %s\n  %-8s %s\n  %-8s %s\n' $round "$one" "$a" "$two" "$b"
+  [ "${a%% *}" = "${b%% *}" ] && { echo "agreed on ${a%% *}"; exit; }
+  [ $round = 5 ] && break
+  new=$(printf '%s\nYour answer: %s\nTheir answer: %s\n' "$q" "$a" "$b" | ask "argue back" "$one")
+  b=$(printf '%s\nYour answer: %s\nTheir answer: %s\n' "$q" "$b" "$new" | ask "argue back" "$two") a=$new
+done
+echo "no agreement"

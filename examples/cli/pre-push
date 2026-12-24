@@ -1,0 +1,5 @@
+#!/bin/bash
+# git hook: a saved prompt reads the branch before every push and stops it unless the answer starts with OK.
+answer=$(git diff origin/HEAD.. | promptpro use "check this before I push" | claude -p --tools "")
+echo "$answer" | fold -s
+[[ $answer == OK* ]]

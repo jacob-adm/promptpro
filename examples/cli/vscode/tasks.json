@@ -1,0 +1,9 @@
+{
+  "version": "2.0.0",
+  "tasks": [{
+    "label": "Write tests",
+    "type": "shell",
+    "command": "promptpro use 'write tests' --set module=${fileBasenameNoExtension} --clipboard | claude -p --tools '' > test_${fileBasename} && code test_${fileBasename} && pytest -v",
+    "problemMatcher": []
+  }]
+}

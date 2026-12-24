@@ -1,0 +1,5 @@
+Think out loud about this code
+
+{{clipboard}}
+
+You are looking for what could go wrong in production. Write five thoughts as they come, one per line, each under 85 characters, in plain words. No list marks, no Markdown, no introduction.

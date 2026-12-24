@@ -1,0 +1,5 @@
+Pick a number
+
+{{clipboard}}
+
+Answer in the form NUMBER | reason. The number always comes first, then one reason of at most 11 words.

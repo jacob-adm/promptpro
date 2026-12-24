@@ -1,0 +1,5 @@
+Argue back
+
+{{clipboard}}
+
+Attack the other answer first. Move only if their reason beats yours, and you may meet in between. Answer in the form NUMBER | reason. The number always comes first, then one reason of at most 11 words.

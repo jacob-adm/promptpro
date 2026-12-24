@@ -1,0 +1,5 @@
+Fix the failing test
+
+{{clipboard}}
+
+Find the cause in the code, not in the test. Make the smallest change that fixes it. Then say in one sentence what was wrong.

@@ -1,0 +1,5 @@
+[{
+  "key": "ctrl+alt+t",
+  "command": "runCommands",
+  "args": { "commands": ["editor.action.clipboardCopyAction", { "command": "workbench.action.tasks.runTask", "args": "Write tests" }] }
+}]

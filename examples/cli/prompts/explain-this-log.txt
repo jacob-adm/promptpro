@@ -1,0 +1,5 @@
+Explain this log
+
+{{clipboard}}
+
+The last line is new. Say what happened, what most likely caused it and what to do now, one short line each. Use the lines before it. Under 85 characters a line, plain text, no introduction.

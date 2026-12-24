@@ -1,0 +1,5 @@
+Fix it
+
+Fix only the problem above in this file and refuse bad input the way it already does. Answer with the full file only, no Markdown fences, no comments.
+
+{{clipboard}}

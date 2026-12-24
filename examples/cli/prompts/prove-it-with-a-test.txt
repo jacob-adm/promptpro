@@ -1,0 +1,5 @@
+Prove it with a test
+
+Write one short pytest test that fails because of the problem above and passes once it is fixed. The code is in the module {{module=main}}. Answer with the code only, no Markdown fences, no comments.
+
+{{clipboard}}

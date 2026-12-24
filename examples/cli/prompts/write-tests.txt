@@ -1,0 +1,5 @@
+Write tests
+
+Write three short pytest tests for this function from the module {{module}}. Import it from there. Test the edges first. Answer with the code only, no Markdown fences and no comments.
+
+{{clipboard}}

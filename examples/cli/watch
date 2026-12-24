@@ -1,0 +1,13 @@
+#!/bin/bash
+# watch OLDER_LOG: print a log and explain only the kinds of line that OLDER_LOG does not have.
+# tail -f app.log | ./watch yesterday.log
+here=$(cd "$(dirname "$0")" && pwd)
+[ -f "$1" ] || { echo "usage: watch OLDER_LOG < LOG" >&2; exit 2; }
+shape() { sed -E 's/[0-9]+/#/g'; }
+known=$(shape <"$1" | sort -u) recent=
+while IFS= read -r line; do
+  recent=$(printf '%s\n%s' "$recent" "$line" | tail -30); kind=$(shape <<<"$line")
+  if grep -qxF -- "$kind" <<<"$known"; then echo "$line"; continue; fi
+  known="$known"$'\n'"$kind"; printf '\e[1;33m%s\e[0m\n' "$line"
+  promptpro use "explain this log" <<<"$recent" | "$here/agent" | sed $'s/^/  \e[36m| /; s/$/\e[0m/'
+done

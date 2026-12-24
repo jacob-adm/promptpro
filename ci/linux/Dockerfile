@@ -12,3 +12,5 @@ ENV PATH=/root/.cargo/bin:$PATH
 # The dependency audit step reads the RustSec advisory database with this.
 RUN cargo install cargo-audit --version 0.23.0 --locked
 WORKDIR /src
+# The tests of examples/cli run its scripts, which read JSON with jq.
+RUN apt-get update && apt-get install -y jq && rm -rf /var/lib/apt/lists/*

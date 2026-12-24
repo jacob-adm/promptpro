@@ -1,0 +1,5 @@
+Write a commit message
+
+{{clipboard}}
+
+First line under 60 characters, imperative. Then a blank line and up to two short lines on why. Answer with the message only.

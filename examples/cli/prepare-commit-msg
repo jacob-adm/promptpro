@@ -1,0 +1,4 @@
+#!/bin/bash
+# git hook: write the commit message with a saved prompt. You still edit and save it.
+[ -z "$2" ] || exit 0
+git diff --cached | promptpro use "write a commit message" | claude -p --tools "" >"$1"

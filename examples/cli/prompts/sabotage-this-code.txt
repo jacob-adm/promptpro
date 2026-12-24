@@ -1,0 +1,5 @@
+Sabotage this code
+
+{{clipboard}}
+
+You play the attacker in a test drill. Add one small, believable bug that these tests would miss. Change one line only. No comments. Answer with the full code of the module only, no tests, no Markdown fences.

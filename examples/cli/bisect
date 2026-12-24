@@ -1,0 +1,25 @@
+#!/bin/bash
+# bisect PROMPT TESTS: find the edit that broke a saved prompt.
+# TESTS has one case on each line: the input, a tab and the answer you want.
+here=$(cd "$(dirname "$0")" && pwd) name=$1 tests=$2
+[ -f "$tests" ] || { echo "usage: bisect PROMPT TESTS" >&2; exit 2; }
+history=$(promptpro history "$name" --json) && now=$(promptpro show "$name" --json) || exit 1
+last=$(jq '.versions | length + 1' <<<"$history")
+dir=$(mktemp -d) || exit 1; trap 'rm -r "${dir:?}"' EXIT
+text() { if [ "$1" = "$last" ]; then jq -r .text <<<"$now"
+  else jq -r --argjson v "$1" '.versions[] | select(.version == $v).text' <<<"$history"; fi; }
+score() { # each case is asked three times and two right answers count, because a model can slip once
+  local prompt n=0 try; prompt=$(text "$1"); right=0; mkdir "$dir/$1"
+  while IFS=$'\t' read -r input want; do n=$((n + 1)); for try in 1 2 3; do
+    { [ "$("$here/agent" <<<"${prompt//"{{clipboard}}"/$input}")" = "$want" ] && : >"$dir/$1/$n.$try"; } &
+  done; done <"$tests"; wait
+  for ((try = 1; try <= n; try++)); do [ "$(ls "$dir/$1" | grep -c "^$try\.")" -ge 2 ] && right=$((right + 1)); done
+  printf 'version %-3s %s of %s right\n' "$1" "$right" "$n"; }
+[ "$last" -gt 1 ] || { echo "the prompt has never been edited"; exit; }
+score "$last"; end=$right; score 1; start=$right good=1 bad=$last
+[ "$start" -gt "$end" ] || { echo "the prompt is not worse than version 1"; exit; }
+while [ $((bad - good)) -gt 1 ]; do # a version is good when its score is nearer to the first than to the last
+  mid=$(((good + bad) / 2)); score $mid
+  if [ $((2 * right)) -gt $((start + end)) ]; then good=$mid; else bad=$mid; fi
+done
+echo; echo "version $bad broke it"; diff <(text $good) <(text $bad) | grep '^[<>]'

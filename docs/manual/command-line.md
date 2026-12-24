@@ -260,6 +260,10 @@ promptpro use "review" --set focus=security | ollama run gpt-oss:20b
 
 The model sees only the filled prompt, so this works with any model that reads text from its input, and needs no MCP at all.
 
+## Examples to try
+
+[examples/cli](../../examples/cli/README.md) has short scripts that use your prompts with an agent: a git hook that writes the commit message, keys for zsh, tmux, Vim and VS Code, a search for the edit that broke a prompt, and more. They come with their prompts.
+
 ## JSON and exit status
 
 Add `--json` to any command except `mcp` for one JSON object on standard output instead of text.

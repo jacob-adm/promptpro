@@ -1,0 +1,5 @@
+Turn this into a shell command
+
+{{clipboard}}
+
+For zsh on macOS. Answer with one command on one line and nothing else, no Markdown fences. Prefer short commands that only read.

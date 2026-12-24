@@ -1,0 +1,21 @@
+#!/bin/bash
+# duel CODE.py TESTS.py [ROUNDS]: one agent plants a bug your tests miss, another writes the test that catches it.
+# It runs code written by an agent. Use it in a container, or set PYTEST to a command that runs in one.
+here=$(cd "$(dirname "$0")" && pwd) name=$(basename "$1" .py) rounds=${3:-3}
+[ -f "$1" ] && [ -f "$2" ] || { echo "usage: duel CODE.py TESTS.py [ROUNDS]" >&2; exit 2; }
+work=$(mktemp -d) || exit 1; trap 'rm -r "${work:?}"' EXIT; cp "$1" "$work/good"; cp "$2" "$work/tests"
+ask() { "$here/agent" | sed '/^```/d'; }
+passes() { local run; run=$(mktemp -d "$work/run.XXXXXX"); cp "$work/$1" "$run/$name.py"; cp "$work/$2" "$run/test_duel.py"
+  (cd "$run" && ${PYTEST:-python3 -m pytest -q test_duel.py}) >/dev/null 2>&1; }
+passes good tests || { echo "the tests must pass before the duel" >&2; exit 1; }
+for ((round = 1; round <= rounds; round++)); do
+  cat "$work/good" <(echo) "$work/tests" | promptpro use "sabotage this code" | ask >"$work/bad"
+  echo "round $round"; diff "$work/good" "$work/bad" | sed -n 's/^>  */  attacker  /p'
+  passes bad tests || { echo "            the tests already catch it"; continue; }
+  { echo "Good code:"; cat "$work/good"; echo; echo "Bad code:"; cat "$work/bad"; } |
+    promptpro use "catch this bug" --set module="$name" | ask >"$work/new"
+  cat "$work/tests" <(echo; echo) "$work/new" >"$work/try"
+  if passes good try && ! passes bad try; then mv "$work/try" "$work/tests"; sed -n 's/^ *assert/  defender  assert/p' "$work/new"
+  else echo "  defender  missed it"; fi
+done
+cp "$work/tests" "${2%.py}_after.py"; echo "the new tests are in ${2%.py}_after.py"

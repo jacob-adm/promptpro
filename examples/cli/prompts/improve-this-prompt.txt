@@ -1,0 +1,7 @@
+Improve this prompt
+
+A prompt was tested. Here are its text and every wrong answer.
+
+{{clipboard}}
+
+Work out the rules behind the wanted answers. Write a better prompt that states them as general rules, without quoting the test inputs. Keep its first line. Put the word INPUT alone on the last line, where the input goes. Answer with the new prompt only.

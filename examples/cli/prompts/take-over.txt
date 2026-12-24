@@ -1,0 +1,3 @@
+Take over
+
+Finish the work in the handoff note below. Look at the files first and run the tests until they pass. Reply with one short line for each item you finished, plain text.

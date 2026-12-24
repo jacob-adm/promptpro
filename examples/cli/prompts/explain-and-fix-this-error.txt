@@ -1,0 +1,5 @@
+Explain and fix this error
+
+{{clipboard}}
+
+Say what is wrong in one short line and the fix in a second line. Under 85 characters each, plain text, no introduction.

@@ -1,0 +1,5 @@
+First shift
+
+{{clipboard}}
+
+Do only the first item, with its test. Then your shift ends. Reply with a handoff note for the next developer and nothing else. Say what is done, what is left with every rule from the list, and one thing to watch out for. At most 9 short lines under 85 characters, plain text.

@@ -1,0 +1,13 @@
+#!/bin/bash
+# tmux popup: search your prompts, fill the blanks, run the result in the shell below. Needs tmux and fzf.
+# tmux.conf: bind -n C-p display-popup -E -w 92% -h 80% /path/to/examples/cli/pick
+here=$(cd "$(dirname "$0")" && pwd)
+id=$(promptpro list --json | jq -r '.prompts[] | "\(.id[:8])\t\(.title)"' | fzf --delimiter '\t' --with-nth 2 --reverse \
+  --prompt 'prompt> ' --preview 'promptpro show {1}' --preview-window right,62%,wrap | cut -f1); [ "$id" ] || exit 0
+command="promptpro use $id" show=$(promptpro show "$id" --json)
+for blank in $(jq -r '.blanks[] | select(.default == null) | .name' <<<"$show"); do
+  read -rp "$blank: " value </dev/tty; command+=" --set $(printf %q "$blank=$value")"
+done
+# A prompt that uses the clipboard waits for you to press Enter, so you can check what you copied.
+clipboard=$(jq -r .uses_clipboard <<<"$show"); [ "$clipboard" = true ] && command+=" --clipboard"
+tmux send-keys -l "$command | $(printf %q "$here/agent")"; [ "$clipboard" = true ] || tmux send-keys Enter

@@ -1,0 +1,5 @@
+Catch this bug
+
+{{clipboard}}
+
+Write one short pytest test function that passes on the good code and fails on the bad code. Import what it needs from the module {{module}}. Answer with the code only, no Markdown fences.

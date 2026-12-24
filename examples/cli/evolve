@@ -1,0 +1,19 @@
+#!/bin/bash
+# evolve PROMPT LEARN EXAM: rewrite a saved prompt until it passes LEARN, then try it on EXAM, which it never saw.
+# Both files have one case on each line: the input, a tab and the answer you want. PromptPro keeps the older versions.
+here=$(cd "$(dirname "$0")" && pwd) name=$1
+[ -f "$2" ] && [ -f "$3" ] || { echo "usage: evolve PROMPT LEARN EXAM" >&2; exit 2; }
+dir=$(mktemp -d) || exit 1; trap 'rm -r "${dir:?}"' EXIT
+score() { local n=0 got; wrong=$(mktemp -d "$dir/XXXXXX")
+  while IFS=$'\t' read -r input want; do n=$((n + 1)); {
+    got=$(promptpro use "$name" <<<"$input" | "$here/agent")
+    [ "$got" = "$want" ] || printf 'input: %s\nanswer: %.60s\nwanted: %s\n\n' "$input" "$got" "$want" >"$wrong/$n"; } &
+  done <"$1"; wait; all=$n right=$((n - $(ls "$wrong" | wc -l))); }
+for round in 1 2 3 4 5; do
+  score "$2"; echo "round $round   $right of $all right"; [ "$right" = "$all" ] && break
+  new=$({ promptpro show "$name" --json | jq -r .text | sed 's/{{clipboard}}/INPUT/'; echo; cat "$wrong"/*; } |
+    promptpro use "improve this prompt" | "$here/agent" | sed 's/^INPUT$/{{clipboard}}/')
+  case $new in *'{{clipboard}}'*) promptpro edit "$name" - <<<"$new" >/dev/null ;;
+    *) echo "the rewrite had no place for the input, so it was not saved" ;; esac
+done
+score "$3"; echo "exam      $right of $all right"

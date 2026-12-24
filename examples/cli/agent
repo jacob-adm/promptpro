@@ -1,0 +1,4 @@
+#!/bin/bash
+# Every example sends its text here. Set AGENT to use another agent or model that reads a prompt from standard input.
+if [ "$AGENT" ]; then exec $AGENT; fi
+exec claude -p --tools "" "$@"

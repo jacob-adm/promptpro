@@ -1,0 +1,5 @@
+Check this before I push
+
+{{clipboard}}
+
+Look only for things that must not leave this machine, such as debug code, secrets or a skipped check. Start with OK or STOP. Then give the reason in one or two short sentences. Plain text only.
