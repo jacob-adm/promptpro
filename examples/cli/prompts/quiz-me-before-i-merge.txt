@@ -1,0 +1,3 @@
+Quiz me before I merge
+
+Read {{function}} in {{file}}. Show its code without comments or docstring. Then ask me what it returns for one exact edge case that is easy to get wrong. Give no hint and wait for my answer. After my answer, start with Right or Wrong, then name the piece of code that proves it. At most 40 words, plain text, no headings.

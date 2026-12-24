@@ -69,6 +69,15 @@ describe('command line examples', () => {
     for (const name of named) expect(titles.some(t => t.includes(name)), name).toBe(true);
   });
 
+  it('the README names the quiz command as PromptPro offers it, with a value for each blank', () => {
+    const readme = readFileSync(join(EXAMPLES, 'README.md'), 'utf8');
+    const [, name, values] = readme.match(/^\/mcp__promptpro__(\S+) (.+)$/m)!;
+    const text = readFileSync(join(EXAMPLES, 'prompts', `${name}.txt`), 'utf8');
+    expect(text.split('\n')[0].toLowerCase().replace(/[^a-z0-9]+/g, '-')).toBe(name);
+    expect([...text.matchAll(/{{(\w+)}}/g)].map(m => m[1])).toEqual(['function', 'file']);
+    expect(values.split(' ')).toHaveLength(2);
+  });
+
   it('the scripts are valid shell', () => {
     for (const name of readdirSync(EXAMPLES).filter(n => !/\.|^prompts$|^vscode$/.test(n))) execFileSync('bash', ['-n', join(EXAMPLES, name)]);
   });

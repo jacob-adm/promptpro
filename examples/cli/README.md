@@ -59,4 +59,16 @@ bind -T copy-mode-vi P send -X copy-pipe-and-cancel "(echo The agent noticed thi
 xnoremap H :!promptpro use harden \| claude -p --tools ""<CR>
 ```
 
+## In Claude Code
+
+With PromptPro [added to Claude Code](../../docs/manual/command-line.md#use-it-from-an-agent), your prompts are commands there. This one makes the agent quiz you on a function before you merge it. Give it the function and the file:
+
+```
+/mcp__promptpro__quiz-me-before-i-merge parse_date src/dates.py
+```
+
+Type `/promptpro` to pick from the list instead. The agent can judge an answer wrongly, so run the case if you doubt it.
+
+## The prompts
+
 The prompts are in [prompts](prompts), one file each. Change them to fit your work.
