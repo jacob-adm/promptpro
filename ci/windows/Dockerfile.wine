@@ -3,5 +3,6 @@
 FROM ubuntu:24.04
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends wine wine64 && rm -rf /var/lib/apt/lists/*
-ENV WINEDEBUG=-all WINEPREFIX=/tmp/wine
+# Without a UTF-8 locale Wine cannot create a file whose name has an accent; Windows can.
+ENV WINEDEBUG=-all WINEPREFIX=/tmp/wine LC_ALL=C.UTF-8
 WORKDIR /src/src-tauri

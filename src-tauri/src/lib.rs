@@ -3,6 +3,7 @@ pub mod encryption;
 pub mod permissions;
 pub mod resolver;
 pub mod hidden;
+pub mod notes;
 pub mod transfer;
 pub mod completion;
 pub mod comparison;

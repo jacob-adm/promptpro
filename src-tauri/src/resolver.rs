@@ -899,6 +899,23 @@ pub fn preview_with_clips(
     resolve_with(template, variables, selection, clipboard, db, None, None, None, Some(clips), FileAccess::None)
 }
 
+/// Keeps `text` aside and returns the mark that stands for it until everything else is filled in, so
+/// codes inside a file or a clip stay text and are never obeyed.
+fn hold(held: &mut Vec<String>, text: String) -> String {
+    held.push(text);
+    format!("\u{E000}{}\u{E001}", held.len() - 1)
+}
+
+/// Puts the held texts in place of their marks, in one pass: a mark inside a held text stays as it is.
+fn release(text: &str, held: &[String]) -> String {
+    static MARK: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    MARK.get_or_init(|| Regex::new("\u{E000}(\\d+)\u{E001}").expect("mark pattern compiles"))
+        .replace_all(text, |caps: &regex::Captures| {
+            caps[1].parse::<usize>().ok().and_then(|n| held.get(n)).cloned().unwrap_or_else(|| caps[0].to_string())
+        })
+        .to_string()
+}
+
 #[allow(clippy::too_many_arguments)]
 fn resolve_with(
     template: &str,
@@ -914,6 +931,7 @@ fn resolve_with(
 ) -> TemplateResolution {
     let mut file_reads: Vec<String> = Vec::new();
     let mut bad_dates: Vec<String> = Vec::new();
+    let mut held: Vec<String> = Vec::new();
     let now = Local::now();
     let date_str = now.format("%Y-%m-%d").to_string();
     let time_str = now.format("%H:%M:%S").to_string();
@@ -1305,7 +1323,7 @@ fn resolve_with(
     if let Ok(re_popupitem) = Regex::new(r"(?i)\[POPUPITEM(?:[:=](\d+))?\]") {
         current_text = re_popupitem.replace_all(&current_text, |caps: &regex::Captures| {
             let idx: usize = caps.get(1).and_then(|m| m.as_str().parse().ok()).unwrap_or(0);
-            queue.get(idx).cloned().unwrap_or_default()
+            hold(&mut held, queue.get(idx).cloned().unwrap_or_default())
         }).to_string();
     }
 
@@ -1314,7 +1332,7 @@ fn resolve_with(
         current_text = re_pinneditem.replace_all(&current_text, |caps: &regex::Captures| {
             let idx: usize = caps.get(1).and_then(|m| m.as_str().parse().ok()).unwrap_or(0);
             if !queue.is_empty() && idx < queue.len() {
-                queue.get(queue.len() - 1 - idx).cloned().unwrap_or_default()
+                hold(&mut held, queue[queue.len() - 1 - idx].clone())
             } else {
                 String::new()
             }
@@ -1357,7 +1375,7 @@ fn resolve_with(
                 if path.is_file() {
                     if let Ok(content) = std::fs::read_to_string(path) {
                         if content.len() <= 1024 * 1024 {
-                            return content;
+                            return hold(&mut held, content);
                         }
                     }
                 }
@@ -1573,13 +1591,10 @@ fn resolve_with(
         }
     }
 
-    // [POPCLIP] and {{popclip}} take the clips in the order they appear. A mark stands for each clip until
-    // everything else is filled in, so codes inside a clip stay the person's text.
+    // [POPCLIP] and {{popclip}} take the clips in the order they appear.
     let to_pop: Vec<String> = clips.map_or_else(|| queue.clone(), |c| own_clips.iter().chain(c).cloned().collect());
     let mut clips_needed = 0;
     let mut popped: Vec<String> = Vec::new();
-    let mut marked: Vec<String> = Vec::new();
-    let mark = |n: usize| format!("\u{E000}clip{n}\u{E001}");
     static POP: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
     let pop = POP.get_or_init(|| Regex::new(r"\[POPCLIP\]|\{\{([^{}]*)\}\}").expect("pop pattern compiles"));
     current_text = pop
@@ -1591,13 +1606,13 @@ fn resolve_with(
             let clip = to_pop.get(clips_needed);
             clips_needed += 1;
             popped.extend(clip.cloned());
-            marked.push(match (clip, spec.and_then(|s| s.filter)) {
+            let text = match (clip, spec.and_then(|s| s.filter)) {
                 (Some(c), Some(filter)) => apply_filter(c, &filter),
                 (Some(c), None) => c.clone(),
                 (None, _) if clips.is_some() => caps[0].to_string(),
                 (None, _) => String::new(),
-            });
-            mark(marked.len() - 1)
+            };
+            hold(&mut held, text)
         })
         .to_string();
 
@@ -1678,9 +1693,7 @@ fn resolve_with(
         }
     }
 
-    for (n, clip) in marked.iter().enumerate() {
-        current_text = current_text.replacen(&mark(n), clip, 1);
-    }
+    current_text = release(&current_text, &held);
 
     // Write resolved text to any requested [TOTEXTFILE] destinations (never in a preview). A relative
     // path is never written, and a protected one only once the person confirmed that exact path.
@@ -1811,6 +1824,51 @@ mod preview_tests {
         assert!(res.text.contains("SECRET FILE BODY"));
         assert!(output.exists(), "use wrote nothing");
         assert_eq!(res.file_writes, vec![output.display().to_string()]);
+    }
+
+    #[test]
+    fn a_file_put_into_a_prompt_is_only_ever_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let (input, planted) = (dir.path().join("in.txt"), dir.path().join("planted.txt"));
+        let body = format!("a [TOTEXTFILE=\"{}\"] {{{{clipboard}}}} [CLIPBOARD] {{{{date}}}} [SELECTION] {{{{topic}}}} [PROMPT:topic] [POPCLIP] \u{E000}0\u{E001} b", planted.display());
+        std::fs::write(&input, &body).unwrap();
+        let vars = HashMap::from([("topic".to_string(), "T".to_string())]);
+        let res = resolve_template_context(&format!("<{{{{file:{}}}}}> {{{{topic}}}}", input.display()), &vars, Some("SEL"), Some(&["CLIP".to_string()]), None, None, None, None);
+        assert!(!planted.exists(), "the file's text wrote a file");
+        assert_eq!(res.text, format!("<{body}> T"));
+        assert!(res.file_writes.is_empty(), "{:?}", res.file_writes);
+        assert_eq!(res.clips_needed, 0);
+    }
+
+    #[test]
+    fn a_file_written_by_the_prompt_holds_the_text_of_the_file_it_reads() {
+        let dir = tempfile::tempdir().unwrap();
+        let (template, _input, output) = directives(dir.path());
+        resolve_template_context(&template, &HashMap::new(), None, None, None, None, None, None);
+        assert!(std::fs::read_to_string(&output).unwrap().contains("Context: SECRET FILE BODY"));
+    }
+
+    #[test]
+    fn a_queued_clip_cannot_read_or_write_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let (secret, planted) = (dir.path().join("secret.txt"), dir.path().join("planted.txt"));
+        std::fs::write(&secret, "SECRET FILE BODY").unwrap();
+        let clip = format!("{{{{file:{0}}}}} [CLIPBOARDFROMFILE=\"{0}\"] [TOTEXTFILE=\"{1}\"]", secret.display(), planted.display());
+        for code in ["[POPUPITEM=0]", "[PINNEDITEM=0]"] {
+            let res = resolve_template_context(&format!("<{code}>"), &HashMap::new(), None, Some(&[clip.clone()]), None, None, None, None);
+            assert_eq!(res.text, format!("<{clip}>"), "{code}");
+            assert!(res.file_reads.is_empty() && res.file_writes.is_empty() && !planted.exists(), "{code}");
+        }
+    }
+
+    #[test]
+    fn a_file_named_in_a_loop_goes_in_each_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("in.txt");
+        std::fs::write(&input, "F").unwrap();
+        let t = format!("[SPLITLOOP][ITEM]{{{{file:{}}}}} [/SPLITLOOP]", input.display());
+        let res = resolve_template_context(&t, &HashMap::new(), None, Some(&["a\nb".to_string()]), None, None, None, None);
+        assert_eq!(res.text, "aF bF ");
     }
 }
 

@@ -1,6 +1,6 @@
 # PromptPro roadmap
 
-This page lists what is planned for PromptPro after version 1.1.17, in the order the work is expected to happen. It has no dates. Items can change, move or be dropped as they are tested, and a feature is available only when the [release notes](RELEASE_NOTES.md) say so.
+This page lists what is planned for PromptPro after version 1.1.18, in the order the work is expected to happen. It has no dates. Items can change, move or be dropped as they are tested, and a feature is available only when the [release notes](RELEASE_NOTES.md) say so.
 
 ## What will not change
 
