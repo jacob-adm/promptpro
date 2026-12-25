@@ -54,6 +54,10 @@ enum HostRequest {
     CopyToClipboard { text: String },
     #[serde(rename = "get_clipboard")]
     GetClipboard,
+    #[serde(rename = "get_theme")]
+    GetTheme,
+    #[serde(rename = "set_theme")]
+    SetTheme { theme: String },
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -97,6 +101,16 @@ impl HostResponse {
 
 fn handle_request(req: HostRequest, db: &Database) -> HostResponse {
     match req {
+        HostRequest::GetTheme => match db.get_theme() {
+            Ok(theme) => HostResponse::ok(serde_json::json!({ "theme": theme })),
+            Err(e) => HostResponse::error(e.to_string()),
+        },
+
+        HostRequest::SetTheme { theme } => match db.set_theme(&theme) {
+            Ok(()) => HostResponse::ok(serde_json::json!({ "theme": theme })),
+            Err(e) => HostResponse::error(e.to_string()),
+        },
+
         HostRequest::Ping => HostResponse::ok(serde_json::json!({
             "app": "PromptPro Native Host",
             "version": "1.0.0",
@@ -426,6 +440,17 @@ mod tests {
         save(Some("not-in-the-library"), "A new one with its own id");
         assert_eq!(db.get_prompts().unwrap().len(), 2);
         assert!(db.get_prompts().unwrap().iter().any(|p| p.id == "not-in-the-library"));
+    }
+
+    #[test]
+    fn the_theme_is_kept_and_only_known_themes_are_taken() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = Database::from_path(tmp.path().join("t.db")).unwrap();
+        let ask = |json: &str| serde_json::to_value(handle_request(serde_json::from_str(json).unwrap(), &db)).unwrap();
+        assert!(ask(r#"{"type":"get_theme"}"#)["data"]["theme"].is_null(), "nothing is chosen at first");
+        assert_eq!(ask(r#"{"type":"set_theme","theme":"light"}"#)["status"], "ok");
+        assert_eq!(ask(r#"{"type":"set_theme","theme":"pink"}"#)["status"], "error");
+        assert_eq!(ask(r#"{"type":"get_theme"}"#)["data"]["theme"], "light");
     }
 
     #[test]

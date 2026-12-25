@@ -182,12 +182,15 @@ export async function openExtension(profile, { port = 9333, args = ['--no-sandbo
     value: panel.value,
     /** Brings the side panel to the front, as when a person clicks into it beside the page. */
     front: () => panel.call('Page.bringToFront'),
+    /** Moves the pointer from outside the side panel into it. */
+    leave: () => panel.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: -5, y: 200 }),
+    enter: async () => { for (const x of [-5, 40]) await panel.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y: 200 }) },
     /** Shows the side panel `width` CSS pixels wide, as when a person narrows it; with no width, as it was. */
     width: width => width
       ? panel.call('Emulation.setDeviceMetricsOverride', { width, height: 0, deviceScaleFactor: 0, mobile: false })
       : panel.call('Emulation.clearDeviceMetricsOverride'),
     /** Clicks the centre of the first element matching `css` (and, if given, containing `text`). */
-    click: async (css, text, prepare = '') => {
+    click: async (css, text, prepare = '', held = 0) => {
       let at = null
       let last = null
       for (let i = 0; i < 40 && !at; i++) {
@@ -213,6 +216,7 @@ export async function openExtension(profile, { port = 9333, args = ['--no-sandbo
       for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
         const r = await panel.call('Input.dispatchMouseEvent', { type, x: at[0], y: at[1], button: 'left', clickCount: 1 })
         assert.ok(!r.error, `the click was not delivered: ${JSON.stringify(r.error)}`)
+        if (type === 'mousePressed') await sleep(held)
       }
     },
     /** Focuses `css`, selects what is in it and types `text` over it. */
@@ -240,10 +244,10 @@ export async function openExtension(profile, { port = 9333, args = ['--no-sandbo
     /** Clicks `inner` inside the element `expression` returns (a card found by its text, say). */
     // The panel redraws its cards when it becomes visible or prompts change, so the target is found
     // and marked again on every attempt rather than once.
-    clickWithin: async (expression, inner) => {
+    clickWithin: async (expression, inner, held) => {
       const mark = `t${Math.random().toString(36).slice(2)}`
       await ui.click(`[data-test-target="${mark}"]`, undefined,
-        `{ const el = (${expression})?.querySelector(${JSON.stringify(inner)}); if (el) el.dataset.testTarget = ${JSON.stringify(mark)} }`)
+        `{ const el = (${expression})?.querySelector(${JSON.stringify(inner)}); if (el) el.dataset.testTarget = ${JSON.stringify(mark)} }`, held)
     },
     /** Presses one key in the side panel, as on a keyboard. */
     key: async name => {

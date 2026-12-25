@@ -2,6 +2,10 @@
 // Test names start with the workflow ID from docs/workflows.md.
 import { after, before, test } from 'node:test'
 import assert from 'node:assert/strict'
+import { spawn, spawnSync } from 'node:child_process'
+import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { launch, openAgain, pressKeys, readClipboard, resetData, startDriver, stopDriver } from './app.mjs'
 
 before(startDriver)
@@ -48,6 +52,51 @@ test('W-53 Open the Deck with its global shortcut', async () => {
     await app.step('the Deck is visible', () => app.waitFor('visible Deck', `return document.visibilityState === 'visible' && !!document.querySelector(arguments[0]).getClientRects().length`, SEARCH))
   } finally {
     await app.quit()
+  }
+})
+
+// The other tests run without a window manager, where any window that asks gets the keyboard.
+test('W-53 The Deck and the form of a prompt hotkey take the keyboard from another app and give it back', async () => {
+  resetData()
+  const typed = join(mkdtempSync(join(tmpdir(), 'other-app-')), 'typed')
+  const x = (...args) => spawnSync('xdotool', args, { encoding: 'utf8' }).stdout.trim()
+  const holds = (what, text) => app.step(what, async () => {
+    const read = () => (existsSync(typed) ? readFileSync(typed, 'utf8') : '')
+    for (let i = 0; i < 50 && read() !== text; i++) await sleep(100)
+    assert.equal(read(), text)
+  })
+  const helpers = [spawn('openbox', [], { stdio: 'ignore' })]
+  let app
+  try {
+    await sleep(1000)
+    app = await launch()
+    await createPrompt(app, 'Hi {{name}}, we are open.')
+    const [prompt] = (await app.ipc('get_prompts')).ok
+    assert.ok(!(await app.ipc('set_prompt_hotkey', { promptId: prompt.id, accelerator: 'Ctrl+Alt+J' })).err)
+    helpers.push(spawn('python3', ['tests/e2e-app/other_app.py', typed], { stdio: 'ignore' }))
+    x('search', '--sync', '--onlyvisible', '--name', '^Other app$', 'windowactivate', '--sync')
+    x('type', 'A')
+    await holds('the other app has the keyboard', 'A')
+
+    pressKeys('ctrl', 'alt', 'j')
+    await sleep(2000)
+    x('type', 'Lea')
+    x('key', 'Return')
+    await holds('the name went into the form, and the filled prompt into the other app', 'AHi Lea, we are open.')
+
+    pressKeys('ctrl', 'shift', 'space')
+    await sleep(2000)
+    x('type', 'zzz')
+    await holds('what is typed in the Deck stays out of the other app', 'AHi Lea, we are open.')
+    x('key', 'Escape')
+    await sleep(700)
+    x('key', 'Escape')
+    await sleep(700)
+    x('type', 'B')
+    await holds('the other app has the keyboard again', 'AHi Lea, we are open.B')
+  } finally {
+    for (const helper of helpers) helper.kill()
+    await app?.quit()
   }
 })
 

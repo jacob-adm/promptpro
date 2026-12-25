@@ -2,9 +2,17 @@
 
 ## Libraries
 
+![A library named Code review kit with three prompts](images/libraries.png)
+
+A library is a named group of prompts, for example everything you use for one client or for code review. A prompt can be in several libraries, or none, and keeps its category and context.
+
 On the **Libraries** page, name a library and click **Create Library**. Select the library and choose a prompt in **Add a prompt to this library** (W-70). Each prompt in the library has a **Remove** button (W-71).
 
 ## A/B testing
+
+![An experiment with two variants and its results](images/ab-testing.png)
+
+Use this page to keep score when you try two or more wordings of a prompt. You run each wording yourself, wherever you use it, and note how it did; the page does not send anything to a model. To have a model answer both and judge the answers without knowing which is which, see [Comparisons](#comparisons).
 
 On the **A/B testing** page:
 

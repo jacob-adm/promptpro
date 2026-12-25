@@ -9,9 +9,12 @@ mod data;
 mod deck;
 mod dock;
 mod files;
+mod focus;
 mod prompt_file;
 mod instance;
 mod native_host;
+mod services;
+mod terminator;
 mod tray;
 mod workspace;
 mod window;
@@ -646,7 +649,7 @@ async fn open_prompt(
         .unwrap()
     });
     window.show().unwrap();
-    window.set_focus().unwrap();
+    focus::take(&window).unwrap();
 
     // Emit event to navigate to prompt
     window.emit("navigate-to-prompt", prompt_id).map_err(|e| e.to_string())?;
@@ -700,11 +703,17 @@ fn main() {
             if let Err(e) = dock::install(&app.handle()) {
                 eprintln!("[dock] {e}");
             }
+            if let Err(e) = services::install(&app.handle()) {
+                eprintln!("[services] {e}");
+            }
             if let Err(e) = deck::register_shortcut(&app.handle()) {
                 eprintln!("[deck] {e}");
             }
             if let Err(e) = native_host::register() {
                 eprintln!("[native host] {e}");
+            }
+            if let Err(e) = terminator::register() {
+                eprintln!("[terminator] {e}");
             }
             capture::start(app.handle());
             data::start_daily_backups(app.handle());
@@ -735,6 +744,9 @@ fn main() {
             deck::preview_template,
             deck::copy_prompt,
             deck::set_clip_queue,
+            deck::get_clip_queue,
+            deck::take_clips_to_add,
+            deck::show_notice,
             deck::get_always_strip,
             deck::set_always_strip,
             deck::prompt_permission,
@@ -754,6 +766,8 @@ fn main() {
             capture::restore_inbox_item,
             capture::empty_inbox_trash,
             capture::promote_inbox_item,
+            capture::get_theme,
+            capture::set_theme,
             capture::get_capture_settings,
             capture::set_capture_settings,
             capture::get_inbox_image,

@@ -4,6 +4,7 @@ import { open as openDialog } from '@tauri-apps/api/dialog'
 import { Link } from 'react-router-dom'
 import { toast } from 'sonner'
 import { AppRules } from '../components/AppRules'
+import { CLIP_QUEUE_HOTKEY, HotkeyField } from '../deck/HotkeyField'
 import { useTooltipStore } from '../state/tooltipStore'
 import { sound } from '../utils/audioFeedback'
 
@@ -259,6 +260,10 @@ export const SettingsPage: React.FC = () => {
           <dt className="font-mono text-primary">Per prompt</dt><dd className="text-secondary">Set a global hotkey in the prompt editor</dd>
           <dt className="font-mono text-primary">Per app</dt><dd className="text-secondary">“Switch by app” above</dd>
         </dl>
+        <div className="mt-4">
+          <HotkeyField promptId={CLIP_QUEUE_HOTKEY} label="Add clipboard to the clip queue" />
+          <p className="mt-1 text-xs text-secondary">Copy something in any app, then press this hotkey. PromptPro stays in the background, and a notification says whether the clip was added.</p>
+        </div>
       </Section>
     </div>
   )

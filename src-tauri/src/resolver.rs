@@ -841,6 +841,12 @@ pub struct TemplateResolution {
     pub popped: Vec<String>,
     /// How many of those codes the prompt has; more than `popped` when there were too few clips.
     pub clips_needed: usize,
+    /// The clips in `popped` that came from the caller, not from [NEWCLIP] or [PUSHCLIPBOARD] in the prompt.
+    pub taken: Vec<String>,
+    /// The highest clip number the prompt names, as in {{clip:2}}; 0 when it names none.
+    pub highest_clip: usize,
+    /// The first clip number named that the queue does not have.
+    pub missing_clip: Option<usize>,
 }
 
 /// Whether resolving may touch the file system. A preview never does: it only lists the files.
@@ -881,8 +887,10 @@ pub fn preview_template_context(
     resolve_with(template, variables, selection, clip_queue, db, page_url, page_title, active_domain, None, FileAccess::None)
 }
 
-/// Resolves a prompt whose [POPCLIP] and {{popclip}} take `clips` in order. The clipboard stays its own
-/// text, and a code with no clip left stays as written: the caller compares `popped` with `clips_needed`.
+/// Resolves a prompt that uses the clip queue. [POPCLIP] and {{popclip}} take `clips` in order. In a code
+/// with a number, such as {{clip:1}}, 1 is the clip pasted next and 0 is the clipboard. Codes that move or
+/// remove clips act on this prompt only. A code with no clip stays as written: the caller compares `popped`
+/// with `clips_needed` and looks at `missing_clip`.
 pub fn resolve_with_clips(template: &str, variables: &HashMap<String, String>, clips: &[String], db: Option<&Database>) -> TemplateResolution {
     resolve_with(template, variables, None, None, db, None, None, None, Some(clips), FileAccess::Allowed)
 }
@@ -906,14 +914,75 @@ fn hold(held: &mut Vec<String>, text: String) -> String {
     format!("\u{E000}{}\u{E001}", held.len() - 1)
 }
 
-/// Puts the held texts in place of their marks, in one pass: a mark inside a held text stays as it is.
+/// Puts the held texts in place of their marks, in one pass, and undoes `quote` everywhere else: a mark inside
+/// a held text or a quoted one stays as it is.
 fn release(text: &str, held: &[String]) -> String {
     static MARK: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
-    MARK.get_or_init(|| Regex::new("\u{E000}(\\d+)\u{E001}").expect("mark pattern compiles"))
-        .replace_all(text, |caps: &regex::Captures| {
-            caps[1].parse::<usize>().ok().and_then(|n| held.get(n)).cloned().unwrap_or_else(|| caps[0].to_string())
+    let mark = MARK.get_or_init(|| Regex::new("\u{E000}(\\d+)\u{E001}").expect("mark pattern compiles"));
+    let (mut out, mut end) = (String::new(), 0);
+    for caps in mark.captures_iter(text) {
+        let whole = caps.get(0).expect("a match has a whole");
+        out.push_str(&unquote(&text[end..whole.start()]));
+        out.push_str(caps[1].parse::<usize>().ok().and_then(|n| held.get(n)).map_or(whole.as_str(), String::as_str));
+        end = whole.end();
+    }
+    out + &unquote(&text[end..])
+}
+
+/// The characters codes are made of, and what stands for them in text from outside the prompt. The stand-ins
+/// are code points Unicode reserves as never being characters.
+const QUOTED: [(char, char); 6] =
+    [('[', '\u{FDD0}'), (']', '\u{FDD1}'), ('{', '\u{FDD2}'), ('}', '\u{FDD3}'), ('\u{E000}', '\u{FDD4}'), ('\u{E001}', '\u{FDD5}')];
+
+/// Text from outside the prompt that can still be split, searched or changed (the clipboard, the selection, the
+/// page's title and address) goes in quoted, so a code inside it is not one. `unquote` undoes it at the end.
+fn quote(text: &str) -> String {
+    text.chars().map(|c| QUOTED.iter().find(|q| q.0 == c).map_or(c, |q| q.1)).collect()
+}
+
+fn unquote(text: &str) -> String {
+    text.chars().map(|c| QUOTED.iter().find(|q| q.1 == c).map_or(c, |q| q.0)).collect()
+}
+
+/// A pattern that finds `text` as written, quoted or not.
+fn find_quoted(text: &str, any_case: bool) -> Option<Regex> {
+    let pattern: String = text
+        .chars()
+        .map(|c| match QUOTED.iter().find(|q| q.0 == c) {
+            Some(q) => format!("(?:{}|{})", regex::escape(&c.to_string()), q.1),
+            None => regex::escape(&c.to_string()),
         })
-        .to_string()
+        .collect();
+    regex::RegexBuilder::new(&pattern).case_insensitive(any_case).build().ok()
+}
+
+/// `apply_filter` for text that may hold quoted text from outside. The filter sees that text as it is. The codes
+/// the prompt itself wrote, in the text or in the replacement a filter takes, are set apart meanwhile; every other
+/// bracket in the result is quoted, also one that came out of decoding HTML.
+fn filter_quoted(text: &str, filter: &str) -> String {
+    if text.contains(['[', ']', '{', '}']) && unquote(text) == text && !decodes_html(filter) {
+        return apply_filter(text, filter); // all of it is the prompt's own
+    }
+    // Also the marks of held texts, so `release` still finds them.
+    const OWN: [(char, char); 6] =
+        [('[', '\u{FDD6}'), (']', '\u{FDD7}'), ('\u{E000}', '\u{FDDA}'), ('\u{E001}', '\u{FDDB}'), ('{', '\u{FDD8}'), ('}', '\u{FDD9}')];
+    let set_apart = |t: &str, codes: &[(char, char)]| -> String { t.chars().map(|c| codes.iter().find(|o| o.0 == c).map_or(c, |o| o.1)).collect() };
+    let mut parts: Vec<String> = filter.splitn(3, ':').map(str::to_string).collect();
+    if let [name, _, replacement] = parts.as_mut_slice() {
+        match name.trim().to_lowercase().as_str() {
+            "replace" => *replacement = set_apart(replacement, &OWN),
+            "regex" => *replacement = set_apart(replacement, &OWN[..4]), // `${1}` is the filter's own
+            _ => {}
+        }
+    }
+    let filtered = quote(&apply_filter(&unquote(&set_apart(text, &OWN)), &parts.join(":")));
+    filtered.chars().map(|c| OWN.iter().find(|o| o.1 == c).map_or(c, |o| o.0)).collect()
+}
+
+/// Whether a filter can make a bracket out of text that has none.
+fn decodes_html(filter: &str) -> bool {
+    let name = filter.split(':').next().unwrap_or_default().trim().to_lowercase();
+    name.contains("html") || name == "unescape" || name == "table2md"
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1044,16 +1113,19 @@ fn resolve_with(
     let resolved_url = page_url
         .map(|s| s.to_string())
         .or_else(|| variables.get("page_url").or_else(|| variables.get("url")).cloned())
+        .map(|s| quote(&s))
         .unwrap_or_default();
 
     let resolved_title = page_title
         .map(|s| s.to_string())
         .or_else(|| variables.get("page_title").or_else(|| variables.get("title")).cloned())
+        .map(|s| quote(&s))
         .unwrap_or_default();
 
     let resolved_domain = active_domain
         .map(|s| s.to_string())
         .or_else(|| variables.get("active_domain").or_else(|| variables.get("domain")).cloned())
+        .map(|s| quote(&s))
         .unwrap_or_else(|| {
             if let Some(host_start) = resolved_url.find("://") {
                 let rest = &resolved_url[host_start + 3..];
@@ -1187,10 +1259,15 @@ fn resolve_with(
     }
 
     // 3. Fetch clipboard content and clip queue
-    let mut queue: Vec<String> = clip_queue.map(|q| q.to_vec()).unwrap_or_default();
+    let mut queue: Vec<String> = clip_queue.map(|q| q.iter().map(|c| quote(c)).collect()).unwrap_or_default();
     // What the prompt itself adds with [NEWCLIP] or [PUSHCLIPBOARD] is popped before the given clips.
     let mut own_clips: Vec<String> = Vec::new();
     let needs_clipboard = needs_clipboard(&current_text);
+
+    let mut popped: Vec<String> = Vec::new();
+    let mut clips_needed = 0;
+    let mut highest_clip = 0;
+    let mut missing_clip: Option<usize> = None;
 
     let mut raw_clipboard = if !queue.is_empty() {
         queue[0].clone()
@@ -1200,28 +1277,33 @@ fn resolve_with(
             .ok()
             .and_then(|mut cb| cb.get_text().ok())
             .map(|txt| {
-                if is_sensitive_clipboard(&txt) {
-                    "[PROTECTED_SECRET]".to_string()
-                } else {
-                    txt
-                }
+                quote(if is_sensitive_clipboard(&txt) { "[PROTECTED_SECRET]" } else { &txt })
             })
             .unwrap_or_default()
     } else {
         String::new()
     };
 
-    if queue.is_empty() && !raw_clipboard.is_empty() {
+    // With a clip queue, number 0 is always the clipboard and the clips start at `first`.
+    let first = usize::from(clips.is_some());
+    if let Some(clips) = clips {
+        queue.truncate(1);
+        if queue.is_empty() {
+            queue.push(raw_clipboard.clone());
+        }
+        queue.extend(clips.iter().map(|c| quote(c)));
+    } else if queue.is_empty() && !raw_clipboard.is_empty() {
         queue.push(raw_clipboard.clone());
     }
 
-    let raw_selection = selection.unwrap_or_default();
+    let raw_selection = quote(selection.unwrap_or_default());
+    let raw_selection = raw_selection.as_str();
 
     // ArsClip [NEWCLIP="..."] - inserts a new item into the queue
     if let Ok(re_newclip) = Regex::new(r#"\[NEWCLIP="([^"]*)"\]"#) {
         for cap in re_newclip.captures_iter(&current_text.clone()) {
             let clip_text = &cap[1];
-            queue.insert(0, clip_text.to_string());
+            queue.insert(first, clip_text.to_string());
             own_clips.insert(0, clip_text.to_string());
         }
         current_text = re_newclip.replace_all(&current_text, "").to_string();
@@ -1229,23 +1311,27 @@ fn resolve_with(
 
     // ArsClip [PUSHCLIPBOARD] - pushes active clipboard to top of queue
     if current_text.contains("[PUSHCLIPBOARD]") {
-        queue.insert(0, raw_clipboard.clone());
+        queue.insert(first, raw_clipboard.clone());
         own_clips.insert(0, raw_clipboard.clone());
         current_text = current_text.replace("[PUSHCLIPBOARD]", "");
     }
 
     // ArsClip [POPFIRST] - sets clipboard to first item in queue
     if current_text.contains("[POPFIRST]") {
-        if !queue.is_empty() {
-            raw_clipboard = queue.remove(0);
+        clips_needed += first;
+        if queue.len() > first {
+            raw_clipboard = queue.remove(first);
+            popped.extend(clips.map(|_| unquote(&raw_clipboard)));
         }
         current_text = current_text.replace("[POPFIRST]", "");
     }
 
     // ArsClip [POPLAST] - sets clipboard to last item in queue
     if current_text.contains("[POPLAST]") {
-        if let Some(last) = queue.pop() {
-            raw_clipboard = last;
+        clips_needed += first;
+        if queue.len() > first {
+            raw_clipboard = queue.pop().unwrap_or_default();
+            popped.extend(clips.map(|_| unquote(&raw_clipboard)));
         }
         current_text = current_text.replace("[POPLAST]", "");
     }
@@ -1255,7 +1341,7 @@ fn resolve_with(
         for cap in re_mv.captures_iter(&current_text.clone()) {
             let from: usize = cap[1].parse().unwrap_or(0);
             let to: usize = cap[2].parse().unwrap_or(0);
-            if from < queue.len() && to < queue.len() && from != to {
+            if (first..queue.len()).contains(&from) && (first..queue.len()).contains(&to) && from != to {
                 let item = queue.remove(from);
                 queue.insert(to, item);
             }
@@ -1267,10 +1353,16 @@ fn resolve_with(
     if let Ok(re_tocb) = Regex::new(r"(?i)\[TOCLIPBOARD(?:=(\d+))?\]") {
         current_text = re_tocb.replace_all(&current_text, |caps: &regex::Captures| {
             let idx: usize = caps.get(1).and_then(|m| m.as_str().parse().ok()).unwrap_or(0);
+            highest_clip = highest_clip.max(idx);
             if idx < queue.len() {
                 raw_clipboard = queue[idx].clone();
+                return "".to_string();
             }
-            ""
+            if clips.is_none() {
+                return "".to_string();
+            }
+            missing_clip.get_or_insert(idx);
+            caps[0].to_string()
         }).to_string();
     }
     if current_text.contains("[CLEAR]") {
@@ -1287,7 +1379,7 @@ fn resolve_with(
         }
         to_delete.sort_by(|a, b| b.cmp(a));
         for idx in to_delete {
-            if idx < queue.len() {
+            if (first..queue.len()).contains(&idx) {
                 queue.remove(idx);
             }
         }
@@ -1296,7 +1388,7 @@ fn resolve_with(
 
     // ArsClip [CLEARPOPUP]
     if current_text.contains("[CLEARPOPUP]") {
-        queue.clear();
+        queue.truncate(first);
         current_text = current_text.replace("[CLEARPOPUP]", "");
     }
 
@@ -1323,16 +1415,29 @@ fn resolve_with(
     if let Ok(re_popupitem) = Regex::new(r"(?i)\[POPUPITEM(?:[:=](\d+))?\]") {
         current_text = re_popupitem.replace_all(&current_text, |caps: &regex::Captures| {
             let idx: usize = caps.get(1).and_then(|m| m.as_str().parse().ok()).unwrap_or(0);
-            hold(&mut held, queue.get(idx).cloned().unwrap_or_default())
+            highest_clip = highest_clip.max(idx);
+            match queue.get(idx) {
+                Some(clip) => hold(&mut held, unquote(clip)),
+                None if clips.is_none() => String::new(),
+                None => {
+                    missing_clip.get_or_insert(idx);
+                    caps[0].to_string()
+                }
+            }
         }).to_string();
     }
 
     // ArsClip [PINNEDITEM=N] / [PINNEDITEM:N]
     if let Ok(re_pinneditem) = Regex::new(r"(?i)\[PINNEDITEM(?:[:=](\d+))?\]") {
+        // Pinned clips are in the library, numbered as the Pinned tab shows them.
+        let pins = db.filter(|_| re_pinneditem.is_match(&current_text)).map(|db| db.get_pins().unwrap_or_default());
         current_text = re_pinneditem.replace_all(&current_text, |caps: &regex::Captures| {
             let idx: usize = caps.get(1).and_then(|m| m.as_str().parse().ok()).unwrap_or(0);
+            if let Some(pins) = &pins {
+                return pins.get(idx).map(|pin| hold(&mut held, pin.clone())).unwrap_or_default();
+            }
             if !queue.is_empty() && idx < queue.len() {
-                hold(&mut held, queue[queue.len() - 1 - idx].clone())
+                hold(&mut held, unquote(&queue[queue.len() - 1 - idx]))
             } else {
                 String::new()
             }
@@ -1349,6 +1454,7 @@ fn resolve_with(
             if files == FileAccess::Allowed && path.is_file() {
                 if let Ok(content) = std::fs::read_to_string(path) {
                     if content.len() <= 1024 * 1024 {
+                        let content = quote(&content);
                         raw_clipboard = content.clone();
                         if !queue.is_empty() {
                             queue[0] = content;
@@ -1399,9 +1505,11 @@ fn resolve_with(
         for cap in re_cb_findcase.captures_iter(&current_text.clone()) {
             let find_str = unescape_filter_arg(&cap[1]);
             let replace_str = unescape_filter_arg(&cap[2]);
-            raw_clipboard = raw_clipboard.replace(&find_str, &replace_str);
-            if !queue.is_empty() {
-                queue[0] = queue[0].replace(&find_str, &replace_str);
+            if let Some(found) = find_quoted(&find_str, false) {
+                raw_clipboard = found.replace_all(&raw_clipboard, regex::NoExpand(&replace_str)).to_string();
+                if !queue.is_empty() {
+                    queue[0] = found.replace_all(&queue[0], regex::NoExpand(&replace_str)).to_string();
+                }
             }
         }
         current_text = re_cb_findcase.replace_all(&current_text, "").to_string();
@@ -1412,10 +1520,10 @@ fn resolve_with(
         for cap in re_cb_find.captures_iter(&current_text.clone()) {
             let find_str = unescape_filter_arg(&cap[1]);
             let replace_str = unescape_filter_arg(&cap[2]);
-            if let Ok(ci_re) = regex::RegexBuilder::new(&regex::escape(&find_str)).case_insensitive(true).build() {
-                raw_clipboard = ci_re.replace_all(&raw_clipboard, &replace_str).to_string();
+            if let Some(ci_re) = find_quoted(&find_str, true) {
+                raw_clipboard = ci_re.replace_all(&raw_clipboard, regex::NoExpand(&replace_str)).to_string();
                 if !queue.is_empty() {
-                    queue[0] = ci_re.replace_all(&queue[0], &replace_str).to_string();
+                    queue[0] = ci_re.replace_all(&queue[0], regex::NoExpand(&replace_str)).to_string();
                 }
             }
         }
@@ -1460,7 +1568,7 @@ fn resolve_with(
             };
             let body = &caps[2];
             let items: Vec<&str> = raw_clipboard
-                .split(sep)
+                .split(quote(sep).as_str())
                 .map(|s| s.trim())
                 .filter(|s| !s.is_empty())
                 .collect();
@@ -1492,7 +1600,7 @@ fn resolve_with(
             };
             let body = &caps[3];
             let items: Vec<&str> = text_to_split
-                .split(sep)
+                .split(quote(sep).as_str())
                 .map(|s| s.trim())
                 .filter(|s| !s.is_empty())
                 .collect();
@@ -1522,7 +1630,7 @@ fn resolve_with(
                 "" => ",",
                 other => other,
             };
-            split_pieces = raw_clipboard.split(sep).map(|s| s.to_string()).collect();
+            split_pieces = raw_clipboard.split(quote(sep).as_str()).map(|s| s.to_string()).collect();
         }
         current_text = re_split.replace_all(&current_text, "").to_string();
     }
@@ -1592,9 +1700,8 @@ fn resolve_with(
     }
 
     // [POPCLIP] and {{popclip}} take the clips in the order they appear.
-    let to_pop: Vec<String> = clips.map_or_else(|| queue.clone(), |c| own_clips.iter().chain(c).cloned().collect());
-    let mut clips_needed = 0;
-    let mut popped: Vec<String> = Vec::new();
+    let to_pop: Vec<String> = queue[first..].iter().map(|c| unquote(c)).collect();
+    let mut next_clip = 0;
     static POP: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
     let pop = POP.get_or_init(|| Regex::new(r"\[POPCLIP\]|\{\{([^{}]*)\}\}").expect("pop pattern compiles"));
     current_text = pop
@@ -1603,7 +1710,8 @@ fn resolve_with(
             if caps.get(1).is_some() && !spec.as_ref().is_some_and(|s| s.name.eq_ignore_ascii_case("popclip")) {
                 return caps[0].to_string();
             }
-            let clip = to_pop.get(clips_needed);
+            let clip = to_pop.get(next_clip);
+            next_clip += 1;
             clips_needed += 1;
             popped.extend(clip.cloned());
             let text = match (clip, spec.and_then(|s| s.filter)) {
@@ -1622,7 +1730,18 @@ fn resolve_with(
             let lower_name = spec.name.to_lowercase();
             let base_val = if let Some(idx_str) = lower_name.strip_prefix("clip:") {
                 let idx = idx_str.trim().parse::<usize>().unwrap_or(0);
-                Some(queue.get(idx).cloned().unwrap_or_default())
+                highest_clip = highest_clip.max(idx);
+                if clips.is_some() && idx >= queue.len() {
+                    missing_clip.get_or_insert(idx);
+                    None
+                } else {
+                    // Put aside like a popped clip: codes inside it stay text.
+                    let clip = queue.get(idx).map(|c| unquote(c)).unwrap_or_default();
+                    let clip = spec.filter.as_ref().map_or(clip.clone(), |f| apply_filter(&clip, f));
+                    let mark = hold(&mut held, clip);
+                    current_text = current_text.replace(&full_pattern, &mark);
+                    None
+                }
             } else if let Some(rand_spec) = lower_name.strip_prefix("random:") {
                 let parts: Vec<&str> = rand_spec.splitn(2, ':').collect();
                 let min: i64 = parts.first().and_then(|p| p.parse().ok()).unwrap_or(1);
@@ -1649,9 +1768,18 @@ fn resolve_with(
                 }
             };
 
+            let outside = matches!(
+                lower_name.as_str(),
+                "clipboard" | "selection" | "page_url" | "url" | "page_title" | "title" | "active_domain" | "domain"
+            );
             if let Some(val) = base_val {
                 let final_val = if let Some(filt) = &spec.filter {
-                    apply_filter(&val, filt)
+                    // An answer without anything from outside is filtered as written.
+                    if outside || decodes_html(filt) || unquote(&val) != val {
+                        filter_quoted(&val, filt)
+                    } else {
+                        apply_filter(&val, filt)
+                    }
                 } else {
                     val
                 };
@@ -1664,7 +1792,15 @@ fn resolve_with(
     if let Ok(re_cb_idx) = Regex::new(r#"\[CLIPBOARD\((\d+)\)\]"#) {
         current_text = re_cb_idx.replace_all(&current_text, |caps: &regex::Captures| {
             let idx: usize = caps[1].parse().unwrap_or(0);
-            queue.get(idx).cloned().unwrap_or_default()
+            highest_clip = highest_clip.max(idx);
+            match queue.get(idx) {
+                Some(clip) => hold(&mut held, unquote(clip)),
+                None if clips.is_none() => String::new(),
+                None => {
+                    missing_clip.get_or_insert(idx);
+                    caps[0].to_string()
+                }
+            }
         }).to_string();
     }
 
@@ -1705,6 +1841,13 @@ fn resolve_with(
         let _ = std::fs::write(p, &current_text);
     }
 
+    let mut taken = popped.clone();
+    for own in own_clips {
+        if let Some(i) = taken.iter().position(|c| *c == unquote(&own)) {
+            taken.remove(i);
+        }
+    }
+
     TemplateResolution {
         text: current_text,
         auto_submit,
@@ -1717,6 +1860,9 @@ fn resolve_with(
         file_writes: to_text_files,
         popped,
         clips_needed,
+        taken,
+        highest_clip,
+        missing_clip,
     }
 }
 
@@ -1862,6 +2008,96 @@ mod preview_tests {
     }
 
     #[test]
+    fn text_from_outside_the_prompt_is_only_ever_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("in.txt");
+        let body = "{{date}} [SELECTION] {{selection}} [CLIPBOARD] {{topic}} [PROMPT:topic] [POPCLIP] {{index}} [PAGETITLE] \u{E000}0\u{E001}";
+        std::fs::write(&input, body).unwrap();
+        let vars = HashMap::from([("topic".to_string(), "T".to_string())]);
+        let load = format!("[CLIPBOARDFROMFILE=\"{}\"]", input.display());
+        for code in ["{{clipboard}}", "[CLIPBOARD]", "[SPLITLOOP][ITEM][/SPLITLOOP]", "{{#split}}{{item}}{{/split}}", "[CLIPBOARDSPLIT=\"~\"][SPLITPIECE=0]", "{{clip:0}}", "[CLIPBOARD(0)]"] {
+            let clip = ["C".to_string()];
+            let loaded = resolve_template_context(&format!("{load}<{code}> {{{{topic}}}}"), &vars, Some("SEL"), Some(&clip), None, None, Some("TITLE"), None);
+            assert_eq!(loaded.text, format!("<{body}> T"), "loaded from a file, {code}");
+            let copied = resolve_template_context(&format!("<{code}> {{{{topic}}}}"), &vars, Some("SEL"), Some(&[body.to_string()]), None, None, Some("TITLE"), None);
+            assert_eq!(copied.text, format!("<{body}> T"), "copied, {code}");
+            assert_eq!((loaded.clips_needed, copied.clips_needed), (0, 0), "{code}");
+        }
+        for code in ["{{selection}}", "[SELECTION]"] {
+            let res = resolve_template_context(&format!("<{code}> {{{{topic}}}}"), &vars, Some(body), Some(&["C".to_string()]), None, None, Some("TITLE"), None);
+            assert_eq!(res.text, format!("<{body}> T"), "{code}");
+        }
+        for code in ["{{page_title}}", "{{title}}", "[PAGETITLE]", "[TITLE]", "{{url}}", "[URL]", "{{domain}}", "[DOMAIN]"] {
+            let res = resolve_template_context(&format!("<{code}> {{{{topic}}}}"), &vars, Some("SEL"), Some(&["C".to_string()]), None, Some(body), Some(body), Some(body));
+            assert_eq!(res.text, format!("<{body}> T"), "{code}");
+        }
+    }
+
+    #[test]
+    fn codes_the_prompt_itself_adds_to_the_clipboard_still_work() {
+        let money = "cost $5, ${x}";
+        let vars = HashMap::from([("topic".to_string(), "T".to_string()), ("price".to_string(), money.to_string())]);
+        let (today, year) = (chrono::Local::now().format("%Y-%m-%d").to_string(), chrono::Local::now().format("%Y").to_string());
+        for (t, want) in [
+            ("[PREPENDCLIPBOARD=\"[DATE] \"][APPENDCLIPBOARD=\" [SELECTION] [PROMPT:topic]\"][CLIPBOARD]", format!("{today} a-b SEL T")),
+            ("[PREPENDCLIPBOARD=\"[DATE] \"][APPENDCLIPBOARD=\" [SELECTION] [PROMPT:topic]\"]{{clipboard}}", format!("{today} a-b SEL T")),
+            ("[PREPENDCLIPBOARD=\"[DATE] \"]{{clipboard | upper}}", format!("{today} A-B")),
+            ("[PREPENDCLIPBOARD=\"{{topic}}: \"]{{clipboard}} about {{topic}}", "T: a-b about T".into()),
+            ("[NEWCLIP=\"[DATE] [PROMPT:topic]\"][TOCLIPBOARD=0]{{clipboard}}", format!("{today} T")),
+            ("[NEWCLIP=\"[SELECTION]\"][POPFIRST][CLIPBOARD]", "SEL".into()),
+            ("[CLIPBOARDFIND=\"-\" REPLACE=\"[SELECTION]\"]{{clipboard}}", "aSELb".into()),
+            ("[CLIPBOARDFIND=\"-\" REPLACE=\"[PROMPT:price]\"]{{clipboard}}", format!("a{money}b")),
+            ("[CLIPBOARDFINDCASE=\"-\" REPLACE=\"[PROMPT:price]\"]{{clipboard}}", format!("a{money}b")),
+            ("[CLIPBOARDFIND=\"-\" REPLACE=\"[POPUPITEM=1]\"]{{clipboard}}", "asecondb".into()),
+            ("[CLIPBOARDFIND=\"-\" REPLACE=\"[CLIPBOARD(1)]\"]{{clipboard}}", "asecondb".into()),
+            ("[APPENDCLIPBOARD=\" [CLIPBOARD(1)]\"]{{clipboard}}", "a-b second".into()),
+            ("[CLIPBOARDFIND=\"-\" REPLACE=\"[INDEX]\"][SPLITLOOP][ITEM][/SPLITLOOP]", "a1b".into()),
+            ("[PREPENDCLIPBOARD=\"[DATE:YYYY] \"][SPLITLOOP][ITEM][/SPLITLOOP]", format!("{year} a-b")),
+            ("[APPENDCLIPBOARD=\" {{clip:1}}\"][SPLITLOOP][ITEM][/SPLITLOOP]", "a-b second".into()),
+            ("{{clipboard | upper}} {{selection | lower}} {{clipboard | replace:-:+}}", "A-B sel a+b".into()),
+            ("[CLIPBOARDFIND=\"-\" REPLACE=\"[POPUPITEM=1]\"]{{clipboard | upper}}", "AsecondB".into()),
+            ("{{ctx=[POPUPITEM=1] | strip_html}} {{ctx=[PINNEDITEM=0] | trim}}", "second second".into()),
+            ("{{clipboard | replace:-:[POPUPITEM=1]}} {{clipboard | regex:-:[POPUPITEM=1]}}", "asecondb asecondb".into()),
+            ("{{topic=[DATE]}} {{when=[DATE]}}", format!("T {today}")),
+        ] {
+            let res = resolve_template_context(t, &vars, Some("SEL"), Some(&["a-b".to_string(), "second".to_string()]), None, None, None, None);
+            assert_eq!(res.text, want, "{t}");
+        }
+    }
+
+    #[test]
+    fn brackets_in_the_clipboard_can_still_be_searched_split_and_filtered() {
+        let fill = |t: &str, clip: &str| resolve_template_context(t, &HashMap::new(), Some("[Sel]"), Some(&[clip.to_string()]), None, None, None, None).text;
+        for (t, clip, want) in [
+            ("[CLIPBOARDFINDCASE=\"[ ]\" REPLACE=\"-\"]{{clipboard}}", "[ ] milk {x}", "- milk {x}"),
+            ("[CLIPBOARDFIND=\"{X}\" REPLACE=\"$1\"][CLIPBOARD]", "a {x} b", "a $1 b"),
+            ("[CLIPBOARDSPLIT=\"[\"][SPLITPIECE=1]", "a[b]", "b]"),
+            ("[CLIPBOARDSPLIT SEPARATOR=\"{\"][SPLITLOOP][ITEM];[/SPLITLOOP]", "a{b}{c", "a;b};c;"),
+            ("{{clipboard | regex:\\[x\\]:y}}", "a [x] b", "a y b"),
+            ("{{clipboard | replace:[x]:y}}", "a [x] b", "a y b"),
+            ("{{clipboard | json}}", "[1]", "\"[1]\""),
+            ("[CLIPBOARDUPPER]{{clipboard}} {{selection | upper}}", "[a] {b}", "[A] {B} [SEL]"),
+        ] {
+            assert_eq!(fill(t, clip), want, "{t}");
+        }
+        for (t, clip, want) in [
+            ("[PREPENDCLIPBOARD=\"[SELECTION] \"]{{clipboard | strip_html}}", "<b>a</b> &#91;DATE&#93;", "[Sel] a [DATE]"),
+            ("[PREPENDCLIPBOARD=\"[SELECTION] \"]{{clipboard | replace:[x]:y}}", "a [x] b", "[Sel] a y b"),
+            ("[NEWCLIP=\"a [x] b\"][TOCLIPBOARD=0]{{clipboard | replace:[x]:y}}", "c", "a y b"),
+            ("{{clipboard | replace:-:[SELECTION]}}", "a-b [DATE]", "a[Sel]b [DATE]"),
+            ("{{clipboard | regex:(\\d):<${1}>}}", "a1 [DATE]", "a<1> [DATE]"),
+            ("[SPLITLOOP]{{line=[ITEM] | unescape}}[/SPLITLOOP]", "&#91;SELECTION&#93;", "[SELECTION]"),
+        ] {
+            assert_eq!(fill(t, clip), want, "{t}");
+        }
+        let answer = HashMap::from([("list".to_string(), "[ ] milk".to_string())]);
+        assert_eq!(resolve_template_context("{{list | replace:[ ]:-}}", &answer, None, None, None, None, None, None).text, "- milk");
+        let marks = resolve_template_context("{{clip:1}} | [SELECTION]", &HashMap::new(), Some("\u{E000}0\u{E001}"), Some(&["a".to_string(), "b".to_string()]), None, None, None, None);
+        assert_eq!(marks.text, "b | \u{E000}0\u{E001}", "a mark in the selection is no mark");
+        assert_eq!(fill("{{clipboard | unescape}} {{clipboard | strip_html}}", "&#91;DATE&#93; &lt;"), "[DATE] < [DATE] <".to_string(), "decoded text is no code");
+    }
+
+    #[test]
     fn a_file_named_in_a_loop_goes_in_each_time() {
         let dir = tempfile::tempdir().unwrap();
         let input = dir.path().join("in.txt");
@@ -1958,4 +2194,134 @@ mod needs_clipboard_tests {
         let year = chrono::Local::now().format("%Y").to_string();
         assert_eq!(fill(r#"[DATE FORMAT="YYYY"] {{date | format:%Y}} [DATE FORMAT="%Y%%"]"#).text, format!("{year} {year} {year}%"));
     }
+
+    fn with_queue(t: &str, clips: &[&str]) -> crate::resolver::TemplateResolution {
+        let clips: Vec<String> = clips.iter().map(|c| c.to_string()).collect();
+        crate::resolver::preview_with_clips(t, &std::collections::HashMap::new(), None, Some(&["CB".to_string()]), &clips, None)
+    }
+
+    #[test]
+    fn a_clip_number_counts_in_paste_order_and_0_is_the_clipboard() {
+        for (t, want) in [
+            ("{{clip:0}} {{clip:1}} {{clip:2}}", "CB one two"),
+            ("[CLIPBOARD(0)] [CLIPBOARD(1)] [CLIPBOARD(2)]", "CB one two"),
+            ("[POPUPITEM=1] [POPUPITEM=2]", "one two"),
+            ("{{clip:2 | upper}}", "TWO"),
+            ("[TOCLIPBOARD=2]{{clipboard}}", "two"),
+        ] {
+            let r = with_queue(t, &["one", "two"]);
+            assert_eq!((r.text.as_str(), r.missing_clip), (want, None), "{t}");
+            assert!(r.taken.is_empty(), "{t} only looks at the queue");
+        }
+    }
+
+    #[test]
+    fn a_clip_number_the_queue_does_not_have_is_reported_and_left_as_written() {
+        for t in ["{{clip:3}}", "[CLIPBOARD(3)]", "[POPUPITEM=3]", "[TOCLIPBOARD=3]"] {
+            let r = with_queue(t, &["one", "two"]);
+            assert_eq!((r.text.as_str(), r.missing_clip, r.highest_clip), (t, Some(3), 3), "{t}");
+        }
+    }
+
+    #[test]
+    fn popfirst_and_poplast_take_a_clip_as_the_clipboard() {
+        let r = with_queue("[POPFIRST]{{clipboard}}, then [POPCLIP]", &["one", "two"]);
+        assert_eq!((r.text.as_str(), r.taken.as_slice()), ("one, then two", ["one".to_string(), "two".to_string()].as_slice()));
+        let r = with_queue("[POPLAST][CLIPBOARD]", &["one", "two"]);
+        assert_eq!((r.text.as_str(), r.taken.as_slice()), ("two", ["two".to_string()].as_slice()));
+        let r = with_queue("[POPFIRST]{{clipboard}}", &[]);
+        assert_eq!((r.popped.len(), r.clips_needed), (0, 1), "too few clips is reported, as for [POPCLIP]");
+    }
+
+    #[test]
+    fn moving_and_removing_clips_changes_what_this_prompt_takes_next() {
+        assert_eq!(with_queue("[MOVECLIP=2 TO=1][POPCLIP] [POPCLIP]", &["one", "two"]).text, "two one");
+        assert_eq!(with_queue("[DELETECLIP=1][POPCLIP]", &["one", "two"]).text, "two");
+        assert_eq!(with_queue("[MOVECLIP=0 TO=1][DELETECLIP=0]{{clip:0}} {{clip:1}}", &["one", "two"]).text, "CB one", "the clipboard stays number 0");
+        assert_eq!(with_queue("[CLEARPOPUP][POPCLIP]", &["one"]).clips_needed, 1);
+    }
+
+    #[test]
+    fn a_clip_the_prompt_adds_itself_is_not_taken_from_the_queue() {
+        let r = with_queue("[PUSHCLIPBOARD][POPCLIP] [POPCLIP]", &["CB", "two"]);
+        assert_eq!((r.text.as_str(), r.taken.as_slice()), ("CB CB", ["CB".to_string()].as_slice()));
+        let r = with_queue("[NEWCLIP=\"new\"][POPCLIP]", &["one"]);
+        assert_eq!((r.text.as_str(), r.taken.len()), ("new", 0));
+    }
+
+    #[test]
+    fn a_clip_with_brackets_is_taken_from_the_queue_as_it_is() {
+        let clip = "[ ] first {x}";
+        for t in ["[POPFIRST]{{clipboard}}", "[POPLAST]{{clipboard}}", "[POPCLIP]", "{{popclip}}"] {
+            let r = with_queue(t, &[clip]);
+            assert_eq!((r.text.as_str(), r.popped, r.taken), (clip, vec![clip.to_string()], vec![clip.to_string()]), "{t}");
+        }
+        let own = with_queue("[NEWCLIP=\"[y]\"][POPFIRST]{{clipboard}}", &[clip]);
+        assert_eq!((own.text.as_str(), own.taken.len()), ("[y]", 0), "its own clip is not the queue's");
+    }
+
+    #[test]
+    fn codes_inside_a_numbered_clip_stay_text() {
+        let clip = "[DATE] {{date}} [SELECTION] {{clipboard}}";
+        for t in ["{{clip:1}}", "[CLIPBOARD(1)]", "[POPUPITEM=1]"] {
+            assert_eq!(with_queue(t, &[clip]).text, clip, "{t}");
+        }
+    }
+
+    #[test]
+    fn a_pinned_item_comes_from_the_pinned_clips() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::Database::from_path(dir.path().join("pins.db")).unwrap();
+        let now = chrono::Utc::now();
+        for (id, text, age, is_favorite) in [("a", "older pin", 2, true), ("b", "[DATE] pin", 1, true), ("c", "not a pin", 0, false)] {
+            let at = now - chrono::Duration::minutes(age);
+            db.create_prompt(&crate::db::Prompt {
+                id: id.into(), user_id: "local".into(), text: text.into(), category: crate::db::PIN_CATEGORY.into(),
+                context_id: "default".into(), created_at: at, updated_at: at, is_favorite, last_used: None,
+            }).unwrap();
+        }
+        let r = crate::resolver::preview_with_clips("[PINNEDITEM=0]/[PINNEDITEM=1]/[PINNEDITEM=9]", &std::collections::HashMap::new(), None, None, &["queued".to_string()], Some(&db));
+        assert_eq!(r.text, "[DATE] pin/older pin/", "newest first, and codes inside a pin stay text");
+    }
+
+
+    /// Every example in the manual gives the result printed beside it.
+    #[test]
+    fn the_manuals_examples_give_the_results_it_shows() {
+        let page = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../docs/manual/codes.md")).unwrap();
+        let code = |cell: &str| {
+            let c = cell.trim().strip_prefix('`')?.strip_suffix('`')?;
+            Some(c.replace("\\|", "|").replace('⏎', "\n").replace('␣', " "))
+        };
+        let vars = std::collections::HashMap::from([("topic".to_string(), "tests".to_string())]);
+        let clips = ["one".to_string(), "two".to_string()];
+        let (mut section, mut checked, mut wrong) = ("", 0, Vec::new());
+        for line in page.lines() {
+            if let Some(title) = line.strip_prefix("## ") {
+                section = title;
+            }
+            let split = regex::Regex::new(r"[^\\]\|").unwrap();
+            let inner = line.trim_start_matches('|');
+            let (mut cells, mut from) = (Vec::new(), 0);
+            for m in split.find_iter(inner) {
+                cells.push(&inner[from..m.end() - 1]);
+                from = m.end();
+            }
+            let (Some(given), Some(want)) = (cells.len().checked_sub(2).and_then(|i| code(cells[i])), cells.last().and_then(|c| code(c))) else { continue };
+            let (text, clipboard) = match section {
+                "Text and blanks" | "Clips" => (given, "Ada".to_string()),
+                "Change the clipboard first" => (given, "Ada, Alan".to_string()),
+                "Filters" => (format!("{{{{clipboard | {}}}}}", code(cells[0]).unwrap()), given),
+                _ => continue,
+            };
+            let r = crate::resolver::preview_with_clips(&text, &vars, Some("Lovelace"), Some(&[clipboard]), &clips, None);
+            checked += 1;
+            if r.text != want {
+                wrong.push(format!("{text}: the manual says {want:?}, the app gives {:?}", r.text));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+        assert!(checked >= 40, "only {checked} examples were found in the manual");
+    }
+
 }

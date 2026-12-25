@@ -47,6 +47,10 @@ interface SecurityState {
   popClipFromQueue: () => string | null;
   /** Takes clips that a prompt used off the queue, each at the place nearest to being pasted next. */
   takeUsedClips: (used: string[]) => void;
+  /** Brings back the queue the backend kept, in paste order, when the window was closed and opened again. */
+  restoreQueue: (saved: string[]) => void;
+  /** Adds a clip from the global hotkey, as Add clipboard does; returns what to tell the person. */
+  addFromHotkey: (clip: string) => Promise<{ added: boolean; message: string }>;
   clearClipQueue: () => void;
   removeClipAt: (index: number) => void;
   pinClip: (clip: string) => Promise<void>;
@@ -192,6 +196,19 @@ export const useSecurityStore = create<SecurityState>((set, get) => {
       const next = queue.findIndex((_, i) => pastePosition(i, queue.length, mode) === 0);
       set({ clipQueue: queue.filter((_, i) => i !== next) });
       return queue[next];
+    },
+
+    restoreQueue: (saved: string[]) => {
+      if (saved.length && !get().clipQueue.length) set({ clipQueue: inPasteOrder(saved, get().queueMode) });
+    },
+
+    addFromHotkey: async (clip: string) => {
+      if (await get().pushClipboardToQueue(clip)) {
+        const n = get().clipQueue.length;
+        return { added: true, message: `Added to the clip queue: ${n} clip${n === 1 ? '' : 's'}.` };
+      }
+      const why = get().scanForSecrets(clip).length ? 'it looks like a secret' : 'it is larger than the clip size limit';
+      return { added: false, message: `Not added to the clip queue: ${why}.` };
     },
 
     takeUsedClips: (used: string[]) => {

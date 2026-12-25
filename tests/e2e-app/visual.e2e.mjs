@@ -222,7 +222,8 @@ test('visual: every page and overlay, filled, in dark and light', async () => {
       await theme(app, mode)
       for (const page of PAGES) {
         await app.go(page)
-        if (page === 'Clip queue') await addToQueue(app, ['npm test', 'npm run build', 'git tag v1.0.0'])
+        // The queue outlives the reload that sets the second theme.
+        if (page === 'Clip queue' && mode === THEMES[0]) await addToQueue(app, ['npm test', 'npm run build', 'git tag v1.0.0'])
         if (page === 'Text inspector') await app.fill('textarea[placeholder^="Paste or type"]', 'deploy notes\nregion=eu-west-1\nregion=eu-west-1\nexport AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE')
         failures.push(await shot(app, `page-${slug(page)}--filled--${mode}`))
         failures.push(await fullShot(app, `page-${slug(page)}--filled-full--${mode}`))

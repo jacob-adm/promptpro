@@ -42,6 +42,18 @@ describe('user manual', () => {
     }
   })
 
+  it('explains every code that the app offers to insert or copy', () => {
+    const editor = readFileSync('src/components/PromptEditor.tsx', 'utf8')
+    const palette = readFileSync('src/components/CommandDeckOmnibar.tsx', 'utf8')
+    const offered = [
+      ...[...editor.matchAll(/handleInsertToken\('([^']+)'\)/g)].map(m => m[1]),
+      ...[...palette.matchAll(/name: '([[{][^']+)'/g)].map(m => m[1]),
+    ].flatMap(t => [...t.matchAll(/\[([A-Z]+)|\{\{(\w+)/g)].map(m => m[1] ?? m[2])).filter(t => t !== 'variable')
+    expect(offered.length).toBeGreaterThan(20)
+    const page = text('codes.md')
+    expect(offered.filter(t => !new RegExp(`[[{]${t}\\b`).test(page))).toEqual([])
+  })
+
   it('holds no relative link that goes nowhere', () => {
     const all = ['README.md', 'SECURITY.md', 'CONTRIBUTING.md', ...files.map(f => join(dir, f))]
     const dead = all.flatMap(f => links(readFileSync(f, 'utf8')).filter(l => !existsSync(join(dirname(f), l))).map(l => `${f}: ${l}`))

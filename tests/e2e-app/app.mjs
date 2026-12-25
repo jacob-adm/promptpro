@@ -83,6 +83,9 @@ class App {
   /** Handles of the app's open webview windows (the main window, and the Deck once opened). */
   windows() { return call('GET', `${this.s}/window/handles`) }
 
+  /** Closes the current window, as its close button does. */
+  closeWindow() { return this.step('close the window', () => call('DELETE', `${this.s}/window`)) }
+
   /** Sends further commands to the window with `handle`. */
   switchTo(handle) { return call('POST', `${this.s}/window`, { handle }) }
 

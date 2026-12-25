@@ -2,10 +2,12 @@
 
 ## Create, edit and delete
 
+![The Prompts page with a list of prompts and the editor](../images/library.png)
+
 1. On the Prompts page, click **New**.
 2. Type the prompt and click **Create Prompt**. It is saved and is still there after a restart (W-01).
-3. To change a prompt, click it, edit the text and click **Update Prompt** (W-02).
-   In the editor, rest the pointer on a control or move to it with Tab to see what it does. The token buttons, each with its own tooltip, are in the **Insert a variable or code** list (W-129).
+3. To change a prompt, click it, edit the text and click **Update Prompt** (W-02). **Cmd+S** (macOS) or **Ctrl+S** (Linux) in the text saves too, and so does **Cmd+Enter** or **Ctrl+Enter**.
+   In the editor, rest the pointer on a control or move to it with Tab to see what it does. The token buttons, each with its own tooltip, are in the **Insert a variable or code** list (W-129); [Codes and filters](codes.md) explains them all.
 4. To delete a prompt, click its **Delete prompt** button and confirm. Cancel keeps the prompt (W-03).
 
 ## Restore a deleted prompt
@@ -21,6 +23,8 @@ Prompts you delete are kept for 30 days in **Recently deleted**, under the promp
 - Click a prompt's **Mark as favorite** button, then click **Favorites** to list only your favourites (W-04).
 - Type in **Search prompts** to filter the list by text (W-05).
 - Give a prompt a category such as `Writing/Email`. The category then appears in the list, and clicking it shows its prompts (W-06).
+- To add or rename categories, click the button beside the category list with the tooltip **Add, rename or remove categories**. Renaming a category updates every prompt in it.
+- A prompt card also has a button to move the prompt to another category.
 
 ## Contexts
 

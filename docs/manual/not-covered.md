@@ -1,7 +1,7 @@
 # Not covered in this manual
 
 - Opening a prompt in an external editor.
-- Most of the variables and codes under **Insert a variable or code** in the prompt editor, and the filters a placeholder can use. The manual describes `{{clipboard}}`, blanks and choice lists, and the codes that read or write files or press Enter.
+- Key codes that PromptPro accepts from other clipboard managers but does not carry out, such as `[SELECTALL]` or `[LEFT]`. They are removed from the text.
 
 [workflows.md](../workflows.md) lists every workflow, and says which ones are checked by hand and why.
 

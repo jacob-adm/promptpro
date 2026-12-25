@@ -2,10 +2,11 @@
 // Test names start with the workflow ID from docs/workflows.md.
 import { after, before, test } from 'node:test'
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { answerDialog, launch, openAgain, readClipboard, resetData, startDriver, stopDriver, writeClipboard } from './app.mjs'
+import { answerDialog, launch, openAgain, pressKeys, readClipboard, resetData, startDriver, stopDriver, writeClipboard } from './app.mjs'
 
 before(startDriver)
 after(stopDriver)
@@ -334,6 +335,169 @@ test('W-143 A prompt that needs more clips than the queue has is not used, and n
     await app.switchTo(main)
     await app.seeText('Active Queue (1)')
     await seeNextToPaste(app, `only ${n}`)
+  } finally {
+    await app.quit()
+  }
+})
+
+test('W-150 A prompt names clips by number: they go in, in paste order, and stay in the queue', async () => {
+  resetData()
+  const n = Date.now()
+  const app = await launch()
+  try {
+    await app.clickButton('New')
+    await app.fill('#prompt-main-textarea', `Compare ${n}: {{clip:2}} with [CLIPBOARD(1)], copied: {{clip:0}}`)
+    await app.clickCss('form button[type="submit"]')
+    await app.seeText(`Compare ${n}`)
+    await openEmptyQueue(app)
+    await addClip(app, `one ${n}`)
+    writeClipboard(`mine ${n}`)
+    const [main] = await app.windows()
+    await useFromDeck(app, `Compare ${n}`)
+    await app.seeText('This prompt uses clip 2 of the clip queue, which has 1.')
+    assert.equal(readClipboard(), `mine ${n}`, 'nothing was copied')
+    const deck = (await app.windows()).find(w => w !== main)
+    await app.switchTo(main)
+    await addClip(app, `two ${n}`)
+    await app.switchTo(deck) // a refused prompt leaves the Deck open
+    await app.press(DECK_SEARCH, 'Enter', { altKey: true })
+    await clipboardHolds(app, `Compare ${n}: two ${n} with one ${n}, copied: mine ${n}`)
+    await app.switchTo(main)
+    await app.seeText('Active Queue (2)')
+    await seeNextToPaste(app, `one ${n}`)
+    const numbers = await app.run(`return [...document.querySelectorAll('span')].filter(s => /^(Next to paste|Position 2)$/.test(s.textContent)).map(s => s.textContent + ' ' + s.previousElementSibling.textContent).sort()`)
+    assert.deepEqual(numbers, ['Next to paste 1', 'Position 2 2'], 'a card shows the number a prompt uses for its clip')
+  } finally {
+    await app.quit()
+  }
+})
+
+const QUEUE_KEY = 'button[aria-label="Record add clipboard to the clip queue"]'
+
+/** Records Ctrl+Alt+<letter> on the Settings page as the hotkey that adds the clipboard to the queue. */
+async function setQueueKey(app, letter) {
+  await app.clickCss(QUEUE_KEY)
+  await app.seeText('Press a combo')
+  await app.press(QUEUE_KEY, letter, { code: `Key${letter.toUpperCase()}`, ctrlKey: true, altKey: true })
+  await app.seeText(`Ctrl+Alt+${letter.toUpperCase()}`)
+  await sleep(1000) // the key grab takes effect a moment after it is set
+}
+
+/** Copies `text` and presses the hotkey, as a person does in another app. */
+async function copyAndPress(app, text, letter) {
+  writeClipboard(text)
+  await app.step(`press Ctrl+Alt+${letter} with ${JSON.stringify(text)} on the clipboard`, async () => pressKeys('ctrl', 'alt', letter))
+}
+
+const queued = async app => (await app.ipc('get_clip_queue')).ok
+
+async function queueHolds(app, clips) {
+  await app.step(`the queue holds ${JSON.stringify(clips)}`, async () => {
+    for (let i = 0; i < 50 && JSON.stringify(await queued(app)) !== JSON.stringify(clips); i++) await sleep(200)
+    assert.deepEqual(await queued(app), clips)
+  })
+}
+
+test('W-145 Add what is on the clipboard to the queue with a hotkey, never a secret, and use the clips in a prompt', async () => {
+  resetData()
+  const n = Date.now()
+  const clips = ['error', 'function', 'test'].map(w => `${w} ${n}`)
+  // Nothing shows notifications in this environment; the request to show one is still on the bus.
+  let notices = ''
+  const bus = spawn('dbus-monitor', ['--session', "interface='org.freedesktop.Notifications',member='Notify'"])
+  bus.stdout.on('data', d => { notices += d })
+  const noticed = (app, text) => app.step(`a notification says "${text}"`, async () => {
+    for (let i = 0; i < 50 && !notices.includes(text); i++) await sleep(200)
+    assert.ok(notices.includes(text), notices.slice(-1500))
+  })
+  const app = await launch()
+  try {
+    await app.clickButton('New')
+    await app.fill('#prompt-main-textarea', `Explain ${n}: [POPCLIP] / [POPCLIP] / [POPCLIP]`)
+    await app.clickCss('form button[type="submit"]')
+    await app.seeText(`Explain ${n}`)
+    await app.go('Settings')
+    await setQueueKey(app, 'k')
+    const [main, ...others] = await app.windows()
+    assert.deepEqual(others, [])
+
+    await copyAndPress(app, clips[0], 'k')
+    await noticed(app, 'Added to the clip queue: 1 clip.')
+    await copyAndPress(app, clips[1], 'k')
+    await noticed(app, 'Added to the clip queue: 2 clips.')
+    await copyAndPress(app, clips[2], 'k')
+    await noticed(app, 'Added to the clip queue: 3 clips.')
+    await queueHolds(app, clips)
+
+    await copyAndPress(app, 'AKIAIOSFODNN7EXAMPLE', 'k')
+    await noticed(app, 'Not added to the clip queue: it looks like a secret.')
+    await queueHolds(app, clips)
+    assert.ok(!notices.includes('AKIA') && !notices.includes(clips[0]), 'a notification never shows the clip')
+    assert.deepEqual(await app.windows(), [main], 'the hotkey opens no window')
+
+    await useFromDeck(app, `Explain ${n}`)
+    await clipboardHolds(app, `Explain ${n}: ${clips.join(' / ')}`)
+    await app.switchTo(main)
+    await queueHolds(app, [])
+  } finally {
+    bus.kill()
+    await app.quit()
+  }
+})
+
+test('W-146 Change the clip queue hotkey, keep it after a restart, and switch it off', async () => {
+  resetData()
+  const n = Date.now()
+  let app = await launch()
+  try {
+    await app.go('Settings')
+    await setQueueKey(app, 'k')
+    await setQueueKey(app, 'l')
+    await copyAndPress(app, `old key ${n}`, 'k')
+    await copyAndPress(app, `new key ${n}`, 'l')
+    await queueHolds(app, [`new key ${n}`])
+    await app.quit()
+
+    app = await launch()
+    await sleep(1000)
+    await copyAndPress(app, `after a restart ${n}`, 'l')
+    await queueHolds(app, [`after a restart ${n}`])
+    await app.go('Settings')
+    await app.seeText('Ctrl+Alt+L')
+    await app.clickButton('Clear')
+    await app.seeText('None — click to set')
+    await sleep(1000)
+    await copyAndPress(app, `switched off ${n}`, 'l')
+    await sleep(3000)
+    assert.deepEqual(await queued(app), [`after a restart ${n}`])
+  } finally {
+    await app.quit()
+  }
+})
+
+test('W-147 Close the main window: the queue is kept, and the hotkey still adds to it', async () => {
+  resetData()
+  const n = Date.now()
+  const app = await launch()
+  try {
+    await app.go('Settings')
+    await setQueueKey(app, 'k')
+    await copyAndPress(app, `before ${n}`, 'k')
+    await queueHolds(app, [`before ${n}`])
+    const [main] = await app.windows()
+    assert.equal(openAgain('--deck'), 0) // PromptPro keeps running while the Command Deck's window exists
+    const deck = await app.switchToNew([main])
+    await app.switchTo(main)
+    await app.closeWindow()
+    await app.switchTo(deck)
+
+    await copyAndPress(app, `after ${n}`, 'k')
+    await queueHolds(app, [`before ${n}`, `after ${n}`])
+    assert.equal(openAgain(), 0) // open PromptPro again, as from the applications menu
+    await app.switchToNew([main, deck])
+    await app.resize(1280, 820)
+    await app.go('Clip queue')
+    await app.seeText('Active Queue (2)')
   } finally {
     await app.quit()
   }

@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { spawn, spawnSync } from 'node:child_process'
 import { join } from 'node:path'
-import { answerFirstRun, editorText, press, waitForText } from './ax.mjs'
+import { answerFirstRun, editorText, focusApp, focusFinder, frontmost, keysIn, press, waitForText } from './ax.mjs'
 
 const APP = process.env.PROMPTPRO_APP
 const HOME = mkdtempSync('/tmp/ppc-') // short: the app's single-instance socket lives under HOME
@@ -87,4 +87,27 @@ test('W-118 on macOS: Add clipboard puts the clipboard into the clip queue', asy
   spawnSync('pbcopy', { input: text })
   await press(app.pid, 'Add clipboard')
   await waitForText(app.pid, t => t.some(s => s.includes(text)), 'the clip in the queue')
+})
+
+// Ctrl+Option+K. The hotkey is pressed while Finder is in front, and Finder must stay there.
+const HOTKEY = { code: 40, modifiers: ['control', 'option'] }
+
+test('W-145 on macOS: the hotkey adds the clipboard to the clip queue and leaves the other app in front', async () => {
+  const text = `Hotkey me ${Date.now()}`
+  await press(app.pid, 'Settings')
+  await focusApp(app.pid)
+  await press(app.pid, 'Record add clipboard to the clip queue')
+  await sleep(500)
+  keysIn('PromptPro', HOTKEY)
+  // Accessibility gives a labelled button's label, not the text in it, so read what was saved.
+  const recorded = () => spawnSync('sqlite3', [DB, `SELECT value FROM settings WHERE key = 'clip_queue_hotkey'`], { encoding: 'utf8' }).stdout.trim()
+  for (let i = 0; i < 20 && !recorded(); i++) await sleep(300)
+  assert.equal(recorded(), 'Ctrl+Alt+K', 'the hotkey field did not record the combo')
+  await press(app.pid, 'Clip queue')
+
+  await focusFinder()
+  spawnSync('pbcopy', { input: text })
+  keysIn('Finder', HOTKEY)
+  await waitForText(app.pid, t => t.some(s => s.includes(text)), 'the clip in the queue')
+  assert.equal(frontmost(), 'Finder', 'the hotkey took the focus from Finder')
 })

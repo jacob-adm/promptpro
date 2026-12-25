@@ -1,6 +1,6 @@
 [package]
 name = "promptpro"
-version = "1.1.18"
+version = "1.1.19"
 description = "Offline-first macOS & Linux prompt manager with Chrome extension"
 authors = ["Jacob Adm"]
 license = "Apache-2.0"
@@ -58,6 +58,11 @@ path = "src/bin/promptpro_cli.rs"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+# The versions tauri 1 already uses, for the X server's time in src/focus.rs.
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.15"
+gdkx11-sys = "0.15"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_IO", "Win32_System_Pipes"] }

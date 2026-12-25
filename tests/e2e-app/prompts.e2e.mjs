@@ -13,11 +13,9 @@ const CARD = `[...document.querySelectorAll('div')].some(d => d.querySelector('b
 /** Waits until a prompt card in the list shows `text`. */
 const seeCard = (app, text) => app.step(`card "${text}"`, () => app.waitFor(`a card showing "${text}"`, `return ${CARD}`, text))
 
-/**
- * Waits until no prompt card shows `text`. While a change is being saved the list shows grey placeholders
- * and no card at all, so those must be gone too: a test that quits then would lose the change.
- */
-const noCard = (app, text) => app.step(`no card "${text}"`, () => app.waitFor(`no card showing "${text}"`, `return !document.querySelector('div.space-y-3.animate-pulse') && !(${CARD})`, text))
+/** Waits until no prompt card shows `text`. */
+// While the list loads it shows grey placeholders and no cards at all, so wait for those to go too.
+const noCard = (app, text) => app.step(`no card "${text}"`, () => app.waitFor(`no card showing "${text}"`, `return !document.querySelector('.animate-pulse > .h-24') && !(${CARD})`, text))
 
 test('W-01 Create a prompt and find it again after a restart', async () => {
   resetData()

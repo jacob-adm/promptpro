@@ -152,6 +152,13 @@ pub struct ExperimentLog {
     pub timestamp: DateTime<Utc>,
 }
 
+/// The category of a pinned clip, which is a favourite prompt.
+pub const PIN_CATEGORY: &str = "Pinned";
+
+pub fn is_pin(p: &Prompt) -> bool {
+    p.category == PIN_CATEGORY && p.is_favorite
+}
+
 /// Creates `dir` if needed; on macOS and Linux only its owner may open it (mode 0700), even if it existed before.
 pub fn create_private_dir(dir: &std::path::Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
@@ -506,6 +513,19 @@ impl Database {
         Ok(())
     }
 
+    /// The theme shared by the app, the extension's side panel and its DevTools tab; none until one is chosen.
+    pub fn get_theme(&self) -> Result<Option<String>> {
+        self.get_setting("theme")
+    }
+
+    pub fn set_theme(&self, theme: &str) -> Result<()> {
+        anyhow::ensure!(matches!(theme, "system" | "light" | "dark"), "The theme is system, light or dark");
+        self.set_setting("theme", theme)
+    }
+
+    /// The setting that holds the hotkey adding the clipboard to the clip queue; empty when it is off.
+    pub const CLIP_QUEUE_HOTKEY: &'static str = "clip_queue_hotkey";
+
     /// All per-prompt global hotkeys as (prompt_id, accelerator).
     pub fn get_prompt_hotkeys(&self) -> Result<Vec<(String, String)>> {
         let mut stmt = self.conn.prepare("SELECT prompt_id, accelerator FROM prompt_hotkeys ORDER BY accelerator")?;
@@ -740,6 +760,13 @@ impl Database {
         prompts.collect::<Result<Vec<_>, _>>().map_err(Into::into)
     }
 
+    /// Pinned clips, newest first: the order of the Pinned tab and of [PINNEDITEM=n].
+    pub fn get_pins(&self) -> Result<Vec<String>> {
+        let mut pinned: Vec<Prompt> = self.get_prompts()?.into_iter().filter(is_pin).collect();
+        pinned.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+        Ok(pinned.into_iter().map(|p| p.text).collect())
+    }
+
     pub fn get_prompts(&self) -> Result<Vec<Prompt>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, user_id, text, category, context_id, created_at, updated_at, is_favorite, last_used 
@@ -821,6 +848,7 @@ impl Database {
             self.conn.query_row("SELECT data FROM deleted_prompts WHERE id = ?1", params![id], |r| r.get(0)).optional()?;
         let data = data.ok_or_else(|| anyhow::anyhow!("This prompt can no longer be restored"))?;
         let DeletedRecord { mut prompt, versions, libraries, hotkey } = serde_json::from_str(&data)?;
+        let clip_queue_hotkey = self.get_setting(Self::CLIP_QUEUE_HOTKEY)?;
         if self.get_prompts()?.iter().any(|p| p.id == id) {
             return Err(anyhow::anyhow!("This prompt is already in your library"));
         }
@@ -835,7 +863,7 @@ impl Database {
         for library in libraries.iter().filter(|l| known.contains(l)) {
             self.add_prompt_to_library(library, id)?;
         }
-        if let Some(key) = hotkey {
+        if let Some(key) = hotkey.filter(|k| clip_queue_hotkey.as_ref() != Some(k)) {
             self.conn.execute("INSERT OR IGNORE INTO prompt_hotkeys (prompt_id, accelerator) VALUES (?1, ?2)", params![id, key])?;
         }
         self.conn.execute("DELETE FROM deleted_prompts WHERE id = ?1", params![id])?;
@@ -1947,6 +1975,19 @@ mod deleted_tests {
         let back = db.get_prompts().unwrap().into_iter().find(|p| p.id == "p").unwrap();
         assert_eq!(back.context_id, "default");
         assert_eq!(db.get_prompt_hotkeys().unwrap(), [("other".to_string(), "Ctrl+Alt+J".to_string())], "the hotkey stays with its new prompt");
+    }
+
+    #[test]
+    fn a_restored_prompt_does_not_take_the_clip_queues_hotkey() {
+        let (_dir, mut db) = db();
+        add(&db, "p", "default");
+        db.set_prompt_hotkey("p", Some("Ctrl+Alt+J")).unwrap();
+        db.delete_prompt("p").unwrap();
+        db.set_setting(Database::CLIP_QUEUE_HOTKEY, "Ctrl+Alt+J").unwrap();
+
+        db.restore_deleted("p").unwrap();
+        assert_eq!(db.get_prompts().unwrap().len(), 1);
+        assert!(db.get_prompt_hotkeys().unwrap().is_empty());
     }
 
     #[test]

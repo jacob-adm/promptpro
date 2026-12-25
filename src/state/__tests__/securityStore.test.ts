@@ -383,4 +383,27 @@ describe('pushClipboardToQueue (Add clipboard)', () => {
     }
     setQueueMode('FIFO');
   });
+
+  it('adds a clip from the hotkey and says how many there are, or why it was not added', async () => {
+    const { addFromHotkey } = useSecurityStore.getState();
+    expect(await addFromHotkey('npm test')).toEqual({ added: true, message: 'Added to the clip queue: 1 clip.' });
+    expect(await addFromHotkey('npm run lint')).toEqual({ added: true, message: 'Added to the clip queue: 2 clips.' });
+    expect(await addFromHotkey('AKIAIOSFODNN7EXAMPLE')).toEqual({ added: false, message: 'Not added to the clip queue: it looks like a secret.' });
+    const limit = useSecurityStore.getState().maxClipSizeBytes;
+    expect((await addFromHotkey('a b '.repeat(limit / 4 + 1))).message).toBe('Not added to the clip queue: it is larger than the clip size limit.');
+    expect(useSecurityStore.getState().clipQueue).toEqual(['npm run lint', 'npm test']);
+  });
+
+  it('brings a kept queue back in the same paste order, and never over clips already there', () => {
+    const { setQueueMode, restoreQueue } = useSecurityStore.getState();
+    for (const mode of ['FIFO', 'LIFO'] as const) {
+      setQueueMode(mode);
+      useSecurityStore.setState({ clipQueue: [] });
+      restoreQueue(['a', 'b', 'c']);
+      expect(inPasteOrder(useSecurityStore.getState().clipQueue, mode)).toEqual(['a', 'b', 'c']);
+      restoreQueue(['old']);
+      expect(useSecurityStore.getState().clipQueue).toHaveLength(3);
+    }
+    setQueueMode('FIFO');
+  });
 });

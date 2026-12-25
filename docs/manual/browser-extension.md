@@ -1,5 +1,7 @@
 # Browser extension
 
+![The extension in the side panel, next to the desktop app](../images/extension.png)
+
 The extension lists the prompts in your desktop library, inserts them into web pages and saves new ones. To add it to a browser, see [Install](install.md#browser-extension).
 
 ## Connect to the app
@@ -19,6 +21,7 @@ The extension lists the prompts in your desktop library, inserts them into web p
 - A card's **Insert** types the prompt into the page's text box and **Copy** puts it on the clipboard. A prompt with variables asks for them first: a choice starts on its first option, and nothing is inserted or copied while a blank with no default is empty. Enter in a field does what the form's main button does (W-103).
 - The side panel's **Stream** view starts empty and keeps only clips you grab from the clipboard; text that looks like a secret, such as an access token, is not grabbed. Select clips to merge them with new lines or commas, into a JSON array, or to clean their whitespace; each clip can be copied, inserted or deleted, **Pop** inserts the newest one and removes it, and **Purge** empties the stream (W-104).
 - The side panel's command bar finds a prompt as you type and runs it with Enter (W-105).
+- The sun or moon button switches between light and dark. It is one setting for the app, the side panel and the developer tools tab: choose it in one of them and the others follow (W-151). Until you choose, the app follows your system, the side panel the browser and the developer tools tab the developer tools.
 
 ## In-page picker
 
@@ -55,7 +58,7 @@ For your own sites: the **PromptPro** tab in the browser's developer tools lists
 
 ## Save Selection and blocked sites
 
-- Select text on a web page, right-click it and choose **PromptPro: Save Selection as Prompt** to save it into your library under the category Saved (W-97). An open side panel shows it straight away, and shows prompts you add in the desktop app when you come back to it (W-120).
+- Select text on a web page, right-click it and choose **PromptPro: Save Selection as Prompt** to save it into your library under the category Saved (W-97). An open side panel shows it straight away, and shows prompts you add in the desktop app or from a terminal when you move the pointer to the panel or click in it (W-120).
 - Save Selection saves nothing on password manager, bank and sign-in sites, and the page says so (W-109). The built-in list: 1Password, Bitwarden, Dashlane, LastPass, Keeper, NordPass, RoboForm, Chase, Bank of America, Wells Fargo, Citi, PayPal, login.gov, accounts.google.com, Microsoft sign-in (microsoftonline.com), Okta and Auth0, with their subdomains. To add your own, choose the shield button at the top of the side panel, type a site such as `mybank.example` or paste an address on it, and choose **Add**; its subdomains are blocked too. Choose **Remove** to take a site off (W-110). Clips you grab or copy from the side panel are not checked against these lists: the extension does not record which site copied text came from. Its page script loads by itself only on the sites listed under [In-page picker](#in-page-picker); on another page it loads when you use the extension there.
 
 ## Without the desktop app
@@ -70,4 +73,4 @@ For your own sites: the **PromptPro** tab in the browser's developer tools lists
 
 ---
 
-[← Command Deck and command palette](command-deck.md) · [Manual home](README.md) · [iPhone →](iphone.md)
+[← Codes and filters](codes.md) · [Manual home](README.md) · [iPhone →](iphone.md)

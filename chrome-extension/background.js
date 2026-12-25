@@ -180,6 +180,28 @@ async function changeLibrary(change) {
   return { success: true, isNative: false };
 }
 
+// The theme is one setting in the library, shared with the app; `theme` is this browser's copy. A choice made while the
+// library is away waits here and is sent when it is back; otherwise the library's theme is the one to show.
+// `request` is what the page asked for: get_theme, or set_theme with a choice. Call it through inTurn.
+async function syncTheme(request) {
+  let { theme = 'system', themeWaiting = false } = await chrome.storage.local.get(['theme', 'themeWaiting']);
+  if (request.type === 'set_theme') {
+    theme = request.theme;
+    themeWaiting = true;
+  }
+  try {
+    const resp = await sendNative(themeWaiting ? { type: 'set_theme', theme } : { type: 'get_theme' });
+    if (resp?.status === 'ok') {
+      themeWaiting = false;
+      theme = resp.data.theme || theme;
+    }
+  } catch {
+    // Not reached: this browser keeps its own choice. An older app answers with an error, with the same result.
+  }
+  await chrome.storage.local.set({ theme, themeWaiting });
+  return theme;
+}
+
 // Saves a new prompt, or edits the one with this id, and sets its favourite when the caller gives one.
 async function savePrompt(change, { is_favorite, variables } = {}) {
   const { id, text, category } = change;
@@ -668,6 +690,19 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           break;
         }
 
+        case 'GET_THEME':
+          sendResponse({ success: true, theme: await inTurn(() => syncTheme({ type: 'get_theme' })) });
+          break;
+
+        case 'SET_THEME': {
+          if (!['system', 'light', 'dark'].includes(message.theme)) {
+            sendResponse({ success: false, error: 'The theme is system, light or dark' });
+            break;
+          }
+          sendResponse({ success: true, theme: await inTurn(() => syncTheme({ type: 'set_theme', theme: message.theme })) });
+          break;
+        }
+
         // The picker frame (picker/picker.html) and the page's content script talk only through here.
         // Accept these only from the picker page, and send them only to the top frame of its own tab.
         case 'PICKER_CONTEXT':
@@ -779,6 +814,27 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             // Local resolution fallback
           }
 
+          // Text from outside the prompt (clips, the selection, the page) is quoted, as in the app: the characters codes
+          // are made of are swapped for code points that are never characters, so a code inside it is not one.
+          const QUOTES = { '[': '\uFDD0', ']': '\uFDD1', '{': '\uFDD2', '}': '\uFDD3' };
+          const quote = (outside) => String(outside).replace(/[[\]{}]/g, c => QUOTES[c]);
+          const unquote = (filled) => filled.replace(/[\uFDD0-\uFDD3]/g, c => '[]{}'[c.charCodeAt(0) - 0xFDD0]);
+          // Finds `text` as written, quoted or not.
+          const findQuoted = (text, flags) => new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, c => (QUOTES[c] ? `[\\${c}${QUOTES[c]}]` : `\\${c}`)), flags);
+          // A filter sees a clip as it is; the codes the prompt itself added to it are set apart meanwhile.
+          const filterQuoted = (text, filter) => {
+            if (/[[\]{}]/.test(text) && unquote(text) === text && !/^[^:]*html|^\s*unescape|^\s*table2md/i.test(filter)) return applyFilterJs(text, filter);
+            const setApart = (t) => t.replace(/[[\]{}]/g, c => String.fromCharCode(QUOTES[c].charCodeAt(0) + 6));
+            const parts = filter.split(':');
+            const name = parts[0].trim().toLowerCase();
+            if (name === 'replace') for (let i = 2; i < parts.length; i++) parts[i] = setApart(parts[i]);
+            return quote(applyFilterJs(unquote(setApart(text)), parts.join(':')))
+              .replace(/[\uFDD6-\uFDD9]/g, c => '[]{}'[c.charCodeAt(0) - 0xFDD6]);
+          };
+          clipQueue = clipQueue.map(quote);
+          [pageUrl, pageTitle, activeDomain] = [pageUrl, pageTitle, activeDomain].map(quote);
+          const selection = quote(message.selection || '');
+
           let resolved = message.text || '';
           let autoSubmit = false;
           let clipboardOnly = false;
@@ -865,15 +921,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
           // Page and browser context tokens
           resolved = resolved
-            .replace(/\[URL\]/gi, pageUrl)
-            .replace(/{{page_url}}/gi, pageUrl)
-            .replace(/{{url}}/gi, pageUrl)
-            .replace(/\[PAGETITLE\]/gi, pageTitle)
-            .replace(/{{page_title}}/gi, pageTitle)
-            .replace(/{{title}}/gi, pageTitle)
-            .replace(/\[DOMAIN\]/gi, activeDomain)
-            .replace(/{{active_domain}}/gi, activeDomain)
-            .replace(/{{domain}}/gi, activeDomain);
+            .replace(/\[URL\]/gi, () => pageUrl)
+            .replace(/{{page_url}}/gi, () => pageUrl)
+            .replace(/{{url}}/gi, () => pageUrl)
+            .replace(/\[PAGETITLE\]/gi, () => pageTitle)
+            .replace(/{{page_title}}/gi, () => pageTitle)
+            .replace(/{{title}}/gi, () => pageTitle)
+            .replace(/\[DOMAIN\]/gi, () => activeDomain)
+            .replace(/{{active_domain}}/gi, () => activeDomain)
+            .replace(/{{domain}}/gi, () => activeDomain);
 
           // Random integer and GUID generation
           resolved = resolved.replace(/(?:\[RANDOM:(\d+):(\d+)\]|\{\{random:(\d+):(\d+)\}\})/gi, (_, a1, b1, a2, b2) => {
@@ -902,7 +958,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           resolved = resolved.replace(/{{date}}/gi, dateStr).replace(/\[DATE\]/gi, dateStr);
           resolved = resolved.replace(/{{time}}/gi, timeStr).replace(/\[TIME\]/gi, timeStr);
           resolved = resolved.replace(/{{datetime}}/gi, `${dateStr} ${timeStr}`).replace(/\[DATETIME\]/gi, `${dateStr} ${timeStr}`);
-          resolved = resolved.replace(/{{selection}}/gi, message.selection || '').replace(/\[SELECTION\]/gi, message.selection || '');
+          resolved = resolved.replace(/{{selection}}|\[SELECTION\]/gi, () => selection);
 
           let rawClipboard = clipQueue[0] || '';
 
@@ -984,7 +1040,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             if (sep === '\\n') sep = '\n';
             else if (sep === '\\t') sep = '\t';
             else if (sep === '') sep = ',';
-            splitPieces = rawClipboard.split(sep);
+            splitPieces = rawClipboard.split(quote(sep));
             resolved = resolved.replace(splitRegex, '');
           }
           resolved = resolved.replace(/\[SPLITPIECE(?:[:=](\d+))?\]/gi, (_, idxStr) => {
@@ -1023,7 +1079,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           while ((caseMatch = cbFindCaseRegex.exec(resolved)) !== null) {
             const target = unescapeJs(caseMatch[1]);
             const repl = unescapeJs(caseMatch[2]);
-            rawClipboard = rawClipboard.replaceAll(target, repl);
+            rawClipboard = rawClipboard.replace(findQuoted(target, 'g'), () => repl);
             if (clipQueue.length > 0) clipQueue[0] = rawClipboard;
           }
           resolved = resolved.replace(cbFindCaseRegex, '');
@@ -1034,8 +1090,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           while ((findMatch = cbFindRegex.exec(resolved)) !== null) {
             const target = unescapeJs(findMatch[1]);
             const repl = unescapeJs(findMatch[2]);
-            const re = new RegExp(target.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
-            rawClipboard = rawClipboard.replace(re, repl);
+            rawClipboard = rawClipboard.replace(findQuoted(target, 'gi'), () => repl);
             if (clipQueue.length > 0) {
               clipQueue[0] = rawClipboard;
             }
@@ -1067,11 +1122,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           // ArsClip Split Loop & Handlebars split loop
           resolved = resolved.replace(/(?:\[CLIPBOARDSPLIT(?:\s+SEPARATOR="([^"]*)")?\]\s*)?\[SPLITLOOP\]([\s\S]*?)\[\/SPLITLOOP\]/gi, (_, sepStr, body) => {
             const sep = sepStr ? unescapeJs(sepStr) : '\n';
-            const items = rawClipboard.split(sep).map(s => s.trim()).filter(Boolean);
+            const items = rawClipboard.split(quote(sep)).map(s => s.trim()).filter(Boolean);
             return items.map((item, idx) => {
               return body
-                .replaceAll('[ITEM]', item)
-                .replaceAll('{{item}}', item)
+                .replaceAll('[ITEM]', () => item)
+                .replaceAll('{{item}}', () => item)
                 .replaceAll('[INDEX]', idx + 1)
                 .replaceAll('{{index}}', idx + 1)
                 .replaceAll('[INDEX0]', idx)
@@ -1083,11 +1138,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             const cIdx = clipIdx ? parseInt(clipIdx, 10) : 0;
             const textToSplit = clipQueue[cIdx] || rawClipboard;
             const sep = sepStr ? unescapeJs(sepStr) : '\n';
-            const items = textToSplit.split(sep).map(s => s.trim()).filter(Boolean);
+            const items = textToSplit.split(quote(sep)).map(s => s.trim()).filter(Boolean);
             return items.map((item, idx) => {
               return body
-                .replaceAll('{{item}}', item)
-                .replaceAll('[ITEM]', item)
+                .replaceAll('{{item}}', () => item)
+                .replaceAll('[ITEM]', () => item)
                 .replaceAll('{{index}}', idx + 1)
                 .replaceAll('[INDEX]', idx + 1)
                 .replaceAll('{{index0}}', idx)
@@ -1100,7 +1155,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           resolved = resolved.replace(/{{popclip(?:\s*\|\s*([^}]+))?}}/gi, (_, filter) => {
             const val = clipQueue[popCursor] || '';
             popCursor++;
-            return filter ? applyFilterJs(val, filter) : val;
+            return filter ? filterQuoted(val, filter) : val;
           });
           resolved = resolved.replace(/\[POPCLIP\]/gi, () => {
             const val = clipQueue[popCursor] || '';
@@ -1111,14 +1166,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           resolved = resolved.replace(/{{clip:(\d+)(?:\s*\|\s*([^}]+))?}}/gi, (_, idxStr, filter) => {
             const idx = parseInt(idxStr, 10) || 0;
             const val = clipQueue[idx] || '';
-            return filter ? applyFilterJs(val, filter) : val;
+            return filter ? filterQuoted(val, filter) : val;
           });
           resolved = resolved.replace(/\[CLIPBOARD\((\d+)\)\]/gi, (_, idxStr) => {
             const idx = parseInt(idxStr, 10) || 0;
             return clipQueue[idx] || '';
           });
 
-          resolved = resolved.replace(/\[CLIPBOARD\]/gi, rawClipboard).replace(/{{clipboard}}/gi, rawClipboard);
+          resolved = resolved.replace(/\[CLIPBOARD\]|{{clipboard}}/gi, () => rawClipboard);
 
           const vars = message.variables || {};
           for (const [k, v] of Object.entries(vars)) {
@@ -1168,7 +1223,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
           sendResponse({
             success: true,
-            resolved,
+            resolved: unquote(resolved),
             missingVariables,
             variableSpecs,
             autoSubmit,
@@ -1284,11 +1339,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         case 'GET_CLIPBOARD': {
           let clipboard = '';
           let fromHelper = false; // the helper answered: its answer stands, even when it withholds a secret
+          let withheld = false;
           try {
             const resp = await sendNative({ type: 'get_clipboard' });
             if (resp && resp.status === 'ok' && resp.data) {
               fromHelper = true;
-              clipboard = resp.data.is_sensitive ? '' : (resp.data.text || '');
+              withheld = !!resp.data.is_sensitive;
+              clipboard = withheld ? '' : (resp.data.text || '');
             }
           } catch {
             // Native host unavailable
@@ -1301,6 +1358,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             success: true,
             clipboard,
             fromHelper,
+            withheld,
             recentClips
           });
           break;

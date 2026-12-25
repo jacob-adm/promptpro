@@ -316,7 +316,7 @@ pub fn load_settings(db: &Database) -> CaptureSettings {
         .unwrap_or_else(CaptureSettings::first_run)
 }
 
-fn read_clipboard() -> Option<String> {
+pub fn read_clipboard() -> Option<String> {
     let _guard = promptpro_lib::resolver::CLIPBOARD_MUTEX.lock().ok();
     arboard::Clipboard::new().ok()?.get_text().ok()
 }
@@ -457,6 +457,17 @@ pub async fn promote_inbox_item(app_handle: AppHandle, id: String, category: Str
     };
     db.create_prompt(&prompt).map_err(|e| e.to_string())?;
     Ok(prompt)
+}
+
+/// The theme the app shares with the browser extension; none until one is chosen.
+#[tauri::command]
+pub async fn get_theme(app_handle: AppHandle) -> Result<Option<String>, String> {
+    open(&app_handle)?.get_theme().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn set_theme(app_handle: AppHandle, theme: String) -> Result<(), String> {
+    open(&app_handle)?.set_theme(&theme).map_err(|e| e.to_string())
 }
 
 #[tauri::command]

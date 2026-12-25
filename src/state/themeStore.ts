@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { invoke } from '@tauri-apps/api/tauri';
 
 export type ThemeMode = 'system' | 'dark' | 'light';
 
@@ -44,7 +45,30 @@ function applyTheme(isDark: boolean, mode: ThemeMode) {
   }
 }
 
+const SHARED = 'promptpro-theme-shared'; // the theme the library held last time
+const LOOK_MS = 3000;
+
+/**
+ * The theme is one setting in the library, shared with the browser extension. A change made elsewhere wins; a choice
+ * the library does not have yet is written to it. Returns the theme to use.
+ */
+export async function shareTheme(chosen?: ThemeMode): Promise<ThemeMode> {
+  const shared = await invoke<ThemeMode | null>('get_theme');
+  const theme = chosen ?? (shared && shared !== localStorage.getItem(SHARED) ? shared : getInitialMode());
+  if (theme !== (shared ?? 'system')) await invoke('set_theme', { theme });
+  localStorage.setItem(SHARED, theme);
+  return theme;
+}
+
 export const useThemeStore = create<ThemeState>((set, get) => {
+  const show = (mode: ThemeMode) => {
+    try {
+      localStorage.setItem('promptpro-theme', mode);
+    } catch { /* best-effort: non-fatal */ }
+    const isDark = resolveIsDark(mode);
+    applyTheme(isDark, mode);
+    set({ mode, isDark });
+  };
   const initialMode = getInitialMode();
   const initialIsDark = resolveIsDark(initialMode);
   applyTheme(initialIsDark, initialMode);
@@ -66,6 +90,24 @@ export const useThemeStore = create<ThemeState>((set, get) => {
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') sync(); });
   }
 
+  if (typeof window !== 'undefined') {
+    let looking = false;
+    const look = async () => {
+      if (looking || document.visibilityState !== 'visible') return;
+      looking = true;
+      const before = getInitialMode();
+      try {
+        const theme = await shareTheme();
+        // A click made meanwhile is newer than this answer.
+        if (theme !== before && getInitialMode() === before) show(theme);
+      } catch { /* the library is away: this window keeps its theme */ }
+      looking = false;
+    };
+    void look();
+    window.addEventListener('focus', look);
+    window.setInterval(look, LOOK_MS);
+  }
+
   if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
     const media = window.matchMedia('(prefers-color-scheme: dark)');
     if (media && typeof media.addEventListener === 'function') {
@@ -84,12 +126,8 @@ export const useThemeStore = create<ThemeState>((set, get) => {
     mode: initialMode,
     isDark: initialIsDark,
     setMode: (mode: ThemeMode) => {
-      try {
-        localStorage.setItem('promptpro-theme', mode);
-      } catch { /* best-effort: non-fatal */ }
-      const isDark = resolveIsDark(mode);
-      applyTheme(isDark, mode);
-      set({ mode, isDark });
+      show(mode);
+      shareTheme(mode).catch(() => { /* written the next time the library answers */ });
     },
     toggleTheme: () => {
       const current = get().isDark;

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { usePromptStore } from '../state/promptStore';
-import { useSecurityStore } from '../state/securityStore';
+import { inPasteOrder, useSecurityStore } from '../state/securityStore';
 import { sound } from '../utils/audioFeedback';
 import { toast } from 'sonner';
 import { copyText } from '../utils/clipboard';
@@ -63,7 +63,8 @@ export const CommandDeckOmnibar: React.FC<CommandDeckOmnibarProps> = ({
     const list: PaletteAction[] = [];
 
     // 1. Clip Queue Quick Numbers (1-9)
-    clipQueue.slice(0, 9).forEach((clip, idx) => {
+    // Numbered as {{clip:1}} counts: the clip pasted next first.
+    inPasteOrder(clipQueue, queueMode).slice(0, 9).forEach((clip, idx) => {
       const num = idx + 1;
       const snippet = clip.length > 60 ? clip.substring(0, 60) + '...' : clip;
       list.push({
@@ -105,7 +106,7 @@ export const CommandDeckOmnibar: React.FC<CommandDeckOmnibarProps> = ({
       { name: '[AUTOSUBMIT]', desc: 'Presses Enter after the prompt is inserted', icon: Rocket },
       { name: '[POPCLIP]', desc: 'Inserts the next clip from the clip queue and takes it off the queue', icon: Inbox },
       { name: '[MIMIC DELAY="20"]', desc: 'Types the text out key by key, for fields that block pasting', icon: Keyboard },
-      { name: '[KEYS="Tab|Space|Enter"]', desc: 'Presses the listed keys after inserting', icon: Command },
+      { name: '[KEYS="Tab|Space|Enter"]', desc: 'Inserts the listed characters: a tab, a space or a line break', icon: Command },
       { name: '{{selection}}', desc: 'Inserts the text selected in the browser or editor', icon: Target },
       { name: '{{clipboard}}', desc: 'Inserts what is on the clipboard', icon: Clipboard },
       { name: '[CLIPBOARDTRIM]', desc: 'Trims spaces and blank lines from the start and end of the clip', icon: Scissors },
@@ -276,9 +277,9 @@ export const CommandDeckOmnibar: React.FC<CommandDeckOmnibarProps> = ({
           const clipIdx = num - 1;
           if (clipIdx >= 0 && clipIdx < clipQueue.length) {
             e.preventDefault();
-            copyText(clipQueue[clipIdx]);
+            copyText(inPasteOrder(clipQueue, queueMode)[clipIdx]);
             sound.play('copy');
-            toast.success(`Copied clip #${clipIdx} via chord [${num}]`);
+            toast.success(`Copied clip #${num} to the clipboard`);
             onClose();
             return;
           }
@@ -307,7 +308,7 @@ export const CommandDeckOmnibar: React.FC<CommandDeckOmnibarProps> = ({
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, filteredActions, selectedIndex, query, clipQueue, onClose]);
+  }, [isOpen, filteredActions, selectedIndex, query, clipQueue, queueMode, onClose]);
 
   // Auto-scroll selected item into view
   useEffect(() => {

@@ -313,11 +313,12 @@ fn op_use(
 
 /// The start of the message for too few clips; each way in adds how to give them.
 const TOO_FEW_CLIPS: &str = "this prompt takes";
+const NO_SUCH_CLIP: &str = "this prompt uses clip";
 
-/// Whether the prompt uses the clipboard or selection besides its [POPCLIP] codes, which can take clips instead.
+/// Whether the prompt uses the clipboard or selection besides its [POPCLIP] codes and numbered clips, which can use clips instead.
 fn needs_text(text: &str) -> bool {
     static POP: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-    let pop = POP.get_or_init(|| regex::Regex::new(r"(?i)\[POPCLIP\]|\{\{\s*popclip\b[^{}]*\}\}").expect("pop pattern compiles"));
+    let pop = POP.get_or_init(|| regex::Regex::new(r"(?i)\[(?:POPCLIP|CLIPBOARD\([1-9]\d*\))\]|\{\{\s*(?:popclip\b|clip:\s*[1-9])[^{}]*\}\}").expect("pop pattern compiles"));
     uses_clipboard(&pop.replace_all(text, ""))
 }
 
@@ -374,8 +375,12 @@ fn fill(db: &Database, p: &Prompt, values: &HashMap<String, String>, clipboard: 
         let given = match had { 0 => "none was".to_string(), 1 => "1 was".to_string(), n => format!("{n} were") };
         return err(format!("{TOO_FEW_CLIPS} {takes}, and {given} given"));
     }
-    if clips.len() > res.popped.len() && !clipboard_is_the_clip {
-        return err(format!("{} clips were given, and the prompt takes {}: it has one [POPCLIP] for each clip it takes", clips.len(), res.popped.len()));
+    if let Some(n) = res.missing_clip {
+        return err(format!("{NO_SUCH_CLIP} {n}, and {} {} given", clips.len(), if clips.len() == 1 { "was" } else { "were" }));
+    }
+    let used = res.popped.len().max(res.highest_clip);
+    if clips.len() > used && !clipboard_is_the_clip {
+        return err(format!("{} clips were given, and the prompt takes {}: it has one [POPCLIP] for each clip it takes", clips.len(), used));
     }
     if let Some(token) = res.bad_dates.first() {
         return err(format!("{} has a date format that does not exist; correct it in the prompt, for example [DATE FORMAT=\"YYYY-MM-DD\"]", token));
@@ -800,7 +805,7 @@ fn cmd_use(args: &[String]) -> Result<i32, CliError> {
     };
     let clipboard = pick_clipboard(needs, from_clipboard, piped, read_stdin, text_waiting_on_stdin, system_clipboard)?;
     let v = op_use(&db, &reference, &values, clipboard, &clips).map_err(|CliError(m)| {
-        CliError(if m.starts_with(TOO_FEW_CLIPS) { format!("{m}. Give each with --clip FILE, in order") } else { m })
+        CliError(if m.starts_with(TOO_FEW_CLIPS) || m.starts_with(NO_SUCH_CLIP) { format!("{m}. Give each with --clip FILE, in order") } else { m })
     })?;
     if a.json {
         emit(&v)?;
@@ -1851,7 +1856,7 @@ fn mcp_call(name: &str, args: &Value, session: &mut Session) -> Result<Value, Cl
                 return err("this prompt uses the clipboard or selection: pass its text in the clipboard argument");
             }
             op_use(&db, &reference, &values, clipboard, &clips).map_err(|CliError(m)| {
-                CliError(if m.starts_with(TOO_FEW_CLIPS) { format!("{m}. Pass them in the clips argument, in order") } else { m })
+                CliError(if m.starts_with(TOO_FEW_CLIPS) || m.starts_with(NO_SUCH_CLIP) { format!("{m}. Pass them in the clips argument, in order") } else { m })
             })
         }
         "inspect_text" => {
@@ -2346,6 +2351,10 @@ mod tests {
         assert!(use_it("Weigh", None, &["a", "b", "c"]).unwrap_err().starts_with("3 clips were given, and the prompt takes 2"));
         assert_eq!(use_it("Sort", Some("size"), &["a"]).unwrap(), "Sort a by size", "the clipboard stays its own text");
         assert!(use_it("Sort", None, &["a"]).unwrap_err().contains("uses the clipboard"));
+        op_add(&db, "Compare {{clip:2}} with [CLIPBOARD(1)]".into(), None, false).unwrap();
+        assert_eq!(use_it("Compare", None, &["a", "b"]).unwrap(), "Compare b with a", "a clip named by number needs no clipboard");
+        assert_eq!(use_it("Compare", None, &["a"]).unwrap_err(), "this prompt uses clip 2, and 1 was given");
+        assert!(use_it("Compare", None, &["a", "b", "c"]).unwrap_err().starts_with("3 clips were given, and the prompt takes 2"));
         assert_eq!(use_it("Sort", Some("x"), &[]).unwrap(), "Sort x by x", "piped text alone is the clip too, as before");
     }
 

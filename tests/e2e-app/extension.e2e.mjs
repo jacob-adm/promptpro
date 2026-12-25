@@ -441,6 +441,29 @@ test('W-116 Always strip on a site inserts there without asking, and Remove in t
   await withPage(url => withExtension((app, browser) => pickerAlwaysStrip(browser, url, seed)))
 })
 
+test('W-151 Choose light or dark once: the app and the side panel take it over from each other', async () => {
+  await withExtension(async (app, browser) => {
+    const ui = browser.ui, light = `document.documentElement.classList.contains('light')`
+    const appIs = theme => app.waitFor(`the app in ${theme}`, `return document.documentElement.classList.contains('dark') === (arguments[0] === 'dark')`, theme)
+    await app.run(`document.querySelector('[aria-label="Toggle color scheme"]').click()`) // a first choice, whatever the system uses
+    const first = await app.run(`return document.documentElement.classList.contains('dark') ? 'dark' : 'light'`)
+    await ui.leave()
+    await ui.enter()
+    await ui.until(`${light} === ${first === 'light'}`, `the side panel in ${first}`)
+
+    const other = first === 'light' ? 'dark' : 'light'
+    await ui.click('#btn-theme')
+    await ui.until(`${light} === ${other === 'light'}`, `the side panel in ${other}`)
+    await appIs(other) // without a click or a focus in the app
+
+    // The DevTools tab writes the same setting: the open side panel follows at once.
+    assert.equal((await browser.send({ action: 'SET_THEME', theme: first })).theme, first)
+    await ui.until(`${light} === ${first === 'light'}`, `the side panel in ${first} again`)
+    await appIs(first)
+    assert.equal((await browser.send({ action: 'SET_THEME', theme: 'pink' })).success, false)
+  })
+})
+
 test('W-97 Save text selected on a web page as a prompt, as the right-click menu item does', async () => {
   await withExtension(async (app, browser) => {
     const text = `Selected on a web page ${Date.now()}`

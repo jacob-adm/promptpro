@@ -9,3 +9,9 @@ RUN cargo install tauri-driver --version 2.0.6 --locked
 # Testing has no Linux arm64 build, so use Playwright's Chromium build (the browser only).
 RUN npx -y playwright@1.49.1 install --with-deps chromium \
   && ln -s "$(ls -d /root/.cache/ms-playwright/chromium-*/chrome-linux/chrome | head -1)" /usr/local/bin/e2e-chromium
+# Terminator, for its right-click menu plugin (W-149). A layer of its own keeps the layers above cached.
+RUN apt-get update && apt-get install -y --no-install-recommends terminator \
+  && rm -rf /var/lib/apt/lists/*
+# A window manager, for the test that a window opened with a hotkey takes the keyboard (W-53). Only that test starts it.
+RUN apt-get update && apt-get install -y --no-install-recommends openbox \
+  && rm -rf /var/lib/apt/lists/*

@@ -30,6 +30,8 @@ The side panel sends these actions to the background worker. Actions with a help
 | `SAVE_PROMPT` | `save_prompt` | Verified by W-90, and by W-108 without the helper, when the prompt is kept in the extension's own storage instead; saving with an existing id edits that prompt. A save, favourite or delete that does not reach the helper is also kept in `waitingChanges` and sent before the next listing or change (W-124). |
 | `DELETE_PROMPT` | `delete_prompt` | Verified by W-93. |
 | `TOGGLE_FAVORITE` | `toggle_favorite` | Verified by W-94. |
+| `GET_THEME` | `get_theme` | Verified by W-151. The side panel and the DevTools tab ask for it when they open and when the person comes to them. A theme chosen while the helper cannot be reached is kept and sent later. |
+| `SET_THEME` | `set_theme` | Verified by W-151. Takes `system`, `light` or `dark`. |
 | `RESOLVE_TEMPLATE` | `resolve_template` | Verified by W-95. Fills a prompt's variables before it is inserted. |
 | `COPY_TO_CLIPBOARD` | `copy_to_clipboard` | Verified by W-103. |
 | `GET_CLIPBOARD` | `get_clipboard` | Verified by W-104. The helper leaves out text that looks like a secret. |
@@ -63,3 +65,5 @@ The helper handles these request types. The extension sends all of them except `
 | `resolve_template` | yes |
 | `copy_to_clipboard` | yes |
 | `get_clipboard` | yes |
+| `get_theme` | yes |
+| `set_theme` | yes |

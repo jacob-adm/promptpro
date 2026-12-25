@@ -137,13 +137,13 @@ export const raiseWindow = (pid, title) => jxa(`
 /** The name of the frontmost app. */
 export const frontmost = () => jxa(`return se.processes.whose({ frontmost: true })[0].name()`, 0)
 
-/** Presses the link or button titled `title` in one of the app's windows. The accessibility tree can lag
+/** Presses the link or button titled (or, by its aria-label, described as) `title` in one of the app's windows. The accessibility tree can lag
  * behind the page for a moment, so look again for up to 10 s before giving up. */
 export async function press(pid, title) {
   for (const end = Date.now() + 10000; ; await sleep(400)) {
     const done = jxa(`
       let hit
-      proc().windows().forEach(w => walk(w, e => { try { if (!hit && ['AXLink', 'AXButton'].includes(e.role()) && e.title() === arg) hit = e } catch (x) {} }))
+      proc().windows().forEach(w => walk(w, e => { try { if (!hit && ['AXLink', 'AXButton'].includes(e.role()) && (e.title() === arg || e.description() === arg)) hit = e } catch (x) {} }))
       if (!hit) return false
       hit.actions.byName('AXPress').perform()
       return true`, pid, title)

@@ -72,10 +72,16 @@ export async function clipStream(browser, url) {
       throw new Error(`${e.message}; the helper reads the clipboard as ${JSON.stringify(seen)}`)
     }
   }
-  // A secret on the clipboard is not grabbed: the helper withholds it.
+  const says = text => ui.until(`[...document.querySelectorAll('.toast')].some(t => t.textContent === ${JSON.stringify(text)})`, `the message ${JSON.stringify(text)}`)
+  writeClipboard('  ')
+  await clipboardHolds('  ')
+  await ui.click('#btn-grab-clipboard')
+  await says('Clipboard is empty')
+  // A secret on the clipboard is not grabbed, and the message says why: the helper withholds it.
   writeClipboard('ghp_1234567890abcdefghijklmnopqrstuv')
   await clipboardHolds('ghp_1234567890abcdefghijklmnopqrstuv')
   await ui.click('#btn-grab-clipboard')
+  await says('Not added: the clipboard looks like it holds a secret')
   await sleep(1500)
   assert.equal(await count(), 0, 'a secret was grabbed into the stream')
   assert.ok(!(await ui.value(`document.body.innerText.includes('ghp_1234567890')`)), 'the secret is shown in the side panel')
@@ -520,6 +526,40 @@ export async function panelFollowsSaves(browser, url, seed) {
     await seed(browser, fromApp)
     await ui.front()
     await ui.until(`!!${cardWith(fromApp)}`, "the app's prompt in the side panel, without pressing refresh")
+
+    // Saved from a terminal beside the browser: the panel stays visible, and looks when the pointer comes to it.
+    const fromTerminal = `Saved from a terminal ${Date.now()}`
+    await seed(browser, fromTerminal)
+    await sleep(500)
+    assert.equal(await ui.value('document.visibilityState'), 'visible')
+    await ui.enter()
+    await ui.until(`!!${cardWith(fromTerminal)}`, "the terminal's prompt in the side panel, without pressing refresh")
+
+    // A category or a search narrows what is shown, not what the panel knows: the list reloads with each save.
+    const total = await ui.value(`+document.getElementById('count-all').textContent`)
+    const pick = name => ui.value(`document.querySelector('.cat-pill[data-category="${name}"]').click()`)
+    const look = text => ui.value(`(box => { box.value = ${JSON.stringify(text)}; box.oninput() })(document.getElementById('search-input'))`)
+    await pick('Saved')
+    const inCategory = `Saved with a category selected ${Date.now()}`
+    await save(inCategory, 'https://example.com/article')
+    await ui.until(`!!${cardWith(inCategory)} && +document.getElementById('count-all').textContent === ${total + 1}`, 'the new prompt, and the count of the whole library')
+    await pick('All')
+    await look('no prompt has this text')
+    const inSearch = `Saved during a search ${Date.now()}`
+    await save(inSearch, 'https://example.com/article')
+    await ui.until(`+document.getElementById('count-all').textContent === ${total + 2}`, 'the count of the whole library during a search')
+    await look('')
+    await ui.until(`!!${cardWith(inSearch)} && document.querySelectorAll('#prompts-list > *').length === ${total + 2}`, 'every prompt after the search is cleared')
+
+    // The list reloads while a button on a card is held down: the click counts, and the new prompt shows after it.
+    const page = await browser.openTab(url)
+    await focusBox(page)
+    const second = `Saved during a click ${Date.now()}`
+    await ui.leave()
+    await seed(browser, second)
+    await ui.clickWithin(cardWith(fromTerminal), '.btn-inject', 1500)
+    await boxHolds(page, fromTerminal)
+    await ui.until(`!!${cardWith(second)}`, 'the prompt saved during the click')
   } finally {
     worker.close()
   }

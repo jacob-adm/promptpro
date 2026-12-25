@@ -319,45 +319,32 @@ export const PromptEditor: React.FC<PromptEditorProps> = ({
                 <button type="button" onClick={() => handleInsertToken('[CLIPBOARDFIND="old" REPLACE="new"]')} className="token-badge token-badge-filter hover:scale-105">
                   + [CLIPBOARDFIND]
                 </button>
-                <button type="button" onClick={() => handleInsertToken('[DISABLEMONITORING]')} className="token-badge token-badge-security hover:scale-105">
-                  + [DISABLEMONITORING]
-                </button>
-                <Tooltip content="Run a short JavaScript snippet on the text (sandboxed)">
-                  <button type="button" onClick={() => handleInsertToken('[JS]\n  return clipboard.toUpperCase();\n[/JS]')} className="token-badge token-badge-macro hover:scale-105">
-                    + [JS] Script
-                  </button>
-                </Tooltip>
-                <Tooltip content="Press Tab twice in the target app">
+                <Tooltip content="Insert two tab characters">
                   <button type="button" onClick={() => handleInsertToken('[TAB=2]')} className="token-badge token-badge-macro hover:scale-105">
                     + [TAB=2]
                   </button>
                 </Tooltip>
-                <Tooltip content="Press Enter twice in the target app">
+                <Tooltip content="Insert two line breaks">
                   <button type="button" onClick={() => handleInsertToken('[ENTER=2]')} className="token-badge token-badge-macro hover:scale-105">
                     + [ENTER=2]
                   </button>
                 </Tooltip>
-                <Tooltip content="Select everything in the target app first">
-                  <button type="button" onClick={() => handleInsertToken('[SELECTALL]')} className="token-badge token-badge-macro hover:scale-105">
-                    + [SELECTALL]
-                  </button>
-                </Tooltip>
-                <Tooltip content="Insert pinned clip 0">
+                <Tooltip content="Insert the first clip on the Pinned tab, which is number 0">
                   <button type="button" onClick={() => handleInsertToken('[PINNEDITEM=0]')} className="token-badge token-badge-macro hover:scale-105">
                     + [PINNEDITEM=0]
                   </button>
                 </Tooltip>
-                <Tooltip content="Move clip 0 to position 1 in the queue">
-                  <button type="button" onClick={() => handleInsertToken('[MOVECLIP=0 TO=1]')} className="token-badge token-badge-macro hover:scale-105">
-                    + [MOVECLIP=0 TO=1]
+                <Tooltip content="Use the second clip before the first, in this prompt only">
+                  <button type="button" onClick={() => handleInsertToken('[MOVECLIP=2 TO=1]')} className="token-badge token-badge-macro hover:scale-105">
+                    + [MOVECLIP=2 TO=1]
                   </button>
                 </Tooltip>
-                <Tooltip content="Add the current clipboard to the queue">
+                <Tooltip content="Put the clipboard before the first clip, in this prompt only">
                   <button type="button" onClick={() => handleInsertToken('[PUSHCLIPBOARD]')} className="token-badge token-badge-macro hover:scale-105">
                     + [PUSHCLIPBOARD]
                   </button>
                 </Tooltip>
-                <Tooltip content="Take the first clip off the queue and insert it">
+                <Tooltip content="Take the next clip off the queue and use it as the clipboard in this prompt">
                   <button type="button" onClick={() => handleInsertToken('[POPFIRST]')} className="token-badge token-badge-macro hover:scale-105">
                     + [POPFIRST]
                   </button>
@@ -372,9 +359,9 @@ export const PromptEditor: React.FC<PromptEditorProps> = ({
                     + [DATE=&quot;...&quot;]
                   </button>
                 </Tooltip>
-                <Tooltip content="Put queue clip 0 on the clipboard">
-                  <button type="button" onClick={() => handleInsertToken('[TOCLIPBOARD=0]')} className="token-badge token-badge-macro hover:scale-105">
-                    + [TOCLIPBOARD=0]
+                <Tooltip content="Use the next clip as the clipboard in this prompt; it stays in the queue">
+                  <button type="button" onClick={() => handleInsertToken('[TOCLIPBOARD=1]')} className="token-badge token-badge-macro hover:scale-105">
+                    + [TOCLIPBOARD=1]
                   </button>
                 </Tooltip>
                 <Tooltip content="Split the clipboard at a separator and use one piece">
@@ -390,11 +377,6 @@ export const PromptEditor: React.FC<PromptEditorProps> = ({
                 <Tooltip content="Add text after the clipboard contents">
                   <button type="button" onClick={() => handleInsertToken('[APPENDCLIPBOARD=" - Footer"]')} className="token-badge token-badge-filter hover:scale-105">
                     + [APPENDCLIPBOARD]
-                  </button>
-                </Tooltip>
-                <Tooltip content="Empty the recycle bin of removed clips">
-                  <button type="button" onClick={() => handleInsertToken('[CLEARREMOVED]')} className="token-badge token-badge-macro hover:scale-105">
-                    + [CLEARREMOVED]
                   </button>
                 </Tooltip>
                 <button type="button" onClick={() => handleInsertToken('{{variable=defaultValue}}')} className="token-badge token-badge-var hover:scale-105">

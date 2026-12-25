@@ -88,6 +88,7 @@ Both runs also check the Privacy page's two facts on the running app (`privacy.e
 | W-103 | Extension | Copy and insert a prompt from its side panel card, filling its variables first | verified | tests/e2e-app/extension.e2e.mjs |
 | W-104 | Extension | Use the side panel clip stream: starts empty, grab (never a secret), select, merge, JSON, clean, copy, insert, pop, delete and purge | verified | tests/e2e-app/extension.e2e.mjs |
 | W-105 | Extension | Run a prompt from the side panel command bar, and switch views and sound | verified | tests/e2e-app/extension.e2e.mjs |
+| W-151 | Extension | Choose light or dark once: the app and the side panel take it over from each other | verified | tests/e2e-app/extension.e2e.mjs |
 | W-106 | Extension | Search the in-page picker and choose a prompt with the keyboard | verified | tests/e2e-app/extension.e2e.mjs |
 | W-107 | Extension | Open the side panel (Cmd+Shift+P, Alt+Shift+P) and the in-page picker (Cmd+Shift+K, Alt+Shift+K) with the extension's keyboard commands | manual | These are browser commands: Chromium handles the keys itself, and the DevTools protocol cannot press them. The tests open the picker with the message the command sends (W-101, W-106). |
 | W-108 | Extension | Use the extension without the desktop app: library, insert and grab work from its own storage | verified | tests/e2e-app/extension.e2e.mjs |
@@ -126,8 +127,18 @@ Both runs also check the Privacy page's two facts on the running app (`privacy.e
 | W-142 | Clip queue | Use a prompt with two `[POPCLIP]`: it takes the next two clips, and only those leave the queue | verified | tests/e2e-app/queue.e2e.mjs |
 | W-143 | Clip queue | Use a prompt that needs more clips than the queue has: it is refused with both numbers, and no clip is lost | verified | tests/e2e-app/queue.e2e.mjs |
 | W-144 | Command line | From a terminal, fill each `[POPCLIP]` of a prompt with its own file | verified | tests/e2e-app/cli.e2e.mjs |
+| W-145 | Clip queue | From any app, add what is on the clipboard with a hotkey: a notification says so, a secret is not added, and a prompt takes the clips | verified | tests/e2e-app/queue.e2e.mjs |
+| W-146 | Clip queue | Change the clip queue hotkey, keep it after a restart, and switch it off | verified | tests/e2e-app/queue.e2e.mjs |
+| W-147 | Clip queue | Close the main window while PromptPro runs: the queue is kept, and the hotkey still adds to it | verified | tests/e2e-app/queue.e2e.mjs |
+| W-150 | Clip queue | Use a prompt that names clips by number: 1 is the clip pasted next, the clips stay in the queue, and a number the queue does not have is refused | verified | tests/e2e-app/queue.e2e.mjs |
+| W-148 | App | In Terminal, iTerm2 or another Mac app, save selected text with **PromptPro: Save Selection as Prompt** in the Services menu: it is saved under Saved and the open list shows it; a secret or an empty selection is not saved | verified | tests/macos/services.macos.mjs |
+| W-149 | App | In Terminator on Linux, save selected text with **PromptPro: Save Selection as Prompt** in the terminal's right-click menu: PromptPro installs the plugin, the text is saved under Saved, a secret is not saved, and the item is missing when nothing is selected | verified | tests/e2e-app/terminator.e2e.mjs |
 
 W-64: the real-app test sets the folder through the same command the folder dialog calls. Picking the folder in GTK's Select Folder dialog is checked by hand, because that dialog takes no input under Xvfb.
+
+W-148: the test hands the selection to the Service with `NSPerformService`, the call the Services menu makes, so macOS routes it to the running app. Choosing the item in Terminal's or iTerm2's menu is checked by hand, and the notification it shows is not read by the test.
+
+W-149: the test loads the plugin with Terminator's own plugin code, selects text in a real Terminator terminal, builds the right-click menu's items as Terminator does and chooses the item. Opening the menu with the mouse is checked by hand. The notification's text is read from the plugin, because no notification service runs in the test.
 
 W-140 and W-141: a small driver clicks the tab's buttons from inside the extension's DevTools page, because browsers offer no way to open an extension's tab from outside; W-140 also opens the real tab through Chromium's own DevTools code. The test pages and the rules were written together, so real sites can be harder. The test copy of the extension cannot reach the app. Saving from the tab into the app's library, with the open side panel showing the prompt, is checked in Chromium on Linux (`tests/e2e-app/extension.e2e.mjs`).
 

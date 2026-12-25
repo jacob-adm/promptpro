@@ -3612,7 +3612,7 @@ dependencies = [
 
 [[package]]
 name = "promptpro"
-version = "1.1.18"
+version = "1.1.19"
 dependencies = [
  "active-win-pos-rs",
  "aes-gcm",
@@ -3624,6 +3624,8 @@ dependencies = [
  "core-graphics 0.23.2",
  "dirs-next",
  "enigo",
+ "gdkx11-sys",
+ "gtk",
  "keyring",
  "libc",
  "objc",

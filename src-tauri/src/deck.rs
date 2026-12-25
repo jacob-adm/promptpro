@@ -197,7 +197,7 @@ fn show_deck_onto(app: &AppHandle, fill: Option<FillRequest>) -> tauri::Result<(
         }
     }
     window.show()?;
-    window.set_focus()?;
+    crate::focus::take(&window)?;
     window.emit("deck://opened", ())?;
     Ok(())
 }
@@ -228,6 +228,9 @@ fn resolve(db: &Database, prompt_id: &str, answers: &HashMap<String, String>) ->
     if plan.popped.len() < plan.clips_needed {
         return Err(too_few_clips(plan.clips_needed, plan.popped.len()));
     }
+    if let Some(n) = plan.missing_clip {
+        return Err(no_such_clip(n, clips.len()));
+    }
     Ok(resolve_with_clips(&text, answers, &clips, Some(db)))
 }
 
@@ -245,6 +248,48 @@ pub fn set_clip_queue(clips: Vec<String>) {
     *CLIPS.lock().unwrap_or_else(|p| p.into_inner()) = clips;
 }
 
+/// The queue as last sent, for a main window that was closed and opened again.
+#[tauri::command]
+pub fn get_clip_queue() -> Vec<String> {
+    queued_clips()
+}
+
+/// Clips from the clip queue hotkey that the main window has not taken yet. They wait here because the
+/// window may still be loading; the window checks each for secrets and adds it, as Add clipboard does.
+static TO_ADD: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// Not async, like `set_clip_queue`: clips are handed over in the order the key was pressed.
+#[tauri::command]
+pub fn take_clips_to_add() -> Vec<String> {
+    std::mem::take(&mut *TO_ADD.lock().unwrap_or_else(|p| p.into_inner()))
+}
+
+/// A system notification, for a hotkey pressed in another app.
+#[tauri::command]
+pub fn show_notice(app_handle: AppHandle, body: String) {
+    let shown = tauri::api::notification::Notification::new(&app_handle.config().tauri.bundle.identifier).title("PromptPro").body(body).show();
+    if let Err(e) = shown {
+        eprintln!("[notice] {e}");
+    }
+}
+
+fn fire_clip_queue_hotkey(app: AppHandle) {
+    // Read here, on the main thread, so that a clip is what the clipboard held at the press.
+    let clip = crate::capture::read_clipboard().filter(|t| !t.trim().is_empty());
+    let Some(clip) = clip else {
+        let _ = app.emit_all("hotkey://failed", "there is no text on the clipboard");
+        show_notice(app, "Not added to the clip queue: there is no text on the clipboard.".into());
+        return;
+    };
+    TO_ADD.lock().unwrap_or_else(|p| p.into_inner()).push(clip);
+    thread::spawn(move || match crate::tray::main_window(&app) {
+        Ok(_) => {
+            let _ = app.emit_all("clips://add", ());
+        }
+        Err(e) => eprintln!("[hotkey] could not open the main window: {e}"),
+    });
+}
+
 /// Takes clips that were inserted off the queue, here and in the main window.
 fn take_clips(used: &[String]) {
     if used.is_empty() {
@@ -260,6 +305,11 @@ fn take_clips(used: &[String]) {
     if let Some(app) = APP.get() {
         let _ = app.emit_all("clips://used", used);
     }
+}
+
+fn no_such_clip(n: usize, has: usize) -> String {
+    let which = if has == 0 { "is empty".to_string() } else { format!("has {has}") };
+    format!("This prompt uses clip {n} of the clip queue, which {which}. Add clips on the Clip queue page.")
 }
 
 fn too_few_clips(needed: usize, has: usize) -> String {
@@ -665,7 +715,7 @@ fn deliver_prompt(db: &Database, prompt_id: &str, method: InjectMethod, answers:
     let method = effective_method(&res, method);
     before();
     deliver(&res, method)?;
-    take_clips(&res.popped);
+    take_clips(&res.taken);
     db.update_last_used(prompt_id).map_err(|e| e.to_string())
 }
 
@@ -692,7 +742,7 @@ fn reshow_on_error(app: &AppHandle, outcome: Result<(), String>) -> Result<(), S
     if outcome.is_err() {
         if let Some(w) = app.get_window(DECK_LABEL) {
             let _ = w.show();
-            let _ = w.set_focus();
+            let _ = crate::focus::take(&w);
         }
     }
     outcome
@@ -768,7 +818,28 @@ pub async fn paste_inbox_item(app_handle: AppHandle, id: String, method: InjectM
     reshow_on_error(&app_handle, outcome)
 }
 
-// ---- Per-prompt global hotkeys -------------------------------------------------------------
+// ---- Global hotkeys: one per prompt, and one for the clip queue ----------------------------
+
+/// Stands in for a prompt id: this hotkey adds the clipboard to the clip queue. Prompt ids are UUIDs.
+const CLIP_QUEUE_ID: &str = "clip-queue";
+
+/// Every stored hotkey: (prompt id or `CLIP_QUEUE_ID`, accelerator).
+fn stored_hotkeys(db: &Database) -> anyhow::Result<Vec<(String, String)>> {
+    let mut all = db.get_prompt_hotkeys()?;
+    if let Some(acc) = db.get_setting(Database::CLIP_QUEUE_HOTKEY)?.filter(|a| !a.is_empty()) {
+        all.push((CLIP_QUEUE_ID.into(), acc));
+    }
+    Ok(all)
+}
+
+fn store_hotkey(db: &Database, id: &str, accelerator: Option<&str>) -> anyhow::Result<()> {
+    if id == CLIP_QUEUE_ID {
+        db.set_setting(Database::CLIP_QUEUE_HOTKEY, accelerator.unwrap_or_default())?;
+    } else {
+        db.set_prompt_hotkey(id, accelerator)?;
+    }
+    Ok(())
+}
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -794,7 +865,10 @@ pub fn hotkey_conflict(prompt_id: &str, accelerator: &str, existing: &[(String, 
     existing
         .iter()
         .find(|(id, acc)| id != prompt_id && normalize_accelerator(acc) == wanted)
-        .map(|_| format!("{accelerator} is already assigned to another prompt"))
+        .map(|(id, _)| match id.as_str() {
+            CLIP_QUEUE_ID => format!("{accelerator} adds the clipboard to the clip queue"),
+            _ => format!("{accelerator} is already assigned to another prompt"),
+        })
 }
 
 fn fire_prompt_hotkey(app: AppHandle, prompt_id: String) {
@@ -841,7 +915,10 @@ fn bind(app: &AppHandle, prompt_id: &str, accelerator: &str) -> Result<(), Strin
         let fire = handle.clone();
         handle
             .global_shortcut_manager()
-            .register(&acc, move || fire_prompt_hotkey(fire.clone(), id.clone()))
+            .register(&acc, move || match id.as_str() {
+                CLIP_QUEUE_ID => fire_clip_queue_hotkey(fire.clone()),
+                _ => fire_prompt_hotkey(fire.clone(), id.clone()),
+            })
             .map_err(|e| format!("could not register {acc}: {e}"))
     })??;
     with_registered(|r| r.insert(accelerator.to_string(), prompt_id.to_string()));
@@ -876,7 +953,7 @@ pub fn prompts_deleted(app: &AppHandle) {
 /// startup); returns the hotkeys the OS refused.
 pub fn register_prompt_hotkeys(app: &AppHandle) -> Vec<String> {
     let Ok(db) = Database::new(app) else { return vec!["database unavailable".into()] };
-    let Ok(stored) = db.get_prompt_hotkeys() else { return vec!["could not read hotkeys".into()] };
+    let Ok(stored) = stored_hotkeys(&db) else { return vec!["could not read hotkeys".into()] };
     let (drop, add) = with_registered(|r| hotkey_changes(r, &stored));
     for acc in drop {
         unbind(app, &acc);
@@ -887,20 +964,19 @@ pub fn register_prompt_hotkeys(app: &AppHandle) -> Vec<String> {
 #[tauri::command]
 pub async fn get_prompt_hotkeys(app_handle: AppHandle) -> Result<Vec<PromptHotkey>, String> {
     let db = Database::new(&app_handle).map_err(|e| e.to_string())?;
-    Ok(db
-        .get_prompt_hotkeys()
+    Ok(stored_hotkeys(&db)
         .map_err(|e| e.to_string())?
         .into_iter()
         .map(|(prompt_id, accelerator)| PromptHotkey { prompt_id, accelerator })
         .collect())
 }
 
-/// Binds (or with `None`, clears) a prompt's global hotkey. The OS registration and the stored
+/// Binds (or with `None`, clears) the global hotkey of a prompt or of the clip queue. The OS registration and the stored
 /// value change together: if either step fails, the previous binding is restored.
 #[tauri::command]
 pub async fn set_prompt_hotkey(app_handle: AppHandle, prompt_id: String, accelerator: Option<String>) -> Result<(), String> {
     let db = Database::new(&app_handle).map_err(|e| e.to_string())?;
-    let existing = db.get_prompt_hotkeys().map_err(|e| e.to_string())?;
+    let existing = stored_hotkeys(&db).map_err(|e| e.to_string())?;
     let previous = existing.iter().find(|(id, _)| *id == prompt_id).map(|(_, acc)| acc.clone());
     let accelerator = accelerator.map(|a| a.trim().to_string()).filter(|a| !a.is_empty());
     if let Some(acc) = &accelerator {
@@ -923,7 +999,7 @@ pub async fn set_prompt_hotkey(app_handle: AppHandle, prompt_id: String, acceler
             return Err(e);
         }
     }
-    if let Err(e) = db.set_prompt_hotkey(&prompt_id, accelerator.as_deref()) {
+    if let Err(e) = store_hotkey(&db, &prompt_id, accelerator.as_deref()) {
         if let Some(acc) = &accelerator {
             unbind(&app_handle, acc);
         }
@@ -1004,6 +1080,19 @@ mod tests {
     }
 
     #[test]
+    fn the_clip_queue_hotkey_is_stored_beside_the_prompts_and_blocks_their_use_of_it() {
+        let (_dir, db) = prompt_db("text");
+        store_hotkey(&db, "p1", Some("Ctrl+Alt+J")).unwrap();
+        store_hotkey(&db, CLIP_QUEUE_ID, Some("Ctrl+Alt+K")).unwrap();
+        let stored = stored_hotkeys(&db).unwrap();
+        assert_eq!(stored, [("p1".to_string(), "Ctrl+Alt+J".to_string()), (CLIP_QUEUE_ID.to_string(), "Ctrl+Alt+K".to_string())]);
+        assert!(hotkey_conflict("p1", "ctrl+alt+k", &stored).unwrap().contains("clip queue"));
+        assert!(hotkey_conflict(CLIP_QUEUE_ID, "Ctrl+Alt+J", &stored).unwrap().contains("another prompt"));
+        store_hotkey(&db, CLIP_QUEUE_ID, None).unwrap();
+        assert_eq!(stored_hotkeys(&db).unwrap().len(), 1, "switched off");
+    }
+
+    #[test]
     fn method_names_match_the_frontend() {
         let m: InjectMethod = serde_json::from_str(r#""clipboard""#).unwrap();
         assert_eq!(m, InjectMethod::Clipboard);
@@ -1045,6 +1134,7 @@ mod tests {
 
     #[test]
     fn a_prompt_takes_clips_off_the_queue_only_when_it_was_filled() {
+        let _queue = CLIP_TESTS.lock().unwrap_or_else(|p| p.into_inner());
         let clips = |c: &[&str]| c.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         let (dir, db) = prompt_db("");
         let out = dir.path().join("written.txt");
@@ -1062,11 +1152,29 @@ mod tests {
         let res = resolve(&db, "pops", &HashMap::new()).unwrap();
         assert_eq!(res.text.trim(), "one and two");
         assert_eq!(queued_clips().len(), 4, "filling alone takes nothing");
-        take_clips(&res.popped);
+        take_clips(&res.taken);
         assert_eq!(queued_clips(), clips(&["three", "two"]));
         set_clip_queue(Vec::new());
         assert_eq!(too_few_clips(1, 0), "This prompt takes a clip from the clip queue, which is empty. Add clips on the Clip queue page.");
     }
+
+    #[test]
+    fn a_clip_named_by_number_is_read_and_stays_in_the_queue() {
+        let _queue = CLIP_TESTS.lock().unwrap_or_else(|p| p.into_inner());
+        let clips = |c: &[&str]| c.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let (_d, db) = prompt_db("{{clip:2}} before [CLIPBOARD(1)]");
+        set_clip_queue(clips(&["one"]));
+        assert_eq!(resolve(&db, "p1", &HashMap::new()).unwrap_err(), "This prompt uses clip 2 of the clip queue, which has 1. Add clips on the Clip queue page.");
+        set_clip_queue(clips(&["one", "two"]));
+        let res = resolve(&db, "p1", &HashMap::new()).unwrap();
+        assert_eq!((res.text.as_str(), res.taken.len()), ("two before one", 0));
+        take_clips(&res.taken);
+        assert_eq!(queued_clips(), clips(&["one", "two"]));
+        set_clip_queue(Vec::new());
+    }
+
+    /// The queue is one per app, so the tests that fill it take turns.
+    static CLIP_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     fn prompt_db(text: &str) -> (tempfile::TempDir, Database) {
         let dir = tempfile::tempdir().unwrap();

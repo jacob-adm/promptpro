@@ -27,6 +27,8 @@ src-tauri/src/        Rust backend
   capture.rs          clipboard capture for the Inbox
   native_host.rs      the extension helper protocol
   deck.rs, dock.rs, tray.rs, window.rs   windows, Dock menu and tray
+  services.rs         the macOS Services menu item Save Selection as Prompt
+  terminator.rs       writes the Terminator plugin (src-tauri/terminator/promptpro.py)
   bin/                the promptpro-host binary
 chrome-extension/     the browser extension (side panel, background worker, content script)
 tests/unit/           Vitest tests, including the documentation guards

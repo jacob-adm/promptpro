@@ -4,7 +4,7 @@ The desktop interface talks to the Rust backend through Tauri commands. This pag
 
 `tests/unit/architectureMap.test.ts` recomputes these tables from the source and fails if a command is missing, extra, or listed with the wrong callers.
 
-**91 commands are registered. 16 of them are not called by the interface**, marked **none** below. A caller counts only if the app actually loads it: a file reached through imports from `src/main.tsx`. The uncalled commands are still compiled in and can be invoked from the webview, but no screen uses them.
+**96 commands are registered. 16 of them are not called by the interface**, marked **none** below. A caller counts only if the app actually loads it: a file reached through imports from `src/main.tsx`. The uncalled commands are still compiled in and can be invoked from the webview, but no screen uses them.
 
 Five of them are library encryption commands that no screen calls. The database itself is plain SQLite, and the interface makes no encryption claim.
 
@@ -73,6 +73,8 @@ Five of them are library encryption commands that no screen calls. The database 
 | --- | --- | --- |
 | `delete_inbox_item` | `src-tauri/src/capture.rs` | `src/pages/InboxPage.tsx` |
 | `empty_inbox_trash` | `src-tauri/src/capture.rs` | `src/pages/InboxPage.tsx` |
+| `get_theme` | `src-tauri/src/capture.rs` | `src/state/themeStore.ts` |
+| `set_theme` | `src-tauri/src/capture.rs` | `src/state/themeStore.ts` |
 | `get_capture_settings` | `src-tauri/src/capture.rs` | `src/components/FirstRunCapture.tsx`, `src/pages/InboxPage.tsx`, `src/state/workspace.ts` |
 | `get_inbox` | `src-tauri/src/capture.rs` | `src/components/AppRules.tsx`, `src/deck/DeckWindow.tsx`, `src/pages/InboxPage.tsx` |
 | `get_inbox_image` | `src-tauri/src/capture.rs` | `src/components/InboxImage.tsx` |
@@ -85,11 +87,13 @@ Five of them are library encryption commands that no screen calls. The database 
 
 | Command | Defined in | Called from the interface |
 | --- | --- | --- |
+| `get_clip_queue` | `src-tauri/src/deck.rs` | `src/App.tsx` |
 | `get_pins` | `src-tauri/src/workspace.rs` | `src/state/securityStore.ts` |
 | `get_scratchpad` | `src-tauri/src/workspace.rs` | `src/state/securityStore.ts`, `src/state/workspace.ts` |
 | `pin_text` | `src-tauri/src/workspace.rs` | `src/state/securityStore.ts`, `src/state/workspace.ts` |
 | `set_clip_queue` | `src-tauri/src/deck.rs` | `src/App.tsx` |
 | `set_scratchpad` | `src-tauri/src/workspace.rs` | `src/state/securityStore.ts`, `src/state/workspace.ts` |
+| `take_clips_to_add` | `src-tauri/src/deck.rs` | `src/App.tsx` |
 | `unpin_text` | `src-tauri/src/workspace.rs` | `src/state/securityStore.ts` |
 
 ## Command Deck and hotkeys
@@ -100,6 +104,7 @@ Five of them are library encryption commands that no screen calls. The database 
 | `get_prompt_hotkeys` | `src-tauri/src/deck.rs` | `src/deck/HotkeyField.tsx` |
 | `hide_deck` | `src-tauri/src/deck.rs` | `src/deck/DeckWindow.tsx` |
 | `set_prompt_hotkey` | `src-tauri/src/deck.rs` | `src/deck/HotkeyField.tsx` |
+| `show_notice` | `src-tauri/src/deck.rs` | `src/App.tsx` |
 | `take_new_prompt_request` | `src-tauri/src/dock.rs` | `src/App.tsx` |
 
 ## Data, backup and files

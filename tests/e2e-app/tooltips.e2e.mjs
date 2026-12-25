@@ -114,7 +114,7 @@ const missing = seen => EXPECTED.filter(t => !seen.has(t))
 const outside = seen => [...seen.values()].filter(t => !t.inside).map(t => t.text)
 
 test('W-129 Every prompt editor tooltip appears on hover and on keyboard focus, inside the window', async () => {
-  assert.ok(EXPECTED.length >= 19, `found ${EXPECTED.length} tooltips in PromptEditor.tsx`)
+  assert.ok(EXPECTED.length >= 16, `found ${EXPECTED.length} tooltips in PromptEditor.tsx`)
   resetData()
   const app = await launch()
   try {

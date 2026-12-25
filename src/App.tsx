@@ -56,18 +56,38 @@ function AppContent() {
   }, []);
 
   // The Deck, hotkeys and the tray insert from the backend, so it gets each change of the clip queue
-  // and says which clips a prompt used.
+  // and says which clips a prompt used. It also keeps the queue while this window is closed, and hands over
+  // the clips its hotkey was pressed for.
   useEffect(() => {
     const send = () => {
       const { clipQueue, queueMode } = useSecurityStore.getState();
       invoke('set_clip_queue', { clips: inPasteOrder(clipQueue, queueMode) }).catch(e => toast.error(`Prompts cannot use the clip queue: ${e}`));
     };
-    send();
-    const unsubscribe = useSecurityStore.subscribe((now, before) => {
-      if (now.clipQueue !== before.clipQueue || now.queueMode !== before.queueMode) send();
-    });
+    let live = true;
+    let unsubscribe = () => {};
+    const ready = invoke<string[]>('get_clip_queue')
+      .then(saved => useSecurityStore.getState().restoreQueue(saved ?? []))
+      .catch(() => {})
+      .then(() => {
+        if (!live) return;
+        send();
+        unsubscribe = useSecurityStore.subscribe((now, before) => {
+          if (now.clipQueue !== before.clipQueue || now.queueMode !== before.queueMode) send();
+        });
+      });
+    const add = async () => {
+      await ready;
+      for (const clip of await invoke<string[]>('take_clips_to_add') ?? []) {
+        const { added, message } = await useSecurityStore.getState().addFromHotkey(clip);
+        if (added) sound.play('pop');
+        (added ? toast.success : toast.error)(message);
+        invoke('show_notice', { body: message }).catch(() => {});
+      }
+    };
+    const adding = listen('clips://add', add);
+    adding.then(add).catch(() => {});
     const used = listen<string[]>('clips://used', e => useSecurityStore.getState().takeUsedClips(e.payload));
-    return () => { unsubscribe(); used.then(f => f()); };
+    return () => { live = false; unsubscribe(); used.then(f => f()); adding.then(f => f()); };
   }, []);
 
   // Prompt files edited outside the app: reload, and report sync problems once each.

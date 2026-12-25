@@ -125,7 +125,7 @@ export const ClipQueuePage: React.FC = () => {
   const handleSaveClipAsFile = (clipText: string, index: number) => {
     const isMarkdown = clipText.includes('# ') || clipText.includes('```');
     const ext = isMarkdown ? 'md' : 'txt';
-    saveToFile(`clip-${index + 1}-${new Date().toISOString().split('T')[0]}.${ext}`, clipText, `Saved clip #${index + 1} as .${ext} file`);
+    saveToFile(`clip-${index + 1}-${new Date().toISOString().split('T')[0]}.${ext}`, clipText, `Saved the clip as .${ext} file`);
   };
 
   const handleSaveScratchpadAsFile = () => {
@@ -226,7 +226,7 @@ export const ClipQueuePage: React.FC = () => {
   const handleInspectorApply = (transformed: string) => {
     if (inspectingIndex !== null && inspectingIndex >= 0) {
       updateClipAt(inspectingIndex, transformed);
-      toast.success(`Updated clip #${inspectingIndex} with transformed text`);
+      toast.success('Updated the clip with the transformed text');
     } else {
       addClipToQueue(transformed);
       toast.success('Pushed transformed clip to queue');
@@ -508,27 +508,22 @@ export const ClipQueuePage: React.FC = () => {
                   <span className="text-muted">/</span>
                   <code className="text-[11px] font-mono bg-canvas px-1.5 py-0.5 rounded border border-border-subtle text-primary-300">{'{{clip:n}}'}</code>
                 </div>
-                <p className="text-[11px] text-muted pl-1">Pastes the clip at position N and leaves the queue as it is.</p>
+                <p className="text-[11px] text-muted pl-1">Pastes clip N and leaves it in the queue. 1 is the clip pasted next; 0 is the clipboard.</p>
               </div>
 
               <div className="space-y-1">
                 <code className="text-[11px] font-mono bg-canvas px-1.5 py-0.5 rounded border border-border-subtle text-amber-300">[PINNEDITEM=n]</code>
-                <p className="text-[11px] text-muted pl-1">Pastes pinned clip N.</p>
+                <p className="text-[11px] text-muted pl-1">Pastes a pinned clip. Each clip on the Pinned tab shows its number.</p>
               </div>
 
               <div className="space-y-1">
-                <code className="text-[11px] font-mono bg-canvas px-1.5 py-0.5 rounded border border-border-subtle text-primary-300">[MOVECLIP=0 TO=1]</code>
-                <p className="text-[11px] text-muted pl-1">Moves a clip to another position in the queue.</p>
+                <code className="text-[11px] font-mono bg-canvas px-1.5 py-0.5 rounded border border-border-subtle text-primary-300">[MOVECLIP=2 TO=1]</code>
+                <p className="text-[11px] text-muted pl-1">Uses clip 2 before clip 1, in this prompt only.</p>
               </div>
 
               <div className="space-y-1">
-                <code className="text-[11px] font-mono bg-canvas px-1.5 py-0.5 rounded border border-border-subtle text-emerald-300">[PUSHCLIPBOARD] / [POPFIRST]</code>
-                <p className="text-[11px] text-muted pl-1">Stack directives: pushes system clip or pops first item.</p>
-              </div>
-
-              <div className="space-y-1">
-                <code className="text-[11px] font-mono bg-canvas px-1.5 py-0.5 rounded border border-border-subtle text-purple-300">[SELECTLEFT=n] / [SELECTRIGHT=n]</code>
-                <p className="text-[11px] text-muted pl-1">Simulates Shift+Arrow selection repeated N times.</p>
+                <code className="text-[11px] font-mono bg-canvas px-1.5 py-0.5 rounded border border-border-subtle text-emerald-300">[POPFIRST]</code>
+                <p className="text-[11px] text-muted pl-1">Takes the next clip off the queue and uses it as [CLIPBOARD] in this prompt.</p>
               </div>
             </div>
           </div>
@@ -818,7 +813,7 @@ export const ClipQueuePage: React.FC = () => {
                             </Tooltip>
 
                             <span className="w-5 h-5 rounded-full bg-primary-600/15 text-primary-400 text-[11px] font-mono font-bold flex items-center justify-center border border-primary-500/30">
-                              {at + 1}
+                              {position + 1}
                             </span>
                             <span className="text-xs font-mono text-secondary">
                               {position === 0 ? 'Next to paste' : `Position ${position + 1}`}
@@ -898,7 +893,7 @@ export const ClipQueuePage: React.FC = () => {
                                 type="button"
                                 onClick={() => {
                                   appendToScratchpad(clip, scratchpadSeparator);
-                                  toast.success(`Appended clip #${at} to Scratchpad`);
+                                  toast.success('Added the clip to the Scratchpad');
                                 }}
                                 className="p-1 rounded text-muted hover:text-indigo-400 transition-colors"
                               >

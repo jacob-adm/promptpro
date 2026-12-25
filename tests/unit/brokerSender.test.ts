@@ -65,6 +65,14 @@ describe('extension message broker senders', () => {
       expect(await send({ action, text: 'x', index: 0 }, sidePanel)).toEqual({ success: false, error: 'Unknown action' });
     });
 
+  it.each([
+    ['ghp_1234567890abcdefghijklmnopqrstuv', true, ''],
+    ['a plain note', false, 'a plain note'],
+  ])('says whether the helper withheld the clipboard (%s)', async (text, withheld, clipboard) => {
+    const { send } = loadBroker({ reply: { status: 'ok', data: { text, is_sensitive: withheld } } });
+    expect(await send({ action: 'GET_CLIPBOARD' }, sidePanel)).toMatchObject({ success: true, fromHelper: true, withheld, clipboard });
+  });
+
   it('refuses library writes from the picker, which only reads and resolves', async () => {
     const { send, nativeCalls } = loadBroker();
     for (const action of ['SAVE_PROMPT', 'DELETE_PROMPT', 'REMOVE_IGNORED_DOMAIN', 'COPY_TO_CLIPBOARD']) {

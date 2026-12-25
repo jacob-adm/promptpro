@@ -4,8 +4,10 @@ const net = chrome.devtools.network
 const views = new Set() // open PromptPro tabs
 let requests = []
 let since = 0 // requests that started earlier belong to the page before
+let shown = '' // the address of the open page
 let held = null // while steps are recorded, requests are kept from this time on, across pages
 const oldest = () => held ?? since
+const noHash = url => String(url).split('#')[0]
 
 const header = (list, name) => (list || []).find(h => h.name.toLowerCase() === name)?.value
 
@@ -93,6 +95,12 @@ async function note(q, ended = true) {
   const known = requests.findIndex(r => !r.ended && r.started === started && r.url === entry.url && r.method === entry.method)
   if (known >= 0) requests[known] = entry
   else requests.push(entry)
+  // After a reload the browser can report the page's own request only after it says the page was opened. Until then
+  // the request of the page before, with the same address, was taken for it.
+  if (entry.type === 'document' && noHash(entry.url) === shown && started > since) {
+    since = started
+    requests = requests.filter(r => r.started >= oldest())
+  }
   if (requests.length > 1000) requests = requests.slice(-800)
   if (status >= 400 && entry.type === 'fetch') entry.body = await bodyOf(q)
   post({ promptpro: 'requests', requests })
@@ -124,7 +132,8 @@ async function catchUp() {
 }
 
 net.onNavigated.addListener(url => {
-  const page = requests.findLast(r => r.type === 'document' && r.url.split('#')[0] === String(url).split('#')[0])
+  shown = noHash(url)
+  const page = requests.findLast(r => r.type === 'document' && noHash(r.url) === shown)
   since = page ? page.started : Date.now() - 1000
   requests = requests.filter(r => r.started >= oldest())
   post({ promptpro: 'navigated', requests })

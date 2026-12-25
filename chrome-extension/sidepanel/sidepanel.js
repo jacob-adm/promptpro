@@ -401,28 +401,42 @@
       : 'Native host offline. Using browser chrome.storage.local cache.';
   }
 
-  // Load prompts
-  async function loadPrompts() {
-    try {
-      const resp = await sendMessageAsync({
-        action: 'LIST_PROMPTS',
-        category: currentCategory === 'Favorites' ? undefined : (currentCategory === 'All' ? undefined : currentCategory),
-        query: searchQuery || undefined
-      });
+  // A redraw between the press and the release of a mouse button would lose the click.
+  let pressed = null;
+  let release = () => {};
+  document.addEventListener('pointerdown', () => { release(); pressed = new Promise(done => { release = done; }); }, true);
+  for (const end of ['pointerup', 'pointercancel']) {
+    window.addEventListener(end, () => setTimeout(() => { release(); pressed = null; }), true); // the click comes first
+  }
 
-      if (resp && resp.success) {
-        prompts = resp.prompts || [];
-        if (resp.isNative !== undefined) {
-          isNativeConnected = resp.isNative;
-          updateStatusBadge(isNativeConnected);
-        }
+  // Always the whole library: the category and the search only narrow what renderPrompts shows.
+  const askForPrompts = () => sendMessageAsync({ action: 'LIST_PROMPTS' }).catch(e => { console.warn('Failed to load prompts from background:', e); });
+
+  function showPrompts(resp) {
+    if (resp?.success) {
+      prompts = resp.prompts || [];
+      if (resp.isNative !== undefined) {
+        isNativeConnected = resp.isNative;
+        updateStatusBadge(isNativeConnected);
       }
-    } catch (e) {
-      console.warn('Failed to load prompts from background:', e);
     }
-
     renderCategories();
     renderPrompts();
+  }
+
+  // Load prompts
+  async function loadPrompts() {
+    showPrompts(await askForPrompts());
+  }
+
+  /** Looks for prompts saved elsewhere, while the person may already be using the panel. */
+  async function lookForChanges() {
+    const state = () => JSON.stringify([prompts, currentCategory, searchQuery]);
+    const before = state();
+    const resp = await askForPrompts();
+    if (pressed) await pressed;
+    if (state() !== before) return lookForChanges(); // changed here meanwhile: this answer is older
+    if (resp?.success && JSON.stringify(resp.prompts || []) !== JSON.stringify(prompts)) showPrompts(resp);
   }
 
   // Parses a variable token into a structured specification
@@ -868,6 +882,14 @@
     }
 
     // Fallback local resolution
+    // Text from outside the prompt (clips, the selection, the page) is quoted, as in the app: the characters codes
+    // are made of are swapped for code points that are never characters, so a code inside it is not one.
+    const QUOTES = { '[': '\uFDD0', ']': '\uFDD1', '{': '\uFDD2', '}': '\uFDD3' };
+    const quote = (outside) => String(outside).replace(/[[\]{}]/g, c => QUOTES[c]);
+    const unquote = (filled) => filled.replace(/[\uFDD0-\uFDD3]/g, c => '[]{}'[c.charCodeAt(0) - 0xFDD0]);
+    // Finds `text` as written, quoted or not.
+    const findQuoted = (text, flags) => new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, c => (QUOTES[c] ? `[\\${c}${QUOTES[c]}]` : `\\${c}`)), flags);
+
     let out = text;
     // Without the app nothing can be allowed, so a prompt never sends by itself here.
     const autoSubmit = false;
@@ -891,13 +913,15 @@
       clipQueue = stored.clip_queue || stored.recent_clips || [];
     } catch {}
 
+    clipQueue = clipQueue.map(quote);
     let rawClipboard = clipQueue[0] || '';
 
     // ArsClip [CLIPBOARDFIND="..." REPLACE="..."]
     const cbFindRegex = /\[CLIPBOARDFIND="([^"]*)"\s+REPLACE="([^"]*)"\]/gi;
     let findMatch;
     while ((findMatch = cbFindRegex.exec(out)) !== null) {
-      rawClipboard = rawClipboard.replaceAll(findMatch[1], findMatch[2]);
+      const repl = findMatch[2];
+      rawClipboard = rawClipboard.replace(findQuoted(findMatch[1], 'g'), () => repl);
       if (clipQueue.length > 0) clipQueue[0] = rawClipboard;
     }
     out = out.replace(cbFindRegex, '');
@@ -905,11 +929,11 @@
     // Split loop
     out = out.replace(/(?:\[CLIPBOARDSPLIT(?:\s+SEPARATOR="([^"]*)")?\]\s*)?\[SPLITLOOP\]([\s\S]*?)\[\/SPLITLOOP\]/gi, (_, sepStr, body) => {
       const sep = sepStr ? sepStr.replaceAll('\\n', '\n').replaceAll('\\t', '\t') : '\n';
-      const items = rawClipboard.split(sep).map(s => s.trim()).filter(Boolean);
+      const items = rawClipboard.split(quote(sep)).map(s => s.trim()).filter(Boolean);
       return items.map((item, idx) => {
         return body
-          .replaceAll('[ITEM]', item)
-          .replaceAll('{{item}}', item)
+          .replaceAll('[ITEM]', () => item)
+          .replaceAll('{{item}}', () => item)
           .replaceAll('[INDEX]', idx + 1)
           .replaceAll('{{index}}', idx + 1)
           .replaceAll('[INDEX0]', idx)
@@ -921,11 +945,11 @@
       const cIdx = clipIdx ? parseInt(clipIdx, 10) : 0;
       const textToSplit = clipQueue[cIdx] || rawClipboard;
       const sep = sepStr ? sepStr.replaceAll('\\n', '\n').replaceAll('\\t', '\t') : '\n';
-      const items = textToSplit.split(sep).map(s => s.trim()).filter(Boolean);
+      const items = textToSplit.split(quote(sep)).map(s => s.trim()).filter(Boolean);
       return items.map((item, idx) => {
         return body
-          .replaceAll('{{item}}', item)
-          .replaceAll('[ITEM]', item)
+          .replaceAll('{{item}}', () => item)
+          .replaceAll('[ITEM]', () => item)
           .replaceAll('{{index}}', idx + 1)
           .replaceAll('[INDEX]', idx + 1)
           .replaceAll('{{index0}}', idx)
@@ -955,7 +979,7 @@
       return clipQueue[idx] || '';
     });
 
-    out = out.replace(/\[CLIPBOARD\]/gi, rawClipboard).replace(/{{clipboard}}/gi, rawClipboard);
+    out = out.replace(/\[CLIPBOARD\]|{{clipboard}}/gi, () => rawClipboard);
 
     for (const [k, v] of Object.entries(variables)) {
       out = out.replace(new RegExp(`{{${k}}}|\\[PROMPT:${k}\\]`, 'gi'), v);
@@ -966,7 +990,7 @@
         out = out.replace(`[${spec.raw}]`, val);
       }
     }
-    return { resolved: out, autoSubmit };
+    return { resolved: unquote(out), autoSubmit };
   }
 
   function truncateSnippet(str, max = 22) {
@@ -1729,22 +1753,27 @@
     // clipboard only when the helper is not running.
     let text = '';
     let fromHelper = false;
+    let withheld = false;
     try {
       const resp = await sendMessageAsync({ action: 'GET_CLIPBOARD' });
       fromHelper = !!resp?.fromHelper;
+      withheld = !!resp?.withheld;
       text = resp?.clipboard || '';
     } catch {}
     if (!fromHelper) {
       try {
         text = await navigator.clipboard.readText();
-        if ((await sendMessageAsync({ action: 'LOOKS_SECRET', text }))?.secret !== false) text = '';
+        // Without a clear no, the text is left out too, but only a clear yes is called a secret.
+        const secret = (await sendMessageAsync({ action: 'LOOKS_SECRET', text }))?.secret;
+        withheld = secret === true;
+        if (secret !== false) text = '';
       } catch {
         text = '';
       }
     }
 
     if (!text || !text.trim()) {
-      showToast('Clipboard is empty', 'info');
+      showToast(withheld ? 'Not added: the clipboard looks like it holds a secret' : 'Clipboard is empty', 'info');
       return;
     }
 
@@ -2022,6 +2051,9 @@
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') reloadLibrary();
     });
+    // The panel stays visible beside a terminal or another app that saves a prompt: look when the person comes to it.
+    document.documentElement.addEventListener('pointerenter', lookForChanges);
+    window.addEventListener('focus', lookForChanges);
     // Deck Mode Switcher Tabs
     if (modeTabPrompts) modeTabPrompts.onclick = () => switchDeckMode('prompts');
     if (modeTabStream) modeTabStream.onclick = () => switchDeckMode('stream');

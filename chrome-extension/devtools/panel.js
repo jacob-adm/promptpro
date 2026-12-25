@@ -20,8 +20,6 @@ let wake = () => {}
 let lastSaved = '' // so that a second click does not save the same text twice
 let turn = 0
 
-document.documentElement.classList.toggle('light', panels.themeName !== 'dark')
-
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 const say = text => { $id('state').textContent = text }
 
@@ -175,6 +173,9 @@ async function look(watched, from = 0, again = false, run = null) {
     now.errors = pages.flatMap(p => p.errors)
   }
   if (self.catchUp) requests = await self.catchUp()
+  // What a second check goes by. Steps repeated from the page checked first: only what came once they were recorded.
+  const after = !again ? 0 : run && pages.length && run.pages.keys().next().value === first.loaded ? run.at : first.at
+  if (again && now.loaded !== first.loaded) from = Math.max(from, after) // the page before is gone, with its faults
   // Requests DevTools saw say more than the page's own list, which also has those from before.
   const seen = requests.filter(r => r.started >= from) // not those of the page before a reload
   const known = new Set(seen.map(r => r.url))
@@ -184,7 +185,7 @@ async function look(watched, from = 0, again = false, run = null) {
   if (again) {
     if (!run && pathOf(now.page) !== pathOf(first.page)) throw new Error('This is another page than the one checked first.')
     // Every request since then, good ones too: a good answer is what shows a repair.
-    const since = [...seen, ...(now.earlier || [])].filter(r => r.started >= first.at)
+    const since = [...seen, ...(now.earlier || [])].filter(r => r.started >= after)
     const result = compare(first.rows, { ...readings, requests: since.map(r => ({ method: 'GET', ...r })), sameLoad: now.loaded === first.loaded, errors: watched ? readings.errors : null, repeated: run ? repeated(first.steps, now.steps) : undefined })
     still = result.filter(r => r.state === 'still').map(r => r.title)
     show(readings, watched)
@@ -223,7 +224,7 @@ async function pull(run) {
 }
 
 async function record(again) {
-  const run = recording = { pages: new Map() }
+  const run = recording = { pages: new Map(), at: Date.now() }
   const button = $id('record')
   turn++
   busy = true

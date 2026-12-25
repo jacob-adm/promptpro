@@ -5,13 +5,14 @@ PromptPro stores your prompts, collects what you copy, and puts prompts back on 
 | Page | What it covers |
 | --- | --- |
 | [Install](install.md) | Get PromptPro onto macOS or Linux, add the browser extension, and find your data. |
-| [Open PromptPro](open.md) | Start the app, find its pages, and use the launcher, Dock and tray menus. |
+| [Open PromptPro](open.md) | Start the app, find its pages, and use the launcher, Dock, tray and Services menus, and save a selection from Terminator. |
 | [Prompts](prompts.md) | Create, find and organise prompts, placeholders and version history. |
 | [Export and import](export-and-import.md) | Move prompts between computers, and the export file format. |
 | [Capture and the Inbox](capture.md) | Keep what you copy, choose what is never kept, pause capture, and the trash. |
 | [Clip queue](clip-queue.md) | Line clips up and copy them back out one at a time. |
 | [Text inspector](text-inspector.md) | Count, transform and check text for secrets. |
 | [Command Deck and command palette](command-deck.md) | Insert a prompt into any app, fill in blanks, and run commands. |
+| [Codes and filters](codes.md) | Every code a prompt can hold, with checked examples. |
 | [Browser extension](browser-extension.md) | The side panel, the in-page picker, Save Selection and blocked sites, in Chrome and Firefox. |
 | [iPhone](iphone.md) | Find a prompt on your phone, fill it in, and copy or share it. |
 | [Command line](command-line.md) | List, fill and check prompts from a terminal, a script or an AI agent (MCP). |

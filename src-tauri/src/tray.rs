@@ -83,15 +83,19 @@ pub fn refresh(app: &AppHandle) {
     }
 }
 
-pub fn open_main(app: &AppHandle) {
-    let window = match app.get_window("main") {
+/// The main window, built hidden when it was closed.
+pub fn main_window(app: &AppHandle) -> tauri::Result<tauri::Window> {
+    match app.get_window("main") {
         Some(w) => Ok(w),
-        None => WindowBuilder::new(app, "main", WindowUrl::App("index.html".into())).title("PromptPro").center().build(),
-    };
-    match window {
+        None => WindowBuilder::new(app, "main", WindowUrl::App("index.html".into())).title("PromptPro").center().visible(false).build(),
+    }
+}
+
+pub fn open_main(app: &AppHandle) {
+    match main_window(app) {
         Ok(w) => {
             let _ = w.show();
-            let _ = w.set_focus();
+            let _ = crate::focus::take(&w);
         }
         Err(e) => error!("could not open main window: {e}"),
     }

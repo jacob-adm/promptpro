@@ -2,21 +2,14 @@
 //! A pin is a favorite prompt in the "Pinned" category: it shows up in the Command Deck and the
 //! menu-bar favorites, and can be given a hotkey like any other prompt.
 
-use promptpro_lib::db::{Database, Prompt};
+use promptpro_lib::db::{is_pin, Database, Prompt, PIN_CATEGORY};
 use tauri::AppHandle;
 
 pub const SCRATCHPAD_KEY: &str = "scratchpad";
-pub const PIN_CATEGORY: &str = "Pinned";
-
-fn is_pin(p: &Prompt) -> bool {
-    p.category == PIN_CATEGORY && p.is_favorite
-}
 
 /// Pinned texts, newest first.
 pub fn pins(db: &Database) -> Result<Vec<String>, String> {
-    let mut pinned: Vec<Prompt> = db.get_prompts().map_err(|e| e.to_string())?.into_iter().filter(is_pin).collect();
-    pinned.sort_by(|a, b| b.created_at.cmp(&a.created_at));
-    Ok(pinned.into_iter().map(|p| p.text).collect())
+    db.get_pins().map_err(|e| e.to_string())
 }
 
 /// Pins `text` unless it is blank or already pinned. Returns whether a pin was added.

@@ -8,6 +8,8 @@
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 
 async function addToQueue(app, texts) {
+  // The queue survives the reload between the two themes, so clips may already be there.
+  if (await app.run('return document.body.innerText.includes(arguments[0])', texts[0])) return
   for (const t of texts) {
     await app.fill('textarea[placeholder^="Type or paste"]', t)
     await app.clickButton('Add to queue')

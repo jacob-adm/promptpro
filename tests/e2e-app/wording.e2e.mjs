@@ -28,7 +28,7 @@ test('wording: variable counts, clip numbers and palette rows agree with each ot
     }
     const badges = `return [...document.querySelectorAll('span.rounded-full.font-mono')].map(e => e.textContent.trim()).filter(t => /^\\d+$/.test(t))`
     await app.step('three clip badges are shown', () => app.waitFor('three badges', `${badges.replace('return ', 'return (')}).length === 3`))
-    assert.deepEqual(await app.run(badges), ['1', '2', '3'], 'clip badges count from 1')
+    assert.deepEqual(await app.run(badges), ['3', '2', '1'], 'oldest first: the bottom clip is pasted next, so it is clip 1')
 
     await app.press('body', 'k', { ctrlKey: true })
     await app.find('input[placeholder^="Type a command"]')
