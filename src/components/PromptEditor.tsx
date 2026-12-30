@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState, useMemo, useRef } from 'react';
-import { clearDraft, differs, loadDraft, saveDraft, type Draft } from '../utils/drafts';
+import { clearDraft, differs, draftOver, loadDraft, saveDraft, type Draft } from '../utils/drafts';
 import { usePromptStore } from '../state/promptStore';
 import { useVersionStore } from '../state/versionStore';
 import { useSecurityStore } from '../state/securityStore';
@@ -55,9 +55,12 @@ export const PromptEditor: React.FC<PromptEditorProps> = ({
   // What is saved for the open prompt; null while a version is shown or the prompt is still loading.
   // Edits that differ from it are kept as a draft until they are saved.
   const baseline = useRef<Draft | null>(null);
+  const baselineOf = useRef<string | undefined>();
   const formRef = useRef<HTMLFormElement>(null);
 
   useEffect(() => {
+    // The open prompt was deleted somewhere else: what is typed from now on is still kept as a draft.
+    if (!selectedVersion && promptId && !selectedPrompt && baselineOf.current === promptId) return;
     baseline.current = null;
     if (selectedVersion) {
       setText(selectedVersion.content);
@@ -73,25 +76,45 @@ export const PromptEditor: React.FC<PromptEditorProps> = ({
       saved = { text: '', category: 'Coding', contextId: '' };
       setNotes('');
     }
-    const draft = loadDraft(promptId);
+    const stored = loadDraft(promptId);
+    const draft = stored && draftOver(stored, saved);
     const restore = draft && draft.text.trim() && differs(draft, saved) ? draft : null;
     const shown = restore ?? saved;
     setText(shown.text);
     setCategory(shown.category);
     setContextId(shown.contextId);
     baseline.current = saved;
+    baselineOf.current = promptId;
     if (restore) toast.success('Restored your unsaved changes');
     else clearDraft(promptId);
     // Load when another prompt is opened (or it arrives in the list), not on every list refresh,
     // so a background refresh never overwrites what is being typed.
   }, [selectedPrompt?.id, selectedVersion, promptId]);
 
+  // The open prompt was changed outside the editor. Each field without unsaved edits follows, so saving
+  // does not put its old value back; a field with unsaved edits is left as it is, and follows once the
+  // edit is undone.
+  useEffect(() => {
+    const before = baseline.current;
+    if (!before || !selectedPrompt) return;
+    const now = { text: selectedPrompt.text, category: selectedPrompt.category || 'Coding', contextId: selectedPrompt.context_id || '' };
+    const follows = (shown: string, was: string, is: string) => was !== is && (shown === was || shown === is);
+    const next = { ...before };
+    const shown = { text, category, contextId };
+    if (follows(text, before.text, now.text)) setText(shown.text = next.text = now.text);
+    if (follows(category, before.category, now.category)) setCategory(shown.category = next.category = now.category);
+    if (follows(contextId, before.contextId, now.contextId)) setContextId(shown.contextId = next.contextId = now.contextId);
+    baseline.current = next;
+    // The change outside can make the saved prompt equal to what is typed; then nothing is unsaved any more.
+    if (!differs(shown, next)) clearDraft(selectedPrompt.id);
+  }, [selectedPrompt?.text, selectedPrompt?.category, selectedPrompt?.context_id, text, category, contextId]);
+
   // Keep unsaved edits so quitting or closing the window never loses them.
   useEffect(() => {
     const saved = baseline.current;
     if (!saved) return;
     const current = { text, category, contextId };
-    if (current.text.trim() && differs(current, saved)) saveDraft(promptId, current);
+    if (current.text.trim() && differs(current, saved)) saveDraft(promptId, { ...current, saved });
     else clearDraft(promptId);
   }, [text, category, contextId, promptId]);
 
@@ -530,6 +553,7 @@ export const PromptEditor: React.FC<PromptEditorProps> = ({
             {promptId && (
               <VersionHistory
                 promptId={promptId}
+                changedAt={selectedPrompt?.updated_at}
                 onRestore={(content, n) => {
                   setText(content);
                   toast.success(`Restored v${n} in the editor. Update Prompt keeps it.`);

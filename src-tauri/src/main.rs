@@ -12,6 +12,7 @@ mod files;
 mod focus;
 mod prompt_file;
 mod instance;
+mod live;
 mod native_host;
 mod services;
 mod terminator;
@@ -20,7 +21,6 @@ mod workspace;
 mod window;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
-use tauri::{Manager, WindowBuilder, WindowUrl};
 use serde::Deserialize;
 use chrono::Utc;
 use uuid::Uuid;
@@ -637,17 +637,7 @@ async fn open_prompt(
     db.update_last_used(&prompt_id).map_err(|e| e.to_string())?;
 
     // Open main window and navigate to prompt
-    let window = app_handle.get_window("main").unwrap_or_else(|| {
-        WindowBuilder::new(
-            &app_handle,
-            "main",
-            WindowUrl::App("index.html".into())
-        )
-        .title("PromptPro")
-        .center()
-        .build()
-        .unwrap()
-    });
+    let window = tray::main_window(&app_handle).map_err(|e| e.to_string())?;
     window.show().unwrap();
     focus::take(&window).unwrap();
 
@@ -718,6 +708,7 @@ fn main() {
             capture::start(app.handle());
             data::start_daily_backups(app.handle());
             files::start(app.handle());
+            live::start(app.handle());
             tray::refresh(&app.handle());
             for e in deck::register_prompt_hotkeys(&app.handle()) {
                 eprintln!("[hotkey] {e}");
@@ -824,8 +815,17 @@ fn main() {
             open_prompt,
             update_last_used,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while running tauri application")
+        .run(|_, event| {
+            // Sent when the last window closes. On macOS the hotkeys, capture and the menu bar go on without one, and
+            // Command+Q or the menu quits. Elsewhere the tray is the only way to quit, and some Linux desktops show none.
+            if let tauri::RunEvent::ExitRequested { api, .. } = event {
+                if cfg!(target_os = "macos") {
+                    api.prevent_exit();
+                }
+            }
+        });
 } 
 #[cfg(test)]
 mod contract_tests {

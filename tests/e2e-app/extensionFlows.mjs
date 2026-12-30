@@ -451,7 +451,7 @@ export async function blockedSite(browser, url) {
     let toast = ''
     for (let i = 0; i < 20 && !toast.includes('not saved'); i++) { await sleep(250); toast = await toastOn(page) }
     assert.deepEqual(saved, { prompt: false, clip: false }, 'a selection on a bank site was saved')
-    assert.match(toast, /not saved.*secure\.chase\.com/, `the page did not say why; it shows: ${toast}`)
+    assert.match(toast, /not saved.*secure\.chase\.com, a password manager, bank or sign-in site/, `the page did not say why; it shows: ${toast}`)
 
     // The same selection anywhere else is saved, so the check above is about the site.
     const article = `Article note ${Date.now()}`
@@ -464,7 +464,7 @@ export async function blockedSite(browser, url) {
 /** W-110 */
 export async function ownBlockedSites(browser, url) {
   const ui = browser.ui
-  await browser.openTab(url)
+  const page = await browser.openTab(url)
   const worker = await browser.worker()
   const save = selectionSaver(browser, worker)
   const open = `getComputedStyle(document.querySelector('#sites-modal')).display !== 'none'`
@@ -489,7 +489,13 @@ export async function ownBlockedSites(browser, url) {
     assert.deepEqual(await mine(), ['mybank.example'])
     await ui.until(`document.querySelector('#sites-error').hidden && document.querySelector('#sites-mine-empty').hidden`, 'the refusal and "None yet." cleared')
     const blocked = `Payroll 0091 ${Date.now()}`
+    await page.call('Page.bringToFront') // the message shows on the active tab
     assert.deepEqual(await save(blocked, 'https://secure.mybank.example/payroll'), { prompt: false, clip: false }, 'a selection on your own blocked site was saved')
+    // The page says the person blocked the site, not that it is a bank.
+    let toast = ''
+    for (let i = 0; i < 20 && !toast.includes('not saved'); i++) { await sleep(250); toast = await toastOn(page) }
+    assert.match(toast, /not saved: secure\.mybank\.example is on your list of blocked sites/, `the page did not say it is your own block; it shows: ${toast}`)
+    await ui.front()
 
     // Kept after the dialog is closed and opened again.
     await ui.key('Escape')

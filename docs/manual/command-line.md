@@ -76,7 +76,7 @@ If the finished text looks like it holds a secret, a warning on the error output
 
 ## Add, edit and delete prompts
 
-These commands change the library, whether the app is running or not. The app shows the change when you switch to its window (W-133).
+These commands change the library, whether the app is running or not. An open app shows the change within a second or two, without a click, and can undo it (W-133, W-157). A prompt open in the editor changes with it, except where you have edits that are not saved: those are kept, and saving them keeps the other text in the prompt's History.
 
 ```sh
 promptpro add review.md --category Coding        # from a file; prints the new prompt's id
@@ -281,6 +281,7 @@ Add `--help` to any command, such as `promptpro use --help`, to see that command
 - `list`, `show`, `use`, `inspect` and `mcp` open the library read-only: SQLite refuses every write, and no file is added next to it. Only `add`, `edit`, `favorite`, `delete`, `restore`, `import`, `compare --save` and `mcp --allow-write` can change it, and none of them creates a library. While another program is writing, a command waits up to five seconds.
 - Only `compare` opens a network connection, and only to this computer unless you name a paid service or add `--allow-remote` (see [Compare two prompts](#compare-two-prompts-on-a-model)).
 - Text piped in, a file given to `add`, `edit` or `inspect`, and each MCP message may be up to 1 MiB. A value given with `--set` may be up to 64 KiB.
+- A prompt that holds terminal control codes, such as one that clears the screen, renames the window or writes the clipboard, cannot use them on yours: `list`, `show` and every other command that prints a prompt's text, name or id show each such character spelled out, as `\x1b` for example. Line breaks, also Windows ones, and tabs stay as they are. `--json` escapes these characters too. `use` prints the prompt exactly as it is stored, because its output is meant for a pipe or another program.
 - The library is not encrypted (see [Install](install.md)), so anyone who can run programs as you can read your prompts with or without this program.
 
 ---

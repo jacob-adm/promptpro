@@ -59,6 +59,7 @@ The app, the helper and the command line program are separate processes that sha
 | `app_contexts.rs` | Per-app rules: while an app is frontmost, the Command Deck lists that rule's context. |
 | `instance.rs` | Command-line flags (`--deck`, `--new-prompt`, `--toggle-capture`) and the single running instance. |
 | `deck.rs`, `dock.rs`, `tray.rs`, `window.rs` | The Command Deck window, the macOS Dock menu, the tray icon and window handling. |
+| `live.rs` | Watches the library for changes made by the command line, an agent or the extension, and tells the window to reload. |
 | `services.rs` | The macOS Services menu item Save Selection as Prompt, declared in `src-tauri/Info.plist`. |
 | `terminator.rs` | Writes the Terminator plugin (`src-tauri/terminator/promptpro.py`) that adds Save Selection as Prompt to Terminator's right-click menu on Linux. |
 | `native_host.rs` | Registers the extension helper with Chrome, Chromium, Brave and Edge when the app starts. |

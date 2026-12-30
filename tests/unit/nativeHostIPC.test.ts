@@ -138,6 +138,10 @@ describe('PromptPro Native Messaging Host IPC Protocol', () => {
     expect(promptId).toBeDefined()
     expect(saveResp.data.category).toBe('Testing')
     expect(saveResp.data.variables).toEqual(['input'])
+    // The extension's export file needs these to say which copy of a prompt is newer.
+    expect(saveResp.data.context_id).toBe('default')
+    expect(Date.now() - Date.parse(saveResp.data.updated_at)).toBeLessThan(60000)
+    expect(Date.parse(saveResp.data.created_at)).not.toBeNaN()
 
     // 2. Query prompts and find the created prompt
     const listResp = await sendNativeMessage(hostProc, {

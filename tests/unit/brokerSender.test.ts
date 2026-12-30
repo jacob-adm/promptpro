@@ -136,7 +136,9 @@ describe('changes made while the library cannot be reached', () => {
     await Promise.all([send({ action: 'LIST_PROMPTS' }, sidePanel), send({ action: 'LIST_PROMPTS' }, picker)]);
     expect(nativeCalls).toMatchObject([
       { type: 'save_prompt', id: 'n1', text: 'final' },
+      { type: 'get_prompt', id: 'n1' },
       { type: 'toggle_favorite', id: 'n1' },
+      { type: 'get_prompt', id: 'p1' },
       { type: 'toggle_favorite', id: 'p1' },
       { type: 'delete_prompt', id: 'p2' },
       { type: 'list_prompts' },
@@ -170,7 +172,7 @@ describe('changes made while the library cannot be reached', () => {
     native.error = undefined;
     nativeCalls.length = 0;
     await send({ action: 'LIST_PROMPTS' }, sidePanel);
-    expect(nativeCalls).toMatchObject([{ type: 'list_prompts' }]);
+    expect(nativeCalls).toMatchObject([{ type: 'get_prompt', id: 'p1' }, { type: 'list_prompts' }]);
   });
 
   it('never replace the browser copy with a search result', async () => {

@@ -2,6 +2,117 @@
 
 PromptPro is an offline-first macOS and Linux prompt manager. Its browser extension, for Chrome and other Chromium browsers and for Firefox, reads and writes the same prompt library.
 
+## v1.1.20 (2026-12-30)
+
+1.1.20 shows what your agents and the command line change in the library while the app is open. It also fixes two faults on the Mac: the Command Deck did not always get the keyboard, and closing the main window could quit PromptPro. Text you type or paste into a blank can no longer act as a code. The browser extension can now save the prompts it keeps without the app to a file.
+
+### What's new since v1.1.19
+
+- **New: the open app shows changes made outside it by itself.** When an agent, `promptpro-cli` or the browser extension adds, edits or moves a prompt, the window shows it about a second later, without a click. Text you have not saved yet is kept.
+- **Fix: opening a prompt with unsaved text again no longer undoes a change made outside in the meantime.** Only the fields you edited come back. Unsaved text left by 1.1.19 or older still comes back with its old category and context.
+- **Fix: on macOS, the Command Deck takes the keyboard when the main window is on another screen.** Before, the Deck opened, but what you typed went to the main window.
+- **Fix: on macOS, closing the main window keeps PromptPro running.** If the Deck had not been opened yet, closing the window quit the app, so hotkeys, clipboard capture and the menu bar icon stopped. A click on the Dock icon opens the window again, and Cmd+Q quits.
+- **Fix: a main window that you open again has its normal size.** It came back at 800x600.
+- **Security fix: text you type or paste into a blank is only text.** A code in it, such as `[CLIPBOARD]`, was filled in before. This holds in the app and in the browser extension, and closes a gap listed in the 1.1.19 notes.
+- **New: [Export prompts](docs/manual/browser-extension.md) in the browser extension.** When the app is not connected, the side panel can save every prompt kept in the browser to a JSON file, which the app and `promptpro-cli` can import.
+- **Security fix: the [command line](docs/manual/command-line.md) shows control characters in a prompt instead of printing them.** A shared or imported prompt could clear the terminal, change its title or write to its clipboard when you listed or showed it. `promptpro-cli use` still prints a prompt exactly as it is stored.
+- **Fix: Save Selection names your own list when you blocked the site yourself.** It called the site a password manager, bank or sign-in site.
+
+### Changes to know about
+
+- A code you type into a blank, such as `[DATE]`, goes in as that text. Codes in the prompt itself still work. In the app, codes in a default or a choice it offers work too; in the browser extension without the app they go in as text, as before.
+- The characters U+FDD0 to U+FDDB, which are reserved and have no meaning in text, are dropped from text that comes from outside a prompt.
+- Export prompts dates a prompt whose last edit is not known as 1 January 2000, so that an import adds it where it is missing and never replaces a newer one.
+
+### Files
+
+| Platform | Files |
+| --- | --- |
+| macOS (Apple Silicon) | `PromptPro_1.1.20_aarch64.dmg`, `PromptPro_1.1.20_aarch64.app.zip`, `promptpro-host-1.1.20-macos-aarch64` |
+| Linux (x86_64) | `prompt-pro_1.1.20_amd64.deb`, `prompt-pro_1.1.20_amd64.AppImage` |
+| Browser extension | `promptpro-extension-1.1.20.zip` (Chrome: **Load unpacked**; Firefox: temporary add-on) |
+
+`promptpro-cli` is inside the app zip, the disk image and the Linux files; it is not a separate download. No Windows files are attached to this release (see Known gaps). The [install page](docs/manual/install.md) has the steps for each file.
+
+### How the files are built
+
+The v1.1.20 files were built by hand on 2026-12-27 on an Apple Silicon Mac running macOS 26.7.3, from commit `f764baa` of the development history. That history is not published: this repository's 1.1.20 commit is the tree of that commit with these release notes and the test that checks them added. No hosted build exists for this release.
+
+- macOS: `ci/macos/release.sh`, which runs `npm ci` and `npm run build:macos` (Tauri CLI 1.6.3) in a clean copy of the commit, with the Developer ID Application certificate of team `74P86QE43S` and an App Store Connect API key. Tauri signs every program and the bundle with the hardened runtime and a secure timestamp, has Apple notarize the app and staples the ticket to it before it makes the disk image; the script then signs, notarizes and staples the disk image and notarizes the helper.
+- Linux: `ci/linux/release.sh`, which builds both files from the commit in a `linux/amd64` Ubuntu 22.04 container (Docker 29.10.1, emulated on the Mac) and starts each on a clean Ubuntu 22.04 before it prints their sums.
+- The extension zip is the `chrome-extension` folder of the commit.
+
+To check the files:
+
+```bash
+gh release download v1.1.20 --repo jacob-adm/promptpro && shasum -a 256 -c SHA256SUMS.txt
+```
+
+On a Mac, `spctl -a -vv -t open --context context:primary-signature PromptPro_1.1.20_aarch64.dmg` also shows that Apple notarized the disk image.
+
+| File | SHA-256 |
+| --- | --- |
+| `PromptPro_1.1.20_aarch64.dmg` | `db765bedd03d7219bab20f9eafb9ec62dedc2168197c60ea743af143f7d72380` |
+| `PromptPro_1.1.20_aarch64.app.zip` | `64703ca38dbec74d8d92fd3a8ca098c87c49e6cc023f5c49309c5a1fa801475c` |
+| `promptpro-host-1.1.20-macos-aarch64` | `1a71bdf1dbcfaac264dc0af4e73b54f4d9a4f0a25b6519364455f8c62917b58f` |
+| `prompt-pro_1.1.20_amd64.deb` | `1f1c7716eb7f7c25c7e9e0c249aab415d7ba7f225f141dc9e94d7d7be9aaf3c6` |
+| `prompt-pro_1.1.20_amd64.AppImage` | `9f5e3c8ce1ba521490454d28f70840054c9f8fcfeb3ae09d1f08aca6e110d516` |
+| `promptpro-extension-1.1.20.zip` | `2f6047a6db9052eb0b19c596dde93361e24d8d78faea6c3050b3baf34dc9cd82` |
+
+### Verification
+
+On 2026-12-27, and on 2026-12-30 for macOS, by the gates in [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md), all on commit `f764baa`:
+
+- `ci/linux/run.sh` passed: 323 Rust and 658 frontend tests, and the `.deb` installed and started on a clean Ubuntu 22.04.
+- `ci/e2e/run.sh` passed 111 of 111 workflow checks on the first run.
+- `ci/windows/run.sh` passed: the Windows build compiles and its Rust tests pass under Wine; the app is not started. The emulator crashed in three tests of the model comparison, and each passed when the gate ran it again, one of them on its third run.
+- `ci/macos/run.sh` passed 38 of 39 checks on the real macOS app. In the other one (W-108) the test browser did not load the extension within 30 seconds, with the computer under heavy load; run again by itself on the same build, it passed. Closing the main window with Command+W was also tried 10 times on the release app itself, and it kept running each time.
+
+The developer tools tab is checked on pages with one planted fault each and on sound pages, in Chromium on Linux (W-140) and in Firefox and Google Chrome on macOS (W-141). The pages were written together with the tab's rules, so they say little about other websites. Recorded steps are checked there too, with real clicks and typing, over two pages.
+
+Gatekeeper (`spctl`) accepts the app unpacked from the release zip and the release disk image, each as `source=Notarized Developer ID`, and `xcrun stapler validate` passes on both. Apple's notary service accepted the app, the disk image and the helper. `promptpro-cli` inside the zipped app reports 1.1.20.
+
+### Checked on
+
+- macOS 26.7.3, Apple Silicon, 2026-12-30: the automated gates and the signature checks above.
+- Ubuntu 22.04 (in a container with a virtual display), 2026-12-27: the automated gates above. The x86_64 release files, emulated: the `.deb` installed with `apt` and started; the AppImage's contents, unpacked from the release file, started next to a desktop's font and graphics libraries.
+- The hand checks in sections 2 to 4 of the release checklist were not run for 1.1.20, and the release's download had not been opened by hand when these notes were written.
+
+### Known gaps
+
+- **The macOS gate** did not pass all 39 checks in one run: one failed under heavy load and passed when it was run again by itself (see Verification).
+- **Text you save as a prompt** is part of that prompt from then on: a code in it, such as `[CLIPBOARD]`, acts when you use it.
+- **Brackets and filters:** when the clipboard holds both text from outside and brackets that the prompt added to it, a filter that searches for brackets finds only the outside ones.
+- **The clip queue hotkey:** if notifications are off for PromptPro, the clip is added without any sign outside the app. The look of the notification was not checked on each system.
+- **Saving a selection from other apps:** the tests call the same code as the menu item; the item was chosen from the menu in iTerm2 and Terminator with 1.1.19, not again with 1.1.20, and not in Terminal. What happens on macOS when PromptPro is not running was not checked. With the AppImage, the Terminator item works only after you link `promptpro-cli` into a folder on your `PATH`.
+- **The shared theme:** the app looks for a change every 3 seconds, and only while its window is visible. An open side panel or developer tools tab takes over the app's theme when you move the pointer to it or click in it. A theme chosen in the extension while the library cannot be reached is sent later and then replaces the app's. The light side panel was not looked at in Firefox.
+- **Keyboard focus on Linux** was tested with X11 and the openbox window manager, not with GNOME, KDE or Wayland.
+- **The developer tools tab, limits:** frames from other sites cannot be read. Chrome does not record errors inside embedded frames of the same site. Firefox does not say why a request got no answer and does not report layout jumps, and there the tab can lose its connection after several page changes. A recording leaves out steps inside embedded frames, hovering and scrolling, and can miss errors in the first moment after a page opens. When a step leads to another site, that step can be missing, and the recorded steps, without what was typed, can stay in the tab's session storage until the tab is closed.
+- **The developer tools tab, not tried:** the reload fixes of 1.1.19 in Firefox; Brave and Edge; and Chrome or Firefox on a real Linux desktop.
+- **`parse5`,** used only by the tests, has a published advisory; the fix needs a larger update of the test tools.
+- **Clips in a prompt:** taking clips from the queue is tested through the Command Deck's copy. A hotkey, the menu bar menu and a prompt's Copy button use the same code but were not tried with clips. A pinned clip number that does not exist gives nothing, without a message. A value with two filters gets neither. The browser extension does not use the app's queue, and counts its own clips from 0.
+- **The browser extension, checked in Chromium and not in Firefox:** empty blanks, codes in an answer, and Export prompts.
+- **Export prompts:** a favorite set without the app does not count as an edit, so importing again does not carry it to a library that already has the prompt.
+- **Blanks in the browser extension without the app:** a blank written with a default or choices, such as `{{tone=formal}}` or `{{length:short|long}}`, is asked for but not filled: the code itself goes into the page. Use `{{tone}}` there, or connect the app. A code in the default or a choice of a `[PROMPT]` or `[PROMPTOPTIONS]` blank goes in as text.
+- **File prompts in the browser extension's picker on a page:** the picker does not say that a prompt which reads or writes files still needs your permission in the app; it inserts the preview. The side panel does say it. This was read in the code, not tried.
+- **Typing while a save is running:** what you type between pressing Save and the end of the save, normally a few milliseconds, is lost.
+- **Closing the window on Windows:** an opened-again window has its normal size by the same code; it was not looked at there.
+- **Comparing on models not tried for real:** llama.cpp, Jan and vLLM, and every paid service except OpenRouter, were tested only against a stand-in. The real services were reached with an invalid key, and each refused it.
+- **Keys** were saved, replaced and removed for real in the macOS keychain only, not on Linux or Windows.
+- **Picking after inputs from a pipe** was tried by hand on macOS only and has no automated test.
+- **An answer can give its prompt away,** for example by its length or language, even though the prompt is not named.
+- **Signing, checked by hand:** whether `promptpro-cli` started from a terminal runs before the downloaded app has been opened once was not checked; the manual still says to open the app first.
+- **The command line program** has not been run on Linux outside a container, and not on Windows. Over MCP, the prompts were checked with test clients and in Claude Code; not in each app the manual names.
+- **Hand checks not run for 1.1.20:** on macOS, inserting with Accessibility allowed in an installed copy (W-52), the Deck's shortcut over another app, a prompt hotkey with blanks, the rest of the menu bar menu (W-84) and opening a prompt in an external editor (W-12); on Linux, inserting into another app (W-52), the tray menu (W-84) and the external editor (W-12); the extension's keyboard commands (W-107); Brave and Edge.
+- **Tooltips** outside the prompt editor were checked by unit tests and the end-to-end workflows, not looked at by hand.
+- **Pausing at the moment a filter is saved:** a pause from the menu in the instant the Inbox is saving a filter can still be undone by that save.
+- **Restoring a backup** was not tried on macOS, and undoing a restore has no test.
+- **Menu bar icon on a light menu bar** was not looked at; a template image follows the menu bar's colour.
+- **Linux:** the files have not been run on a real x86_64 computer or in a desktop session (X11 or Wayland), only emulated in containers. The `.AppImage` was not executed as a file: its contents were unpacked from it and started. An AppImage relies on the font and graphics libraries of a desktop system, and on FUSE to run directly. The Linux files are not signed; check them against the sums above.
+- **Windows:** no Windows files. The app compiles for Windows and its Rust tests pass under Wine, but it has never been started on Windows.
+- **Firefox:** temporary add-on only until a signed listing exists. Chrome: not on the Chrome Web Store.
+- No auto-update, and no Intel macOS build.
+
 ## v1.1.19 (2026-12-25)
 
 1.1.19 closes the gap that 1.1.18 left: codes inside the clipboard, the selected text, a page's title or address, or a loaded file can no longer act. It also adds a hotkey for the clip queue, a way to save selected text from other apps, and a light theme for the browser extension's side panel. Use it instead of any earlier version.

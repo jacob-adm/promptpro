@@ -98,11 +98,13 @@ function AppContent() {
     return () => { changed.then(f => f()); failed.then(f => f()); hidden.then(f => f()); };
   }, []);
 
-  // The browser extension saves prompts through the helper while the app is open: reload on focus.
+  // The command line, an agent or the browser extension changed the library while the app is open: show it.
+  // Focus reloads too, in case a change was missed.
   useEffect(() => {
     const refresh = () => usePromptStore.getState().refreshPrompts();
+    const outside = listen('library://changed', refresh);
     window.addEventListener('focus', refresh);
-    return () => window.removeEventListener('focus', refresh);
+    return () => { outside.then(f => f()); window.removeEventListener('focus', refresh); };
   }, []);
 
   // Per-prompt global hotkeys fire while another app has focus; report failures here.

@@ -35,15 +35,15 @@ function background() {
   });
 }
 
-async function panel(text: string, clips: string[], variables = {}) {
+async function panel(text: string, clips: string[], variables = {}, specs: { name: string; raw: string }[] = []) {
   const source = readFileSync('chrome-extension/sidepanel/sidepanel.js', 'utf8');
-  const start = source.indexOf('  async function resolveTemplateDirect');
+  const start = source.indexOf('  const QUOTES');
   const end = source.indexOf('  function truncateSnippet', start);
   expect(start > 0 && end > start).toBe(true);
   const context = vm.createContext({
     crypto: globalThis.crypto,
     sendMessageAsync: () => Promise.reject(new Error('no answer')),
-    extractVariableSpecs: () => [],
+    extractVariableSpecs: () => specs,
     chrome: { storage: { local: { get: async () => ({ clip_queue: clips }) } } },
   });
   vm.runInContext(`${source.slice(start, end)}; globalThis.run = resolveTemplateDirect;`, context);
@@ -80,6 +80,30 @@ describe('text from outside the prompt stays text in the extension', () => {
   ])('background: the prompt\'s own codes work as before: %s', async (text, want) => {
     const r = await background()({ text, clip_queue: ['a-b SEL'], selection: 'SEL', page_title: 'TITLE', variables });
     expect(r.resolved).toBe(want);
+  });
+
+  const ANSWER = `${BODY} {{other}} [PROMPT:other] [PROMPT="other"] $1`;
+  const answers = { topic: ANSWER, other: 'O' };
+
+  it.each(['{{topic}}', '[PROMPT:topic]', '[PROMPT="topic"]', '[PROMPTOPTIONS="topic" CHOICES="a|b"]', '{{topic | trim}}'])('background: an answer put in with %s', async code => {
+    const r = await background()({ text: `<${code}> {{other}}`, clip_queue: ['CLIP'], selection: 'SEL', page_title: 'TITLE', variables: answers });
+    expect(r.resolved).toBe(`<${ANSWER}> O`);
+    expect(r.missingVariables).toEqual([]);
+  });
+
+  it('background: brackets in an answer can still be filtered', async () => {
+    const r = await background()({ text: '{{topic | replace:[x]:y}} {{topic | upper}}', variables: { topic: 'a [x] {b}' } });
+    expect(r.resolved).toBe('a y {b} A [X] {B}');
+  });
+
+  it('background: the stand-ins for brackets cannot be smuggled in', async () => {
+    const r = await background()({ text: '{{topic | trim}} {{clip:0 | trim}} / {{other}}', clip_queue: ['\uFDD6PROMPT:other\uFDD7'], variables: { topic: '\uFDD6PROMPT:other\uFDD7', other: 'SECRET' } });
+    expect(r.resolved).toBe('PROMPT:other PROMPT:other / SECRET');
+  });
+
+  it.each(['{{topic}}', '[PROMPT:topic]', '[PROMPT="topic"]'])('side panel: an answer put in with %s', async code => {
+    const specs = [{ name: 'topic', raw: 'PROMPT="topic"' }, { name: 'other', raw: 'PROMPT="other"' }];
+    expect(await panel(`<${code}> {{other}}`, ['CLIP'], answers, specs)).toBe(`<${ANSWER}> O`);
   });
 
   it('background: a blank left open is reported, one in a clip is not', async () => {

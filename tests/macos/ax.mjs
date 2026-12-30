@@ -222,3 +222,38 @@ export const screenAt = p => jxa(`
     if (px >= s.x && px < s.x + s.w && py >= s.y && py < s.y + s.h) return s
   }
   return null`, 0, JSON.stringify(p))
+
+/** Clicks PromptPro's icon in the Dock. */
+export const dockClick = pid => jxa(`
+  dockTile().actions.byName('AXPress').perform()
+  return true`, pid)
+
+/** Every screen (x, y, w, h in points, top-left origin as accessibility reports). */
+export const allScreens = () => jxa(`
+  ObjC.import('AppKit')
+  const screens = $.NSScreen.screens, mainH = screens.objectAtIndex(0).frame.size.height, out = []
+  for (let i = 0; i < screens.count; i++) {
+    const f = screens.objectAtIndex(i).frame
+    out.push({ x: f.origin.x, y: mainH - f.origin.y - f.size.height, w: f.size.width, h: f.size.height })
+  }
+  return out`, 0)
+
+/** Moves the app's window titled `title` so its top-left corner is at `at`. */
+export const moveWindow = (pid, title, at) => jxa(`
+  const { title, at } = JSON.parse(arg)
+  proc().windows.byName(title).position = at
+  delay(0.3)
+  return true`, pid, JSON.stringify({ title, at }))
+
+/** Moves the mouse pointer to a screen point. */
+export const movePointer = to => jxa(`
+  ObjC.import('CoreGraphics')
+  const [x, y] = JSON.parse(arg)
+  $.CGEventPost(0, $.CGEventCreateMouseEvent(null, 5, { x, y }, 0))
+  delay(0.2)
+  return true`, 0, JSON.stringify(to))
+
+/** Presses the Command Deck's hotkey, Command+Shift+Space, in whichever app is in front. */
+export const deckHotkey = () => jxa(`
+  se.keyCode(49, { using: ['command down', 'shift down'] })
+  return true`, 0)

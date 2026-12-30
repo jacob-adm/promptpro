@@ -2,13 +2,13 @@
 // Test names start with the workflow ID from docs/workflows.md.
 import { after, before, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { accessSync, constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from 'node:fs'
+import { accessSync, constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { spawn, spawnSync } from 'node:child_process'
 import { createServer } from 'node:http'
 import { dirname, join, resolve } from 'node:path'
 import { launch, resetData, startDriver, stopDriver } from './app.mjs'
-import { devtools, EXTENSION_ID, openExtension, sleep, withPage } from './chromium.mjs'
+import { cardWith, devtools, EXTENSION_ID, openExtension, sleep, withPage } from './chromium.mjs'
 import { blockedSite, clipStream, ownBlockedSites, panelFollowsSaves, commandBar, copyAndInsertFromCard, pickerAlwaysStrip, pickerBlanks, pickerByKeyboard, pickerHiddenChars, PICKER_STACKED, withoutTheApp } from './extensionFlows.mjs'
 
 before(startDriver)
@@ -77,7 +77,7 @@ function askHelper(request, host = HELPER) {
   return JSON.parse(out.stdout.subarray(4, 4 + out.stdout.readUInt32LE(0)).toString())
 }
 
-test('W-92 A prompt saved through the extension helper appears when the app regains focus', async () => {
+test('W-92 A prompt saved through the extension helper appears in the open app', async () => {
   resetData()
   const text = `Saved in the browser ${Date.now()}`
   const app = await launch()
@@ -85,9 +85,7 @@ test('W-92 A prompt saved through the extension helper appears when the app rega
     await app.seeText('Prompts')
     const reply = askHelper({ type: 'save_prompt', text, category: 'Browser' })
     assert.equal(reply.status, 'ok', JSON.stringify(reply))
-    await app.neverText(text) // nothing reloads the list until the window regains focus
-    await app.run(`window.dispatchEvent(new Event('focus'))`)
-    await app.seeText(text)
+    await app.seeText(text) // without the window getting the focus
   } finally {
     await app.quit()
   }
@@ -579,6 +577,61 @@ test('W-124 Prompts saved, edited, starred and deleted while the app cannot be r
     await app.seeText(selected)
     await app.neverText(deleted)
   })
+})
+
+test('W-154 Export the prompts kept in the browser to a file that PromptPro imports', async () => {
+  const profile = mkdtempSync(join(tmpdir(), 'promptpro-export-'))
+  const downloads = join(profile, 'downloads')
+  mkdirSync(join(profile, 'Default'))
+  mkdirSync(downloads)
+  writeFileSync(join(profile, 'Default/Preferences'), JSON.stringify({ download: { default_directory: downloads, prompt_for_download: false } }))
+  const cli = join(dirname(resolve(process.env.PROMPTPRO_BIN ?? 'src-tauri/target/debug/prompt-pro')), 'promptpro-cli')
+  const env = { ...process.env }
+  delete env.PROMPTPRO_DB_PATH // the program finds the library where the app keeps it
+  const title = `Exported prompt ${Date.now()}`
+  const text = `${title}\n"quotes", ünïcode and a second line`
+  let browser, app
+  try {
+    browser = await openExtension(profile)
+    const { ui, send } = browser
+    await ui.until(`document.querySelector('#daemon-status .status-label')?.textContent === 'Browser Local'`, 'the Browser Local status')
+    await ui.until(`chrome.storage.local.get('prompts').then(s => s.prompts?.length > 1)`, 'the starter prompts')
+    await send({ action: 'SAVE_PROMPT', prompt: { id: crypto.randomUUID(), text, category: 'Travel', is_favorite: true, variables: [] } })
+    const kept = (await send({ action: 'LIST_PROMPTS' })).prompts
+    assert.ok(kept.length > 1, 'expected the starter prompts too')
+    await ui.click('#btn-sync')
+    await ui.until(`!!${cardWith(title)}`, 'the new card')
+    // A search narrows what is shown, not what is exported.
+    await ui.type('#search-input', title)
+    await ui.until(`document.querySelectorAll('.prompt-card').length === 1`, 'the search result')
+    await ui.click('#btn-export')
+    const exported = () => readdirSync(downloads).filter(f => /^promptpro-export-\d{4}-\d\d-\d\d\.json$/.test(f))
+    for (let i = 0; i < 40 && !exported().length; i++) await sleep(250)
+    assert.equal(exported().length, 1, `downloaded: ${readdirSync(downloads)}`)
+    const file = join(downloads, exported()[0])
+
+    const run = (...args) => {
+      const out = spawnSync(cli, args, { env, input: '', timeout: 15000 })
+      assert.equal(out.status, 0, `promptpro ${args.join(' ')}: ${out.stderr}`)
+      return out.stdout.toString()
+    }
+    // Later the person installs the app. This browser profile has no helper, so only the file brings the prompts.
+    resetData()
+    app = await launch()
+    await app.seeText('No prompts found')
+    run('import', file)
+    await app.run(`window.dispatchEvent(new Event('focus'))`)
+    await app.seeText(title)
+    // The program's own export shows everything the import stored.
+    const stored = JSON.parse(run('export')).prompts
+    const facts = list => list.map(p => [p.id, p.text, p.category, p.is_favorite]).sort()
+    const mine = new Set(kept.map(p => p.id))
+    assert.deepEqual(facts(stored.filter(p => mine.has(p.id))), facts(kept))
+  } finally {
+    await app?.quit()
+    await browser?.close()
+    try { rmSync(profile, { recursive: true, force: true, maxRetries: 5 }) } catch { /* never hide the test's own error */ }
+  }
 })
 
 test('W-108 Use the extension without the desktop app: library, insert and grab work from its own storage', async () => {

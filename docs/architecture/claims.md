@@ -63,13 +63,13 @@ The manual is not listed claim by claim: `tests/unit/userManual.test.ts` already
 | Add `{{clipboard}}` to fill a prompt with whatever you copied last, preview the result, copy it with one click | Partial | When a prompt is used from the Deck or the extension, the resolver reads the real clipboard (`src-tauri/src/resolver.rs`). The editor's Live Preview and Copy result use a fixed sample (`src/components/PromptEditor.tsx`), which W-08 and W-09 assert. |
 | Text and images go to the Inbox; pause; trash you can restore; turn items into prompts | Verified | W-20, W-25, W-21, W-22, W-24 |
 | Clips copied back one at a time, oldest or newest first; pins survive a restart | Verified | W-30, W-31, W-32 |
-| The extension lists and saves prompts with no setup; saved prompts appear when you switch back | Verified | W-90, W-91, W-92 |
+| The extension lists and saves prompts with no setup; saved prompts appear in the open app | Verified | W-90, W-91, W-92 |
 | Text tools and secret warning | Verified | W-40, W-41, W-42 |
 | Command Deck, Cmd+K / Ctrl+K, prompt hotkeys; Dock menu on macOS | Partial | W-51, W-53, W-54, W-85 verified; prompt hotkeys verified on Linux (W-62, W-112) and checked by hand on macOS. |
 | Libraries, A/B tests, backups, a prompts folder | Verified | W-70, W-75, W-63, W-64 |
 | Use case: copy once, save as a prompt, find it by searching | Verified | W-20, W-24, W-05 |
 | Use case: queue release commands and copy them out one at a time | Verified | W-30 |
-| Runs on macOS (Apple Silicon) and Linux (x86_64) | Verified | Linux: `ci/e2e/run.sh`. macOS: `ci/macos/run.sh` (W-85, W-90, W-91, W-92, W-100, and the extension's W-103 to W-106 and W-108 to W-110). |
+| Runs on macOS (Apple Silicon) and Linux (x86_64) | Verified | Linux: `ci/e2e/run.sh`. macOS: `ci/macos/run.sh` (W-85, W-90, W-91, W-92, W-100, W-152, W-153, and the extension's W-103 to W-106 and W-108 to W-110). |
 | How do I get it: builds are attached to the releases | False | No release is published. |
 | The extension works in Chromium-based browsers | Partial | The helper is registered for Chrome, Chromium, Brave and Edge (W-91); only Chromium is driven by a test (W-90). |
 | Where are my prompts stored: a local database; Settings shows the folder and makes backups | Verified | W-63 |

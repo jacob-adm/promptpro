@@ -224,6 +224,11 @@ impl Database {
         Ok(Self { conn })
     }
 
+    /// A number that moves when another connection, in this program or another, changes the library.
+    pub fn data_version(&self) -> Result<i64> {
+        Ok(self.conn.query_row("PRAGMA data_version", [], |row| row.get(0))?)
+    }
+
     pub fn init_tables(conn: &Connection) -> Result<()> {
         // Create tables if they don't exist
         conn.execute(

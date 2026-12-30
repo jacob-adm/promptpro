@@ -169,6 +169,37 @@ fn short_id(p: &Prompt) -> String {
     p.id.chars().take(8).collect()
 }
 
+/// Library text as a terminal can show it: a control character other than a line break or a tab is
+/// spelled out (`\x1b`, `\u{9b}`), so a shared or imported prompt cannot clear the screen, retitle the
+/// window or write the clipboard. A carriage return that ends a line (Windows line breaks) stays.
+/// `use` gives the text as it is, and `--json` escapes.
+fn visible(text: &str) -> String {
+    spell(text, true)
+}
+
+/// One line of library text for a table or a message: visible, line breaks spelled out, at most N characters.
+fn one_line(text: &str, n: usize) -> String {
+    truncate(&spell(text, false), n)
+}
+
+fn spell(text: &str, keep_lines: bool) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        let ends_line = c == '\n' || (c == '\r' && matches!(chars.peek(), Some('\n') | None));
+        match c {
+            '\t' => out.push(c),
+            _ if ends_line && keep_lines => out.push(c),
+            '\r' if ends_line => {} // the line break after it is spelled out once
+            '\n' => out.push_str("\\n"),
+            c if c.is_control() && (c as u32) < 0x80 => out.push_str(&format!("\\x{:02x}", c as u32)),
+            c if c.is_control() => out.push_str(&format!("\\u{{{:x}}}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 fn truncate(s: &str, n: usize) -> String {
     if s.chars().count() <= n {
         s.to_string()
@@ -237,7 +268,7 @@ fn find_prompt<'a>(prompts: &'a [Prompt], reference: &str) -> Result<&'a Prompt,
             1 => return Ok(found[0]),
             n => {
                 let list: Vec<String> =
-                    found.iter().take(5).map(|p| format!("  {}  {}", short_id(p), truncate(&title(p), 60))).collect();
+                    found.iter().take(5).map(|p| format!("  {}  {}", one_line(&short_id(p), 8), one_line(&title(p), 60))).collect();
                 let more = if n > 5 { format!("\n  … and {} more", n - 5) } else { String::new() };
                 return err(format!("'{}' matches {} prompts; use more words or the id:\n{}{}", r, n, list.join("\n"), more));
             }
@@ -551,8 +582,12 @@ fn take_value(rest: &[String], i: &mut usize, flag: &str) -> Result<String, CliE
     rest.get(*i).cloned().ok_or_else(|| CliError(format!("{} needs a value", flag)))
 }
 
+/// JSON on standard output. JSON escapes the control characters below U+0020; DEL and the C1 codes
+/// (U+007F to U+009F) are escaped too, so no prompt's text can act on a terminal that shows it.
 fn emit(v: &Value) -> Result<(), CliError> {
-    println!("{}", serde_json::to_string_pretty(v)?);
+    let text = serde_json::to_string_pretty(v)?;
+    let escaped: String = text.chars().map(|c| if ('\u{7f}'..='\u{9f}').contains(&c) { format!("\\u{:04x}", c as u32) } else { c.to_string() }).collect();
+    println!("{}", escaped);
     Ok(())
 }
 
@@ -598,19 +633,19 @@ fn cmd_list(args: &[String]) -> Result<i32, CliError> {
         println!("{}", if filtered { "No prompts match." } else { "The library has no prompts yet." });
         return Ok(0);
     }
-    let width = prompts.iter().map(|p| p["category"].as_str().unwrap_or("").chars().count()).max().unwrap_or(0).clamp(8, 20);
+    let width = prompts.iter().map(|p| one_line(p["category"].as_str().unwrap_or(""), usize::MAX).chars().count()).max().unwrap_or(0).clamp(8, 20);
     println!("  {:<8}  {:<width$}  PROMPT", "ID", "CATEGORY", width = width);
     for p in &prompts {
         let star = if p["favorite"].as_bool() == Some(true) { "*" } else { " " };
-        let id: String = p["id"].as_str().unwrap_or("").chars().take(8).collect();
-        let cat = truncate(p["category"].as_str().unwrap_or(""), width);
+        let id = one_line(&p["id"].as_str().unwrap_or("").chars().take(8).collect::<String>(), usize::MAX);
+        let cat = one_line(p["category"].as_str().unwrap_or(""), width);
         let blanks: Vec<&str> = p["blanks"].as_array().map(|b| b.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
         let mut needs: Vec<&str> = blanks.clone();
         if p["uses_clipboard"].as_bool() == Some(true) {
             needs.push("clipboard");
         }
-        let tail = if needs.is_empty() { String::new() } else { format!("  [{}]", needs.join(", ")) };
-        println!("{} {:<8}  {:<width$}  {}{}", star, id, cat, truncate(p["title"].as_str().unwrap_or(""), 60), tail, width = width);
+        let tail = if needs.is_empty() { String::new() } else { format!("  [{}]", one_line(&needs.join(", "), usize::MAX)) };
+        println!("{} {:<8}  {:<width$}  {}{}", star, id, cat, one_line(p["title"].as_str().unwrap_or(""), 60), tail, width = width);
     }
     println!("\n{} prompt{}. * = favourite. [ ] = what to give when you use it.", prompts.len(), if prompts.len() == 1 { "" } else { "s" });
     Ok(0)
@@ -634,8 +669,8 @@ fn cmd_show(args: &[String]) -> Result<i32, CliError> {
         emit(&v)?;
         return Ok(0);
     }
-    println!("id        {}", v["id"].as_str().unwrap_or(""));
-    println!("category  {}", v["category"].as_str().unwrap_or(""));
+    println!("id        {}", one_line(v["id"].as_str().unwrap_or(""), usize::MAX));
+    println!("category  {}", one_line(v["category"].as_str().unwrap_or(""), usize::MAX));
     let blanks = v["blanks"].as_array().cloned().unwrap_or_default();
     if blanks.is_empty() {
         println!("blanks    none");
@@ -649,13 +684,13 @@ fn cmd_show(args: &[String]) -> Result<i32, CliError> {
             if !opts.is_empty() {
                 line.push_str(&format!(" (one of: {})", opts.join(", ")));
             }
-            println!("{}{}", if n == 0 { "blanks    " } else { "          " }, line);
+            println!("{}{}", if n == 0 { "blanks    " } else { "          " }, one_line(&line, usize::MAX));
         }
     }
     if v["uses_clipboard"].as_bool() == Some(true) {
         println!("clipboard used: pipe text in or add --clipboard");
     }
-    println!("\n{}", v["text"].as_str().unwrap_or(""));
+    println!("\n{}", visible(v["text"].as_str().unwrap_or("")));
     Ok(0)
 }
 
@@ -822,12 +857,12 @@ fn cmd_use(args: &[String]) -> Result<i32, CliError> {
     for b in shown["blanks"].as_array().into_iter().flatten() {
         let (name, default) = (b["name"].as_str().unwrap_or(""), b["default"].as_str().unwrap_or(""));
         if !default.is_empty() && values.get(name).is_some_and(|v| v.is_empty()) {
-            eprintln!("promptpro: note: {} is empty, in place of its default {}", name, default);
+            eprintln!("promptpro: note: {} is empty, in place of its default {}", one_line(name, usize::MAX), one_line(default, usize::MAX));
         }
     }
     for (key, verb) in [("files_not_read", "read"), ("files_not_written", "written")] {
         for f in v[key].as_array().into_iter().flatten().filter_map(Value::as_str) {
-            eprintln!("promptpro: note: {} was not {}; the CLI touches no file", f, verb);
+            eprintln!("promptpro: note: {} was not {}; the CLI touches no file", one_line(f, usize::MAX), verb);
         }
     }
     if v["contains_secret"].as_bool() == Some(true) {
@@ -897,9 +932,9 @@ fn cmd_edit(args: &[String]) -> Result<i32, CliError> {
     if a.json {
         emit(&v)?;
     } else if v["changed"].as_bool() == Some(true) {
-        println!("Changed: {}", truncate(name, 60));
+        println!("Changed: {}", one_line(name, 60));
     } else {
-        println!("Nothing to change: {}", truncate(name, 60));
+        println!("Nothing to change: {}", one_line(name, 60));
     }
     note_written(&v);
     Ok(0)
@@ -917,7 +952,7 @@ fn cmd_favorite(args: &[String]) -> Result<i32, CliError> {
     if a.json {
         emit(&v)?;
     } else {
-        println!("{}: {}", if on { "Favourite" } else { "Not a favourite" }, truncate(v["title"].as_str().unwrap_or(""), 60));
+        println!("{}: {}", if on { "Favourite" } else { "Not a favourite" }, one_line(v["title"].as_str().unwrap_or(""), 60));
     }
     Ok(0)
 }
@@ -932,8 +967,8 @@ fn cmd_delete(args: &[String]) -> Result<i32, CliError> {
     if a.json {
         emit(&v)?;
     } else {
-        println!("Deleted: {}", truncate(v["title"].as_str().unwrap_or(""), 60));
-        let id: String = v["id"].as_str().unwrap_or("").chars().take(8).collect();
+        println!("Deleted: {}", one_line(v["title"].as_str().unwrap_or(""), 60));
+        let id = one_line(&v["id"].as_str().unwrap_or("").chars().take(8).collect::<String>(), usize::MAX);
         println!("To bring it back within {} days: promptpro restore --deleted {}", KEEP_DELETED_DAYS, id);
     }
     Ok(0)
@@ -1004,7 +1039,7 @@ fn cmd_history(args: &[String]) -> Result<i32, CliError> {
         } else {
             println!("{:<8}  {:<16}  PROMPT", "ID", "DELETED");
             for d in &deleted {
-                println!("{:<8}  {}  {}", d.id.chars().take(8).collect::<String>(), local_time(d.deleted_at), truncate(first_line(&d.text), 60));
+                println!("{:<8}  {}  {}", one_line(&d.id.chars().take(8).collect::<String>(), usize::MAX), local_time(d.deleted_at), one_line(first_line(&d.text), 60));
             }
             println!("\nEach is kept for {} days. To bring one back: promptpro restore --deleted <prompt>", KEEP_DELETED_DAYS);
         }
@@ -1027,7 +1062,7 @@ fn cmd_history(args: &[String]) -> Result<i32, CliError> {
         if a.json {
             emit(&as_json(&v))?;
         } else {
-            println!("{}", v.content);
+            println!("{}", visible(&v.content));
         }
     } else if let Some(n) = diff {
         let v = find_version(versions, n)?;
@@ -1042,7 +1077,7 @@ fn cmd_history(args: &[String]) -> Result<i32, CliError> {
             emit(&json!({ "id": p.id, "version": n, "lines": lines }))?;
         } else {
             for l in &lines {
-                println!("{} {}", mark(&l.line_type), l.content);
+                println!("{} {}", mark(&l.line_type), visible(&l.content));
             }
         }
     } else if a.json {
@@ -1052,9 +1087,9 @@ fn cmd_history(args: &[String]) -> Result<i32, CliError> {
     } else {
         println!("{:>7}  {:<16}  {:<24}  TEXT", "VERSION", "SAVED", "NOTE");
         for v in &versions {
-            println!("{:>7}  {}  {:<24}  {}", v.version_number, local_time(v.timestamp), truncate(v.notes.as_deref().unwrap_or(""), 24), truncate(first_line(&v.content), 50));
+            println!("{:>7}  {}  {:<24}  {}", v.version_number, local_time(v.timestamp), one_line(v.notes.as_deref().unwrap_or(""), 24), one_line(first_line(&v.content), 50));
         }
-        println!("\nTo compare: promptpro history {0} --diff N. To bring one back: promptpro restore {0} N", short_id(p));
+        println!("\nTo compare: promptpro history {0} --diff N. To bring one back: promptpro restore {0} N", one_line(&short_id(p), usize::MAX));
     }
     Ok(0)
 }
@@ -1075,7 +1110,7 @@ fn cmd_restore(args: &[String]) -> Result<i32, CliError> {
         if a.json {
             emit(&json!({ "id": p.id, "title": title(p), "restored": true }))?;
         } else {
-            println!("Restored: {}", truncate(&title(p), 60));
+            println!("Restored: {}", one_line(&title(p), 60));
         }
         return Ok(0);
     }
@@ -1102,7 +1137,7 @@ fn cmd_restore(args: &[String]) -> Result<i32, CliError> {
     if a.json {
         emit(&v)?;
     } else if changed {
-        println!("Restored version {}: {}", n, truncate(&title(&back), 60));
+        println!("Restored version {}: {}", n, one_line(&title(&back), 60));
     } else {
         println!("Version {} is already the prompt's text.", n);
     }
@@ -1200,7 +1235,7 @@ fn cmd_import(args: &[String]) -> Result<i32, CliError> {
     }
     let (add, update) = if dry_run { ("Would add", "Would update") } else { ("Added", "Updated") };
     for c in &changes {
-        println!("{:<12}  {}  {}", if c.outcome == Upsert::Added { add } else { update }, c.id.chars().take(8).collect::<String>(), c.label);
+        println!("{:<12}  {}  {}", if c.outcome == Upsert::Added { add } else { update }, one_line(&c.id.chars().take(8).collect::<String>(), usize::MAX), one_line(&c.label, usize::MAX));
     }
     if report.contexts_added > 0 {
         println!("{:<12}  {}", add, count_of(report.contexts_added, "context"));
@@ -1214,7 +1249,7 @@ fn cmd_import(args: &[String]) -> Result<i32, CliError> {
         eprintln!("promptpro: note: {} files or press Enter by themselves; the app asks before the first use", if report.needs_permission == 1 { "1 of these prompts may use".into() } else { format!("{} of these prompts may use", report.needs_permission) });
     }
     if !report.hidden.is_empty() {
-        eprintln!("promptpro: warning: hidden characters in: {}", report.hidden.join("; "));
+        eprintln!("promptpro: warning: hidden characters in: {}", one_line(&report.hidden.join("; "), usize::MAX));
     }
     Ok(0)
 }
@@ -2197,7 +2232,7 @@ fn main() {
     let code = match run(&args) {
         Ok(c) => c,
         Err(CliError(m)) => {
-            eprintln!("promptpro: {}", m);
+            eprintln!("promptpro: {}", visible(&m));
             EXIT_ERROR
         }
     };

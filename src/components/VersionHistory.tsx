@@ -3,16 +3,18 @@ import { useVersionStore } from '../state/versionStore'
 
 interface VersionHistoryProps {
   promptId: string
+  /** When the prompt was last changed: a new time loads the history again. */
+  changedAt?: string
   /** Puts a checkpoint's text back in the editor; saving it is up to the user. */
   onRestore: (content: string, versionNumber: number) => void
 }
 
 /** The checkpoints and automatically kept texts of a prompt, folded under the editor, newest first. */
-export const VersionHistory: React.FC<VersionHistoryProps> = ({ promptId, onRestore }) => {
+export const VersionHistory: React.FC<VersionHistoryProps> = ({ promptId, changedAt, onRestore }) => {
   const { versions, fetchVersions } = useVersionStore()
   useEffect(() => {
     fetchVersions(promptId)
-  }, [promptId, fetchVersions])
+  }, [promptId, changedAt, fetchVersions])
   const mine = versions.filter(v => v.prompt_id === promptId)
 
   return (

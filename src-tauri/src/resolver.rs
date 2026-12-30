@@ -935,7 +935,12 @@ const QUOTED: [(char, char); 6] =
     [('[', '\u{FDD0}'), (']', '\u{FDD1}'), ('{', '\u{FDD2}'), ('}', '\u{FDD3}'), ('\u{E000}', '\u{FDD4}'), ('\u{E001}', '\u{FDD5}')];
 
 /// Text from outside the prompt that can still be split, searched or changed (the clipboard, the selection, the
-/// page's title and address) goes in quoted, so a code inside it is not one. `unquote` undoes it at the end.
+/// page's title and address, the answer to a blank) goes in quoted, so a code inside it is not one. `unquote` undoes it at the end.
+fn quote_outside(text: &str) -> String {
+    // A stand-in already in the text would count as the prompt's own bracket. None is ever a real character.
+    quote(&text.replace(|c: char| ('\u{FDD0}'..='\u{FDDB}').contains(&c), ""))
+}
+
 fn quote(text: &str) -> String {
     text.chars().map(|c| QUOTED.iter().find(|q| q.0 == c).map_or(c, |q| q.1)).collect()
 }
@@ -1113,19 +1118,19 @@ fn resolve_with(
     let resolved_url = page_url
         .map(|s| s.to_string())
         .or_else(|| variables.get("page_url").or_else(|| variables.get("url")).cloned())
-        .map(|s| quote(&s))
+        .map(|s| quote_outside(&s))
         .unwrap_or_default();
 
     let resolved_title = page_title
         .map(|s| s.to_string())
         .or_else(|| variables.get("page_title").or_else(|| variables.get("title")).cloned())
-        .map(|s| quote(&s))
+        .map(|s| quote_outside(&s))
         .unwrap_or_default();
 
     let resolved_domain = active_domain
         .map(|s| s.to_string())
         .or_else(|| variables.get("active_domain").or_else(|| variables.get("domain")).cloned())
-        .map(|s| quote(&s))
+        .map(|s| quote_outside(&s))
         .unwrap_or_else(|| {
             if let Some(host_start) = resolved_url.find("://") {
                 let rest = &resolved_url[host_start + 3..];
@@ -1258,8 +1263,25 @@ fn resolve_with(
         }
     }
 
+    // An answer to a blank is text from outside too, unless it is a default or choice the prompt itself wrote:
+    // a form sends those back as the answer, a one-line field without their line breaks.
+    let one_line = |t: &str| t.replace(['\r', '\n'], "");
+    let own: Vec<VariableSpec> = extract_variable_specs(template).into_iter().chain(extract_variable_specs(&current_text)).collect();
+    let answers: HashMap<String, String> = variables
+        .iter()
+        .map(|(k, v)| {
+            let wrote = own
+                .iter()
+                .filter(|s| s.name.eq_ignore_ascii_case(k))
+                .flat_map(|s| s.default_value.iter().chain(&s.options))
+                .find(|own| one_line(own) == one_line(v));
+            (k.clone(), wrote.cloned().unwrap_or_else(|| quote_outside(v)))
+        })
+        .collect();
+    let variables = &answers;
+
     // 3. Fetch clipboard content and clip queue
-    let mut queue: Vec<String> = clip_queue.map(|q| q.iter().map(|c| quote(c)).collect()).unwrap_or_default();
+    let mut queue: Vec<String> = clip_queue.map(|q| q.iter().map(|c| quote_outside(c)).collect()).unwrap_or_default();
     // What the prompt itself adds with [NEWCLIP] or [PUSHCLIPBOARD] is popped before the given clips.
     let mut own_clips: Vec<String> = Vec::new();
     let needs_clipboard = needs_clipboard(&current_text);
@@ -1277,7 +1299,7 @@ fn resolve_with(
             .ok()
             .and_then(|mut cb| cb.get_text().ok())
             .map(|txt| {
-                quote(if is_sensitive_clipboard(&txt) { "[PROTECTED_SECRET]" } else { &txt })
+                quote_outside(if is_sensitive_clipboard(&txt) { "[PROTECTED_SECRET]" } else { &txt })
             })
             .unwrap_or_default()
     } else {
@@ -1291,12 +1313,12 @@ fn resolve_with(
         if queue.is_empty() {
             queue.push(raw_clipboard.clone());
         }
-        queue.extend(clips.iter().map(|c| quote(c)));
+        queue.extend(clips.iter().map(|c| quote_outside(c)));
     } else if queue.is_empty() && !raw_clipboard.is_empty() {
         queue.push(raw_clipboard.clone());
     }
 
-    let raw_selection = quote(selection.unwrap_or_default());
+    let raw_selection = quote_outside(selection.unwrap_or_default());
     let raw_selection = raw_selection.as_str();
 
     // ArsClip [NEWCLIP="..."] - inserts a new item into the queue
@@ -1454,7 +1476,7 @@ fn resolve_with(
             if files == FileAccess::Allowed && path.is_file() {
                 if let Ok(content) = std::fs::read_to_string(path) {
                     if content.len() <= 1024 * 1024 {
-                        let content = quote(&content);
+                        let content = quote_outside(&content);
                         raw_clipboard = content.clone();
                         if !queue.is_empty() {
                             queue[0] = content;
@@ -2031,6 +2053,48 @@ mod preview_tests {
             let res = resolve_template_context(&format!("<{code}> {{{{topic}}}}"), &vars, Some("SEL"), Some(&["C".to_string()]), None, Some(body), Some(body), Some(body));
             assert_eq!(res.text, format!("<{body}> T"), "{code}");
         }
+    }
+
+    #[test]
+    fn an_answer_to_a_blank_is_only_ever_text() {
+        let body = "{{date}} [DATE] [SELECTION] {{selection}} [CLIPBOARD] {{clipboard}} {{clip:0}} [CLIPBOARD(0)] {{other}} [PROMPT:other] [POPCLIP] [AUTOSUBMIT] [ENTER] {{file:/x}} [TOTEXTFILE=\"/x\"] [PAGETITLE] $1 \u{E000}0\u{E001}";
+        let fill = |t: &str, answer: &str| {
+            let vars = HashMap::from([("topic".to_string(), answer.to_string()), ("other".to_string(), "O".to_string())]);
+            resolve_template_context(t, &vars, Some("SEL"), Some(&["CLIP".to_string()]), None, None, Some("TITLE"), None)
+        };
+        for code in ["{{topic}}", "{{Topic}}", "{{topic=x}}", "{{topic:a|b}}", "{{topic | trim}}", "[PROMPT:topic]", "[PROMPT=\"topic\"]", "[PROMPT=\"topic\" DEFAULT=\"x\"]", "[PROMPTOPTIONS=\"topic\" OPTIONS=\"a|b\"]"] {
+            let res = fill(&format!("<{code}> {{{{other}}}} [CLIPBOARD]"), body);
+            assert_eq!(res.text, format!("<{body}> O CLIP"), "{code}");
+            assert!(!res.auto_submit && res.file_reads.is_empty() && res.file_writes.is_empty(), "{code}");
+            assert_eq!(res.clips_needed, 0, "{code}");
+        }
+        assert_eq!(fill("{{topic | upper}} {{topic | replace:[x]:y}}", "a [x] {b}").text, "A [X] {B} a y {b}");
+        assert_eq!(fill("{{topic | unescape}}", "&#91;CLIPBOARD&#93;").text, "[CLIPBOARD]");
+        assert_eq!(fill("[PREPENDCLIPBOARD=\"[PROMPT:topic]: \"]{{clipboard}}", "[SELECTION]").text, "[SELECTION]: CLIP");
+    }
+
+    #[test]
+    fn the_stand_ins_for_brackets_cannot_be_smuggled_in() {
+        let body = "{ \u{FDD6}CLIPBOARD\u{FDD7} \u{FDD8}\u{FDD8}clipboard\u{FDD9}\u{FDD9} \u{FDD0}SELECTION\u{FDD1}";
+        let vars = HashMap::from([("topic".to_string(), body.to_string())]);
+        for (code, clip) in [("{{topic | trim}}", "CLIP"), ("{{selection | trim}}", "CLIP"), ("{{page_title | trim}}", "CLIP"), ("{{clipboard | trim}}", body)] {
+            let res = resolve_template_context(&format!("{code} [CLIPBOARD(1)]"), &vars, Some(body), Some(&[clip.to_string(), "NEXT".to_string()]), None, None, Some(body), None);
+            assert_eq!(res.text, "{ CLIPBOARD clipboard SELECTION NEXT", "{code}");
+        }
+    }
+
+    #[test]
+    fn a_default_or_choice_the_prompt_wrote_still_works_when_a_form_sends_it_back() {
+        let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let fill = |t: &str, answer: &str, db: Option<&crate::db::Database>| {
+            let vars = HashMap::from([("when".to_string(), answer.to_string())]);
+            resolve_template_context(t, &vars, None, Some(&["CLIP".to_string()]), db, None, None, None).text
+        };
+        assert_eq!(fill("{{when=[DATE]}}", "[DATE]", None), today);
+        assert_eq!(fill("{{when:[DATE]|[CLIPBOARD]}}", "[CLIPBOARD]", None), "CLIP");
+        assert_eq!(fill("{{when=Regards,\n[DATE]}}", "Regards,[DATE]", None), format!("Regards,\n{today}"), "a one-line field drops line breaks");
+        assert_eq!(fill("{{when=[DATE]}}", "[DATE] ", None), "[DATE] ", "only exactly what the prompt wrote is its own");
+        assert_eq!(fill("{{when}}", "[DATE]", None), "[DATE]");
     }
 
     #[test]

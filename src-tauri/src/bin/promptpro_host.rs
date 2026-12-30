@@ -70,6 +70,27 @@ struct PromptSummary {
     variables: Vec<String>,
     #[serde(default)]
     variable_specs: Vec<VariableSpec>,
+    // The extension keeps these for its export file, where they decide what an import replaces.
+    context_id: String,
+    created_at: String,
+    updated_at: String,
+}
+
+impl From<Prompt> for PromptSummary {
+    fn from(p: Prompt) -> Self {
+        Self {
+            variables: extract_variables(&p.text),
+            variable_specs: extract_variable_specs(&p.text),
+            id: p.id,
+            text: p.text,
+            category: p.category,
+            is_favorite: p.is_favorite,
+            last_used: p.last_used.map(|d| d.to_rfc3339()),
+            context_id: p.context_id,
+            created_at: p.created_at.to_rfc3339(),
+            updated_at: p.updated_at.to_rfc3339(),
+        }
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -138,19 +159,7 @@ fn handle_request(req: HostRequest, db: &Database) -> HostResponse {
                             }
                             true
                         })
-                        .map(|p| {
-                            let vars = extract_variables(&p.text);
-                            let specs = extract_variable_specs(&p.text);
-                            PromptSummary {
-                                id: p.id,
-                                text: p.text,
-                                category: p.category,
-                                is_favorite: p.is_favorite,
-                                last_used: p.last_used.map(|d| d.to_rfc3339()),
-                                variables: vars,
-                                variable_specs: specs,
-                            }
-                        })
+                        .map(PromptSummary::from)
                         .collect();
                     HostResponse::ok(serde_json::to_value(filtered).unwrap())
                 }
@@ -162,17 +171,7 @@ fn handle_request(req: HostRequest, db: &Database) -> HostResponse {
             match db.get_prompts() {
                 Ok(prompts) => {
                     if let Some(p) = prompts.into_iter().find(|p| p.id == id) {
-                        let vars = extract_variables(&p.text);
-                        let specs = extract_variable_specs(&p.text);
-                        HostResponse::ok(serde_json::to_value(PromptSummary {
-                            id: p.id,
-                            text: p.text,
-                            category: p.category,
-                            is_favorite: p.is_favorite,
-                            last_used: p.last_used.map(|d| d.to_rfc3339()),
-                            variables: vars,
-                            variable_specs: specs,
-                        }).unwrap())
+                        HostResponse::ok(serde_json::to_value(PromptSummary::from(p)).unwrap())
                     } else {
                         HostResponse::error("Prompt not found")
                     }
@@ -224,17 +223,7 @@ fn handle_request(req: HostRequest, db: &Database) -> HostResponse {
 
             match saved {
                 Ok(prompt) => {
-                    let vars = extract_variables(&prompt.text);
-                    let specs = extract_variable_specs(&prompt.text);
-                    HostResponse::ok(serde_json::to_value(PromptSummary {
-                        id: prompt.id,
-                        text: prompt.text,
-                        category: prompt.category,
-                        is_favorite: prompt.is_favorite,
-                        last_used: prompt.last_used.map(|d| d.to_rfc3339()),
-                        variables: vars,
-                        variable_specs: specs,
-                    }).unwrap())
+                    HostResponse::ok(serde_json::to_value(PromptSummary::from(prompt)).unwrap())
                 }
                 Err(e) => HostResponse::error(format!("Failed to save prompt: {}", e)),
             }

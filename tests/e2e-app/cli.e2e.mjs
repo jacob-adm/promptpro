@@ -57,6 +57,39 @@ test('W-133 From a terminal, add, edit, favourite and delete a prompt; the open 
   }
 })
 
+test('W-157 While the app is open, a prompt added, moved, edited or deleted from a terminal shows without a click, and unsaved text is kept', async () => {
+  resetData()
+  const stamp = Date.now()
+  const app = await launch()
+  // Nothing here gives the window the focus.
+  const inList = text => app.waitFor(`the list shows ${text}`, `return [...document.querySelectorAll('div')].some(d => d.querySelector('button[aria-label="Delete this prompt"]') && d.innerText.includes(arguments[0]))`, text)
+  const editorHolds = text => app.waitFor(`the editor holds ${text}`, `return document.getElementById('prompt-main-textarea').value === arguments[0]`, text)
+  try {
+    await app.seeText('No prompts found')
+    const id = cli(['add', '--category', 'To test'], `Card ${stamp}\n`)
+    await inList(`Card ${stamp}`)
+    cli(['edit', id, '--category', 'To fix'])
+    await inList('To fix')
+
+    await app.clickText(`Card ${stamp}`)
+    await editorHolds(`Card ${stamp}`)
+    cli(['edit', id], `Card ${stamp} fixed`)
+    await editorHolds(`Card ${stamp} fixed`)
+
+    await app.run(`const t = document.getElementById('prompt-main-textarea')
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, 'typed and not saved')
+      t.dispatchEvent(new Event('input', { bubbles: true }))`)
+    cli(['edit', id], `Card ${stamp} reviewed`)
+    await inList(`Card ${stamp} reviewed`)
+    await editorHolds('typed and not saved')
+    cli(['delete', id])
+    await app.seeText('No prompts found')
+    await editorHolds('typed and not saved')
+  } finally {
+    await app.quit()
+  }
+})
+
 test('W-144 From a terminal, fill each [POPCLIP] of a prompt with its own file', async () => {
   resetData()
   const app = await launch()

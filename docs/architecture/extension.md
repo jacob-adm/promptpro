@@ -50,13 +50,13 @@ The right-click menu item "PromptPro: Save Selection as Prompt" is not an action
 
 ## Helper requests
 
-The helper handles these request types. The extension sends all of them except `get_prompt`, `update_last_used` and `get_categories`.
+The helper handles these request types. The extension sends all of them except `update_last_used` and `get_categories`.
 
 | Request | Sent by the extension |
 | --- | --- |
 | `ping` | yes |
 | `list_prompts` | yes |
-| `get_prompt` | no |
+| `get_prompt` | yes |
 | `save_prompt` | yes |
 | `delete_prompt` | yes |
 | `toggle_favorite` | yes |

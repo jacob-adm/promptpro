@@ -190,6 +190,73 @@ fn show_names_the_candidates_when_a_reference_is_ambiguous_and_fails_when_unknow
 
 // ---------- use ----------
 
+/// A made-up prompt that tries to drive the terminal: clear the screen, retitle the window, write the
+/// clipboard (OSC 52), return the cursor and colour the text with a one-byte C1 code.
+const DRIVES_THE_TERMINAL: &str = "Hello\x1b[2J\x1b]0;renamed\x07 there\n\x1b]52;c;aGk=\x07second line\r\u{9b}31m";
+
+fn library_with_a_prompt_that_drives_the_terminal() -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("promptpro.db");
+    let db = Database::from_path(path.clone()).unwrap();
+    db.create_prompt(&prompt("5e1f0a42-drives", DRIVES_THE_TERMINAL, "Ops\x1b[31m\x7f", false)).unwrap();
+    // An import stores a prompt's id as the export gives it.
+    db.create_prompt(&prompt("\x1b]52;c;aGk=\x07\x1b]0;renamed\x07abc", "Shared prompt from an export", "Ops", false)).unwrap();
+    db.create_prompt(&prompt("3c8e1d07-windows", "First line from Windows\r\nSecond line\r\n", "Notes", false)).unwrap();
+    drop(db);
+    (dir, path)
+}
+
+fn no_control_characters(text: &str, what: &str) {
+    let found: Vec<String> = text.chars().filter(|c| c.is_control() && !matches!(c, '\n' | '\t')).map(|c| format!("{:?}", c)).collect();
+    assert!(found.is_empty(), "{what} printed control characters {found:?}: {text:?}");
+}
+
+#[test]
+fn list_and_show_print_control_characters_from_a_prompt_as_visible_text() {
+    let (_dir, path) = library_with_a_prompt_that_drives_the_terminal();
+    let list = run_with(Some(&path), &["list"], None);
+    assert_eq!(code(&list), 0, "{}", errs(&list));
+    no_control_characters(&out(&list), "list");
+    assert!(out(&list).contains(r"Hello\x1b[2J\x1b]0;renamed\x07 there"), "{}", out(&list));
+    assert!(out(&list).contains(r"Ops\x1b[31m\x7f"), "{}", out(&list));
+
+    let show = run_with(Some(&path), &["show", "5e1f0a42"], None);
+    assert_eq!(code(&show), 0, "{}", errs(&show));
+    no_control_characters(&out(&show), "show");
+    assert!(out(&show).contains(r"category  Ops\x1b[31m\x7f"), "{}", out(&show));
+    // The text keeps its line breaks; everything else that is not printable is spelled out.
+    assert!(out(&show).contains("Hello\\x1b[2J\\x1b]0;renamed\\x07 there\n\\x1b]52;c;aGk=\\x07second line\\x0d\\u{9b}31m"), "{}", out(&show));
+
+    // JSON already escapes, and use prints the prompt as it is, for a pipe.
+    let json = run_with(Some(&path), &["show", "5e1f0a42", "--json"], None);
+    assert_eq!(json_out(&json)["text"], DRIVES_THE_TERMINAL);
+    assert_eq!(json_out(&json)["category"], "Ops\x1b[31m\x7f");
+    no_control_characters(&out(&json), "show --json"); // DEL and the C1 codes too, which JSON itself need not escape
+    let used = run_with(Some(&path), &["use", "5e1f0a42"], None);
+    assert_eq!(out(&used), DRIVES_THE_TERMINAL);
+}
+
+#[test]
+fn a_windows_line_break_is_shown_as_a_line_break() {
+    let (_dir, path) = library_with_a_prompt_that_drives_the_terminal();
+    let show = run_with(Some(&path), &["show", "3c8e1d07"], None);
+    assert!(out(&show).contains("\nFirst line from Windows\r\nSecond line\r\n"), "{:?}", out(&show));
+    let list = run_with(Some(&path), &["list"], None);
+    assert!(out(&list).contains("First line from Windows\n"), "{:?}", out(&list));
+    assert!(!out(&show).contains(r"\x0d") && !out(&list).contains(r"\x0d"), "{:?}{:?}", out(&show), out(&list));
+}
+
+#[test]
+fn every_command_that_names_a_prompt_in_text_spells_out_its_control_characters() {
+    let (_dir, path) = library_with_a_prompt_that_drives_the_terminal();
+    for args in [&["favorite", "5e1f0a42"][..], &["history", "5e1f0a42"], &["delete", "5e1f0a42"], &["restore", "--deleted"], &["show", "renamed"],
+                 &["show", "Shared prompt"], &["history", "Shared prompt"], &["list"], &["delete", "Shared prompt"], &["restore", "--deleted"]] {
+        let o = run_with(Some(&path), args, None);
+        no_control_characters(&out(&o), &args.join(" "));
+        no_control_characters(&errs(&o), &args.join(" "));
+    }
+}
+
 #[test]
 fn use_fills_the_blanks_and_prints_exactly_the_result() {
     let lib = Lib::new();

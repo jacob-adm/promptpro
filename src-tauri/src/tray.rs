@@ -8,7 +8,7 @@ use std::thread;
 use std::time::Duration;
 use tauri::{
     AppHandle, CustomMenuItem, Manager, SystemTray, SystemTrayEvent, SystemTrayMenu, SystemTrayMenuItem,
-    SystemTraySubmenu, WindowBuilder, WindowUrl,
+    SystemTraySubmenu, WindowBuilder,
 };
 use tracing::error;
 
@@ -83,11 +83,14 @@ pub fn refresh(app: &AppHandle) {
     }
 }
 
-/// The main window, built hidden when it was closed.
+/// The main window, built hidden when it was closed, from the same configuration as at the start.
 pub fn main_window(app: &AppHandle) -> tauri::Result<tauri::Window> {
     match app.get_window("main") {
         Some(w) => Ok(w),
-        None => WindowBuilder::new(app, "main", WindowUrl::App("index.html".into())).title("PromptPro").center().visible(false).build(),
+        None => {
+            let config = app.config().tauri.windows.iter().find(|w| w.label == "main").cloned();
+            WindowBuilder::from_config(app, config.unwrap_or_default()).build()
+        }
     }
 }
 

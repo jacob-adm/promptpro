@@ -1,6 +1,6 @@
 # Export and import
 
-Both buttons are in **Settings**, under **Your data**. Click **Export prompts…** and pick a file to save every prompt. Click **Import prompts…** and pick that file to load them back, on this computer or another one (W-11). The [command line](command-line.md#move-or-back-up-your-library) reads and writes the same file.
+Both buttons are in **Settings**, under **Your data**. Click **Export prompts…** and pick a file to save every prompt. Click **Import prompts…** and pick that file to load them back, on this computer or another one (W-11). The [command line](command-line.md#move-or-back-up-your-library) reads and writes the same file. Without the desktop app, the browser extension [exports the prompts kept in the browser](browser-extension.md#without-the-desktop-app) to a file you can import here.
 
 The file holds your prompts and your contexts. For each prompt it keeps the text, category, context, favorite mark, and when the prompt was created, last edited and last used. It does not hold version history, libraries, A/B tests, the Inbox, the clip queue, hotkeys or settings. For a copy of the whole database, use **Back up now** in **Settings** (W-63).
 

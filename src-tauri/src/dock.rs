@@ -91,7 +91,7 @@ mod macos {
     use cocoa::base::{id, nil};
     use cocoa::foundation::NSString;
     use objc::declare::ClassDecl;
-    use objc::runtime::{class_addMethod, Class, Object, Sel, BOOL, NO};
+    use objc::runtime::{class_addMethod, Class, Object, Sel, BOOL, NO, YES};
     use objc::{class, msg_send, sel, sel_impl};
     use std::sync::OnceLock;
 
@@ -127,6 +127,17 @@ mod macos {
         }
     }
 
+    /// A click on the Dock icon. AppKit brings back a minimised window, but not one that was closed or never shown.
+    extern "C" fn application_should_handle_reopen(_this: &Object, _cmd: Sel, _sender: id, _visible: BOOL) -> BOOL {
+        match APP.get() {
+            Some(app) if !app.get_window("main").is_some_and(|w| w.is_visible().unwrap_or(false) || w.is_minimized().unwrap_or(false)) => {
+                tray::open_main(app);
+                NO
+            }
+            _ => YES,
+        }
+    }
+
     pub fn install(app: AppHandle) -> Result<(), String> {
         APP.set(app).map_err(|_| "Dock menu already installed".to_string())?;
         unsafe {
@@ -150,6 +161,17 @@ mod macos {
             );
             if added == NO {
                 return Err("app delegate already has a Dock menu".into());
+            }
+            let imp: extern "C" fn(&Object, Sel, id, BOOL) -> BOOL = application_should_handle_reopen;
+            let types = format!("{0}@:@{0}\0", if cfg!(target_arch = "aarch64") { "B" } else { "c" }); // BOOL's code
+            let added: BOOL = class_addMethod(
+                delegate_class,
+                sel!(applicationShouldHandleReopen:hasVisibleWindows:),
+                std::mem::transmute::<extern "C" fn(&Object, Sel, id, BOOL) -> BOOL, objc::runtime::Imp>(imp),
+                types.as_ptr().cast(),
+            );
+            if added == NO {
+                return Err("app delegate already handles a click on the Dock icon".into());
             }
         }
         Ok(())

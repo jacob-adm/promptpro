@@ -132,13 +132,28 @@ function inTurn(work) {
   return turn;
 }
 
+// Sends one change to the library. A favourite is a wanted value, but the helper can only flip it, so it is sent only
+// where the library differs: it may be there already, as after importing this browser's export.
+async function sendChange(change) {
+  if (change.type === 'toggle_favorite') {
+    let wanted = change.is_favorite;
+    if (wanted === undefined) { // kept by 1.1.19 or older: the browser's copy shows what was wanted
+      const { prompts = [] } = await chrome.storage.local.get(['prompts']);
+      wanted = prompts.find(p => p.id === change.id)?.is_favorite;
+    }
+    const there = (await sendNative({ type: 'get_prompt', id: change.id }))?.data;
+    if (there && wanted !== undefined && !!there.is_favorite === !!wanted) return { status: 'ok' };
+  }
+  return sendNative(change);
+}
+
 // Sends the changes made while the library could not be reached, oldest first. Returns whether none are left.
 // A refused save is kept, so its text is not lost; a refused favourite or delete is dropped.
 async function sendWaitingChanges() {
   const { waitingChanges = [] } = await chrome.storage.local.get(['waitingChanges']);
   while (waitingChanges.length > 0) {
     try {
-      const resp = await sendNative(waitingChanges[0]);
+      const resp = await sendChange(waitingChanges[0]);
       if (resp?.status !== 'ok' && waitingChanges[0].type === 'save_prompt') return false;
     } catch {
       return false;
@@ -149,7 +164,7 @@ async function sendWaitingChanges() {
   return true;
 }
 
-// Keeps a change for later. Only what the library needs is kept: the last save of a prompt, not every one.
+// Keeps a change for later. Only what the library needs is kept: the last save or favourite of a prompt, not every one.
 async function keepChange(change) {
   let { waitingChanges = [] } = await chrome.storage.local.get(['waitingChanges']);
   const same = waitingChanges.findIndex(c => c.id === change.id && c.type === change.type);
@@ -157,8 +172,6 @@ async function keepChange(change) {
     waitingChanges = [...waitingChanges.filter(c => c.id !== change.id), change];
   } else if (same === -1) {
     waitingChanges.push(change);
-  } else if (change.type === 'toggle_favorite') {
-    waitingChanges.splice(same, 1); // twice is no change
   } else {
     waitingChanges[same] = change;
   }
@@ -169,7 +182,7 @@ async function keepChange(change) {
 async function changeLibrary(change) {
   if (await sendWaitingChanges()) {
     try {
-      const resp = await sendNative(change);
+      const resp = await sendChange(change);
       if (resp?.status === 'ok') return { success: true, isNative: true, data: resp.data };
       if (change.type !== 'save_prompt') return { success: false, error: 'The PromptPro library refused the change' };
     } catch {
@@ -212,10 +225,11 @@ async function savePrompt(change, { is_favorite, variables } = {}) {
   if (!isNative) {
     const before = prompts[existing] || { id, category: 'General', is_favorite: false, variables: variables || [] };
     // Saving is not using: the prompt keeps the time it was last used, and a new one has none.
-    prompt = { ...before, text, category: category || before.category, last_used: before.last_used ?? null };
+    const now = new Date().toISOString();
+    prompt = { ...before, text, category: category || before.category, last_used: before.last_used ?? null, created_at: before.created_at ?? now, updated_at: now };
   }
   if (is_favorite !== undefined && !!is_favorite !== !!prompt.is_favorite) {
-    const { success } = await changeLibrary({ type: 'toggle_favorite', id });
+    const { success } = await changeLibrary({ type: 'toggle_favorite', id, is_favorite: !!is_favorite });
     if (success) prompt = { ...prompt, is_favorite: !!is_favorite };
   }
   if (!isNative) {
@@ -610,14 +624,16 @@ async function onContextMenuClicked(info, tab) {
       return;
     }
 
-    // Security Hardline: nothing selected on a password manager, bank or sign-in site is saved
+    // Security Hardline: nothing selected on a password manager, bank or sign-in site, or on a site the person blocked, is saved
     const { custom_ignored_domains } = await chrome.storage.local.get(['custom_ignored_domains']);
     if (domain && isIgnoredDomain(domain, custom_ignored_domains || [])) {
       if (tab?.id) {
         await ensureContentScript(tab.id);
         chrome.tabs.sendMessage(tab.id, {
           action: 'SHOW_TOAST',
-          message: `Selection not saved: PromptPro saves nothing from ${domain}, a password manager, bank or sign-in site.`
+          message: isIgnoredDomain(domain)
+            ? `Selection not saved: PromptPro saves nothing from ${domain}, a password manager, bank or sign-in site.`
+            : `Selection not saved: ${domain} is on your list of blocked sites in PromptPro.`
         }).catch(() => {});
       }
       return;
@@ -814,10 +830,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             // Local resolution fallback
           }
 
-          // Text from outside the prompt (clips, the selection, the page) is quoted, as in the app: the characters codes
+          // Text from outside the prompt (clips, the selection, the page, answers to blanks) is quoted, as in the app: the characters codes
           // are made of are swapped for code points that are never characters, so a code inside it is not one.
           const QUOTES = { '[': '\uFDD0', ']': '\uFDD1', '{': '\uFDD2', '}': '\uFDD3' };
           const quote = (outside) => String(outside).replace(/[[\]{}]/g, c => QUOTES[c]);
+          // A stand-in already in the text would count as the prompt's own bracket. None is ever a real character.
+          const quoteOutside = (outside) => quote(String(outside).replace(/[\uFDD0-\uFDDB]/g, ''));
           const unquote = (filled) => filled.replace(/[\uFDD0-\uFDD3]/g, c => '[]{}'[c.charCodeAt(0) - 0xFDD0]);
           // Finds `text` as written, quoted or not.
           const findQuoted = (text, flags) => new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, c => (QUOTES[c] ? `[\\${c}${QUOTES[c]}]` : `\\${c}`)), flags);
@@ -831,9 +849,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             return quote(applyFilterJs(unquote(setApart(text)), parts.join(':')))
               .replace(/[\uFDD6-\uFDD9]/g, c => '[]{}'[c.charCodeAt(0) - 0xFDD6]);
           };
-          clipQueue = clipQueue.map(quote);
-          [pageUrl, pageTitle, activeDomain] = [pageUrl, pageTitle, activeDomain].map(quote);
-          const selection = quote(message.selection || '');
+          clipQueue = clipQueue.map(quoteOutside);
+          [pageUrl, pageTitle, activeDomain] = [pageUrl, pageTitle, activeDomain].map(quoteOutside);
+          const selection = quoteOutside(message.selection || '');
 
           let resolved = message.text || '';
           let autoSubmit = false;
@@ -1175,11 +1193,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
           resolved = resolved.replace(/\[CLIPBOARD\]|{{clipboard}}/gi, () => rawClipboard);
 
-          const vars = message.variables || {};
+          const vars = Object.fromEntries(Object.entries(message.variables || {}).map(([k, v]) => [k, v == null ? v : quoteOutside(v)]));
           for (const [k, v] of Object.entries(vars)) {
             const reg = new RegExp(`{{${k}(?:\\s*\\|\\s*([^}]+))?}}|\\[PROMPT:${k}\\]`, 'gi');
             resolved = resolved.replace(reg, (match, filter) => {
-              return filter ? applyFilterJs(v, filter) : v;
+              return filter ? filterQuoted(v, filter) : v;
             });
           }
 
@@ -1287,9 +1305,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         }
 
         case 'TOGGLE_FAVORITE': {
-          const change = { type: 'toggle_favorite', id: message.id };
-          sendResponse(await inTurn(() => changePrompt(change, prompts =>
-            prompts.map(p => (p.id === message.id ? { ...p, is_favorite: !p.is_favorite } : p)))));
+          sendResponse(await inTurn(async () => {
+            const { prompts = [] } = await chrome.storage.local.get(['prompts']);
+            const is_favorite = !prompts.find(p => p.id === message.id)?.is_favorite;
+            return changePrompt({ type: 'toggle_favorite', id: message.id, is_favorite }, kept =>
+              kept.map(p => (p.id === message.id ? { ...p, is_favorite } : p)));
+          }));
           break;
         }
 

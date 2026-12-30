@@ -390,6 +390,8 @@
   }
 
   function updateStatusBadge(connected) {
+    // With the app, its own export is the complete one: it also holds the contexts.
+    document.getElementById('btn-export').hidden = connected;
     if (!daemonStatus) return;
     daemonStatus.className = 'status-badge ' + (connected ? 'connected' : 'fallback');
     const label = daemonStatus.querySelector('.status-label');
@@ -862,6 +864,12 @@
   // Shown instead of inserting a prompt whose file or send directives have not been allowed in the app.
   const NEEDS_PERMISSION = 'This prompt reads or writes files or sends by itself. Use it once from the PromptPro Command Deck to allow it.';
 
+  // Text from outside the prompt (clips, the selection, the page, answers to blanks) is quoted, as in the app: the characters codes
+  // are made of are swapped for code points that are never characters, so a code inside it is not one.
+  const QUOTES = { '[': '\uFDD0', ']': '\uFDD1', '{': '\uFDD2', '}': '\uFDD3' };
+  const quote = (outside) => String(outside).replace(/[[\]{}]/g, c => QUOTES[c]);
+  const unquote = (filled) => filled.replace(/[\uFDD0-\uFDD3]/g, c => '[]{}'[c.charCodeAt(0) - 0xFDD0]);
+
   // Resolve template with auto-variables
   async function resolveTemplateDirect(text, variables = {}) {
     try {
@@ -882,11 +890,6 @@
     }
 
     // Fallback local resolution
-    // Text from outside the prompt (clips, the selection, the page) is quoted, as in the app: the characters codes
-    // are made of are swapped for code points that are never characters, so a code inside it is not one.
-    const QUOTES = { '[': '\uFDD0', ']': '\uFDD1', '{': '\uFDD2', '}': '\uFDD3' };
-    const quote = (outside) => String(outside).replace(/[[\]{}]/g, c => QUOTES[c]);
-    const unquote = (filled) => filled.replace(/[\uFDD0-\uFDD3]/g, c => '[]{}'[c.charCodeAt(0) - 0xFDD0]);
     // Finds `text` as written, quoted or not.
     const findQuoted = (text, flags) => new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, c => (QUOTES[c] ? `[\\${c}${QUOTES[c]}]` : `\\${c}`)), flags);
 
@@ -982,12 +985,13 @@
     out = out.replace(/\[CLIPBOARD\]|{{clipboard}}/gi, () => rawClipboard);
 
     for (const [k, v] of Object.entries(variables)) {
-      out = out.replace(new RegExp(`{{${k}}}|\\[PROMPT:${k}\\]`, 'gi'), v);
+      out = out.replace(new RegExp(`{{${k}}}|\\[PROMPT:${k}\\]`, 'gi'), () => quote(v));
     }
     for (const spec of extractVariableSpecs(text)) {
-      const val = variables[spec.name] ?? spec.defaultValue;
+      const answer = variables[spec.name];
+      const val = answer != null ? quote(answer) : spec.defaultValue;
       if (val !== undefined && val !== null) {
-        out = out.replace(`[${spec.raw}]`, val);
+        out = out.replace(`[${spec.raw}]`, () => val);
       }
     }
     return { resolved: unquote(out), autoSubmit };
@@ -1239,18 +1243,18 @@
     let preview = text;
     for (const [k, v] of Object.entries(varValues)) {
       if (v) {
-        preview = preview.replace(new RegExp(`{{${k}}}|\\[PROMPT:${k}\\]`, 'gi'), v);
+        preview = preview.replace(new RegExp(`{{${k}}}|\\[PROMPT:${k}\\]`, 'gi'), () => quote(v));
       }
     }
     for (const spec of extractVariableSpecs(text)) {
-      const val = varValues[spec.name] ?? spec.defaultValue;
+      const val = varValues[spec.name] != null ? quote(varValues[spec.name]) : spec.defaultValue;
       if (val) {
-        preview = preview.replace(`[${spec.raw}]`, val);
+        preview = preview.replace(`[${spec.raw}]`, () => val);
       }
     }
     preview = preview.replace(/\[AUTOSUBMIT\]/gi, '⚡[Auto-Submit]');
     preview = preview.replace(/\[ENTER\]/gi, '\n');
-    variableLivePreview.textContent = preview;
+    variableLivePreview.textContent = unquote(preview);
   }
 
   function closeVariableModal() {
@@ -1430,6 +1434,20 @@
     } catch {
       showToast('Failed to delete prompt', 'error');
     }
+  }
+
+  // Export every prompt, not only the ones the search or the category shows.
+  async function exportPrompts() {
+    const resp = await askForPrompts();
+    if (!resp?.success) { showToast('Failed to export the prompts', 'error'); return; }
+    const at = new Date();
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(new Blob([PromptProExport.text(resp.prompts, at)], { type: 'application/json' }));
+    link.download = PromptProExport.name(at);
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 60000); // the browser may still be asking where to save it
+    const n = resp.prompts.length;
+    showToast(`Exporting ${n} ${n === 1 ? 'prompt' : 'prompts'}`, 'success');
   }
 
   // Default Seed Clips for Instant Ambient Stream Delight
@@ -2301,6 +2319,7 @@
     });
   }
 
+  document.getElementById('btn-export').addEventListener('click', exportPrompts);
   document.getElementById('btn-blocked-sites').addEventListener('click', openSitesModal);
   document.getElementById('sites-modal-close').addEventListener('click', closeSitesModal);
   document.getElementById('sites-form').addEventListener('submit', e => { e.preventDefault(); addSite(); });
