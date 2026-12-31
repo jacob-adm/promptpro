@@ -50,8 +50,11 @@ public static class Win {
     }
     return s.ToString();
   }
-  // Clicks the window's title bar, as a person does to go to it.
+  [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int t, uint flags);
+  // Clicks the window's title bar, as a person does to go to it. First puts it above the others without making it the
+  // active one (topmost, no size, no move, no activate): PromptPro's window covers this small screen.
   public static void ClickTitle(IntPtr h) {
+    SetWindowPos(h, (IntPtr)(-1), 0, 0, 0, 0, 0x13); System.Threading.Thread.Sleep(100);
     Rect r; GetWindowRect(h, out r); SetCursorPos(r.L + 200, r.T + 15); System.Threading.Thread.Sleep(50);
     mouse_event(2, 0, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(30); mouse_event(4, 0, 0, 0, UIntPtr.Zero);
   }
