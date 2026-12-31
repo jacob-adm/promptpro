@@ -111,14 +111,12 @@ fn on_deck_event(window: &tauri::Window, event: &tauri::WindowEvent) {
             }
         }
         // Clicking into another app or window puts the Deck away, as Escape does. Only the Deck
-        // hides: the person may have clicked into PromptPro's own main window.
-        tauri::WindowEvent::Focused(false) => {
-            let window = window.clone();
-            crate::focus::when_left(&window.clone(), move || {
-                if window.is_visible().unwrap_or(false) {
-                    let _ = window.hide();
-                }
-            });
+        // hides: the person may have clicked into PromptPro's own main window. Windows also reports this when the
+        // Deck's own page takes the keyboard, so there `focus::hide_when_left` watches instead.
+        tauri::WindowEvent::Focused(false) if !cfg!(windows) => {
+            if window.is_visible().unwrap_or(false) {
+                let _ = window.hide();
+            }
         }
         _ => {}
     }
@@ -201,6 +199,8 @@ fn show_deck_onto(app: &AppHandle, fill: Option<FillRequest>) -> tauri::Result<(
     }
     window.show()?;
     crate::focus::take(&window)?;
+    #[cfg(windows)]
+    crate::focus::hide_when_left(&window)?;
     window.emit("deck://opened", ())?;
     Ok(())
 }
@@ -754,6 +754,8 @@ fn reshow_on_error(app: &AppHandle, outcome: Result<(), String>) -> Result<(), S
         if let Some(w) = app.get_window(DECK_LABEL) {
             let _ = w.show();
             let _ = crate::focus::take(&w);
+            #[cfg(windows)]
+            let _ = crate::focus::hide_when_left(&w);
         }
     }
     outcome

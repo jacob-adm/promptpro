@@ -74,6 +74,7 @@ $deck = 'PromptPro Command Deck'
 $text = "Windows trial: caf$([char]0xE9) $([char]0x2192) 42"
 # Opens the Deck over the program in front, finds the prompt and inserts it. Shift+Enter types instead of pasting.
 function Insert([switch]$Type) {
+  if ([Win]::Find($deck) -ne [IntPtr]::Zero) { throw 'the Command Deck was still open from before' }
   $before = [Win]::GetForegroundWindow()
   [Win]::Chord(0x11, 0x10, 0x20)
   WaitFor { [Win]::Find($deck) -ne [IntPtr]::Zero } 'the Command Deck after its hotkey' | Out-Null

@@ -51,27 +51,33 @@ pub fn take(window: &Window) -> tauri::Result<()> {
     })
 }
 
-/// Runs `then` when the person has really left `window`, which just reported that it lost the keyboard.
-#[cfg(not(windows))]
-pub fn when_left(_window: &Window, then: impl FnOnce() + Send + 'static) {
-    then()
-}
-
-/// On Windows a window also reports that when the web page inside it takes the keyboard, which happens each time the
-/// Deck opens. So wait until the change is over, and run `then` only if another window is in front.
+/// Hides `window` once another window comes to the front. Windows sends no dependable event for that: a window reports
+/// that it lost the keyboard when the web page inside it takes it, and may report nothing when the person goes to
+/// another program. So look at the window in front, ten times a second, for as long as `window` is shown.
 #[cfg(windows)]
-pub fn when_left(window: &Window, then: impl FnOnce() + Send + 'static) {
+pub fn hide_when_left(window: &Window) -> tauri::Result<()> {
     #[link(name = "user32")]
     extern "system" {
         fn GetForegroundWindow() -> isize;
     }
-    let Ok(own) = window.hwnd() else { return then() };
-    let own = own.0;
+    let own = window.hwnd()?.0;
+    let window = window.clone();
     std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(100));
-        // SAFETY: takes no arguments and only returns a handle, 0 when no window is in front.
-        if unsafe { GetForegroundWindow() } != own {
-            then()
+        let mut was_in_front = false;
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            if !window.is_visible().unwrap_or(false) {
+                return; // put away already
+            }
+            // SAFETY: takes no arguments and only returns a handle, 0 while no window is in front.
+            let front = unsafe { GetForegroundWindow() };
+            if front == own {
+                was_in_front = true;
+            } else if was_in_front && front != 0 {
+                let _ = window.hide();
+                return;
+            }
         }
     });
+    Ok(())
 }
