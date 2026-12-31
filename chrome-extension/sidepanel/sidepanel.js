@@ -2216,6 +2216,11 @@
       };
     });
 
+    // The page's tooltips name the Mac's key; elsewhere it is Ctrl.
+    if (!/Mac/.test(navigator.platform)) {
+      document.querySelectorAll('[title*="(Cmd+"]').forEach(el => { el.title = el.title.replace('(Cmd+', '(Ctrl+'); });
+    }
+
     // Global Keyboards
     window.addEventListener('keydown', (e) => {
       // Cmd/Ctrl + K for Command Deck Omnibar

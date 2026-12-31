@@ -1,6 +1,6 @@
 // Drives Chromium with the PromptPro extension over the DevTools protocol, for the Linux end-to-end tests
-// (tests/e2e-app) and the macOS checks (tests/macos). Clicks and keys are real input events; the
-// clipboard is the system one (xclip on Linux, pbcopy and pbpaste on macOS).
+// (tests/e2e-app), the macOS checks (tests/macos) and the Windows trial (tests/windows). Clicks and keys are real
+// input events; the clipboard is the system one (xclip on Linux, pbcopy and pbpaste on macOS, PowerShell on Windows).
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { spawn, spawnSync } from 'node:child_process'
@@ -9,13 +9,20 @@ import { resolve } from 'node:path'
 
 export const EXTENSION_ID = readFileSync('src-tauri/src/native_host.rs', 'utf8').match(/EXTENSION_ID: &str = "([a-p]{32})"/)[1]
 const mac = process.platform === 'darwin'
+const windows = process.platform === 'win32'
+const powershell = (script, input) => spawnSync('powershell.exe', ['-NoProfile', '-Command', script], { encoding: 'utf8', input }).stdout
 
 export function readClipboard() {
+  if (windows) return powershell('[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); [Console]::Out.Write((Get-Clipboard -Raw))')
   return mac ? spawnSync('pbpaste', { encoding: 'utf8' }).stdout
     : spawnSync('xclip', ['-o', '-selection', 'clipboard'], { encoding: 'utf8' }).stdout
 }
 
 export function writeClipboard(text) {
+  if (windows) {
+    powershell('[Console]::InputEncoding = [Text.UTF8Encoding]::new($false); Set-Clipboard ([Console]::In.ReadToEnd())', text)
+    return
+  }
   // xclip keeps serving the selection from a background child, so don't wait on its output pipes.
   if (mac) spawnSync('pbcopy', { input: text })
   else spawnSync('xclip', ['-i', '-selection', 'clipboard'], { input: text, stdio: ['pipe', 'ignore', 'ignore'] })

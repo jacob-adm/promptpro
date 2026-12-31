@@ -1,4 +1,5 @@
-# A trial, not a release: does PromptPro install, start and insert text on a real Windows desktop?
+# A trial, not a release: does PromptPro install, start and insert text on a real Windows desktop, and does its
+# browser extension work with it in Chrome and Edge?
 # It runs only on the branch windows-trial and keeps screenshots and a result list, never the installer.
 name: Windows trial
 
@@ -41,6 +42,13 @@ jobs:
       - name: Install, start and insert
         shell: pwsh
         run: ./tests/windows/trial.ps1
+      # Also after a failed trial: the two say different things.
+      - name: The browser extension with the installed app
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          set -o pipefail
+          node --test --test-concurrency=1 --test-reporter=spec tests/windows/extension.windows.mjs 2>&1 | tee windows-trial/extension.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
