@@ -6,7 +6,7 @@ $ErrorActionPreference = 'Stop'
 if (-not $env:GITHUB_ACTIONS) { throw 'This script is only for a throwaway GitHub machine.' }
 $out = Join-Path (Get-Location) 'windows-trial'
 New-Item -ItemType Directory -Force $out | Out-Null
-Add-Type -AssemblyName System.Drawing, System.Windows.Forms, UIAutomationClient, UIAutomationTypes
+Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 Add-Type @'
 using System; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Text;
 public static class Win {
@@ -17,6 +17,14 @@ public static class Win {
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr h, uint msg, IntPtr n, StringBuilder s);
+  // The text in Notepad's own text box (WM_GETTEXT), or null when it has none.
+  public static string EditText(IntPtr parent) {
+    var edit = FindWindowEx(parent, IntPtr.Zero, "Edit", null);
+    if (edit == IntPtr.Zero) return null;
+    var s = new StringBuilder(4096); SendMessage(edit, 0x000D, (IntPtr)4096, s); return s.ToString();
+  }
   public static string Title(IntPtr h) { var s = new StringBuilder(512); GetWindowText(h, s, 512); return s.ToString(); }
   public static IntPtr Find(string part) {
     IntPtr found = IntPtr.Zero;
@@ -71,6 +79,7 @@ function Insert([switch]$Type) {
   WaitFor { [Win]::Find($deck) -ne [IntPtr]::Zero } 'the Command Deck after its hotkey' | Out-Null
   WaitFor { [Win]::Title([Win]::GetForegroundWindow()) -eq $deck } 'the Command Deck to get the keyboard' | Out-Null
   Start-Sleep -Seconds 2
+  if ([Win]::Title([Win]::GetForegroundWindow()) -ne $deck) { throw 'the Command Deck went away before anything was typed' }
   [System.Windows.Forms.SendKeys]::SendWait('Windows trial')
   Start-Sleep -Seconds 1
   Picture 'deck'
@@ -81,13 +90,9 @@ function Insert([switch]$Type) {
 }
 function Same($got) { if ($got -cne $text) { throw "arrived: '$got'" }; "arrived exactly: '$got'" }
 function NotepadText($h) {
-  $root = [System.Windows.Automation.AutomationElement]::FromHandle($h)
-  foreach ($type in 'Document', 'Edit') {
-    $is = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::$type)
-    $e = $root.FindFirst('Descendants', $is)
-    if ($e) { return $e.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1).TrimEnd("`r", "`n") }
-  }
-  throw 'no text area in Notepad'
+  $got = [Win]::EditText($h)
+  if ($null -eq $got) { throw 'no text box in Notepad' }
+  $got
 }
 
 Step 'Install' {
@@ -122,8 +127,32 @@ Step 'Browser helper is registered' {
   if (-not (Test-Path $path)) { throw "the helper is not at $path" }
   'registered for Chrome'
 }
+# Opens the Deck for the first time after a fresh start and watches it for three seconds without touching anything.
+Start-Process notepad
+foreach ($round in 1..3) {
+  Step "The Deck stays open the first time, start $round" {
+    if ($round -gt 1) {
+      Stop-Process -Id $script:running.Id -Force; Start-Sleep -Seconds 2
+      $script:running = Start-Process $script:app -PassThru
+      WaitFor { [Win]::Find('PromptPro') -ne [IntPtr]::Zero } 'the main window' 60 | Out-Null
+      Start-Sleep -Seconds 5
+    }
+    BringForward 'Notepad' | Out-Null
+    [Win]::Chord(0x11, 0x10, 0x20)
+    $clock = [Diagnostics.Stopwatch]::StartNew(); $seen = @(); $last = ''
+    while ($clock.ElapsedMilliseconds -lt 3000) {
+      $now = "$(if ([Win]::Find($deck) -ne [IntPtr]::Zero) { 'shown' } else { 'hidden' }), in front: '$([Win]::Title([Win]::GetForegroundWindow()))'"
+      if ($now -ne $last) { $seen += "$($clock.ElapsedMilliseconds) ms $now"; $last = $now }
+      Start-Sleep -Milliseconds 10
+    }
+    $stayed = [Win]::Title([Win]::GetForegroundWindow()) -eq $deck
+    Picture "first-open-$round"
+    if ($stayed) { [Win]::Chord(0x1B); Start-Sleep -Milliseconds 500 }
+    if (-not $stayed) { throw ($seen -join '; ') }
+    $seen -join '; '
+  }
+}
 Step 'Paste into Notepad' {
-  Start-Process notepad
   $h = BringForward 'Notepad'
   Insert
   Same (NotepadText $h)
