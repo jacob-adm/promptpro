@@ -64,6 +64,17 @@ async function seed(browser, ...texts) {
   })
 }
 
+/** What the browser says when the extension cannot reach the helper, and what the helper answers without a browser. */
+async function whyNoHelper(browser, name) {
+  const worker = await browser.worker()
+  const said = await worker.value(`new Promise(r => chrome.runtime.sendNativeMessage('com.promptpro.host', { type: 'ping' }, a => r(chrome.runtime.lastError?.message ?? JSON.stringify(a))))`)
+  worker.close()
+  const manifest = manifestOf(name)
+  let direct
+  try { direct = JSON.stringify(askHelper({ type: 'ping' })) } catch (e) { direct = e.message }
+  return `the extension cannot reach the helper. ${name} says: ${said}. Asked directly: ${direct}. ${manifest}: ${readFileSync(manifest, 'utf8')}`
+}
+
 /** Runs `fn` with the extension on a new browser profile, beside the running app. */
 async function withExtension(fn, name = 'chrome') {
   const { exe } = BROWSERS[name]
@@ -72,7 +83,7 @@ async function withExtension(fn, name = 'chrome') {
   const browser = await openExtension(profile, { browser: exe, pipe: true, args: [] })
   try {
     const status = await browser.send({ action: 'CHECK_STATUS' })
-    assert.equal(status.nativeConnected, true, `the extension cannot reach the helper: ${JSON.stringify(status)}`)
+    if (!status.nativeConnected) assert.fail(await whyNoHelper(browser, name))
     await fn(browser)
   } finally {
     await browser.close()
