@@ -1,0 +1,174 @@
+# Installs the built PromptPro on this Windows desktop, starts it, and inserts a prompt into Notepad, Edge and a
+# terminal through the Command Deck, opened with its real hotkey. What arrived is read from each program, not
+# from PromptPro. Every step is reported, also after one fails; the script ends with an error if any did.
+# It installs a program and types into windows: run it only on a throwaway machine.
+$ErrorActionPreference = 'Stop'
+if (-not $env:GITHUB_ACTIONS) { throw 'This script is only for a throwaway GitHub machine.' }
+$out = Join-Path (Get-Location) 'windows-trial'
+New-Item -ItemType Directory -Force $out | Out-Null
+Add-Type -AssemblyName System.Drawing, System.Windows.Forms, UIAutomationClient, UIAutomationTypes
+Add-Type @'
+using System; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Text;
+public static class Win {
+  delegate bool EnumProc(IntPtr h, IntPtr p);
+  [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f, IntPtr p);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+  public static string Title(IntPtr h) { var s = new StringBuilder(512); GetWindowText(h, s, 512); return s.ToString(); }
+  public static IntPtr Find(string part) {
+    IntPtr found = IntPtr.Zero;
+    EnumWindows((h, p) => { if (IsWindowVisible(h) && Title(h).Contains(part)) { found = h; return false; } return true; }, IntPtr.Zero);
+    return found;
+  }
+  // Presses the keys in order and lets them go in reverse, as a person does with a shortcut.
+  public static void Chord(params byte[] keys) {
+    foreach (var k in keys) { keybd_event(k, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(30); }
+    Array.Reverse(keys);
+    foreach (var k in keys) { keybd_event(k, 0, 2, UIntPtr.Zero); System.Threading.Thread.Sleep(30); }
+  }
+}
+'@
+$results = [System.Collections.Generic.List[object]]::new()
+$shot = 0
+function Picture($name) {
+  $script:shot++
+  $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
+  $bmp = [System.Drawing.Bitmap]::new($b.Width, $b.Height)
+  $g = [System.Drawing.Graphics]::FromImage($bmp)
+  $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+  $bmp.Save((Join-Path $out ('{0:d2}-{1}.png' -f $script:shot, $name)))
+  $g.Dispose(); $bmp.Dispose()
+}
+function WaitFor([scriptblock]$check, $what, $seconds = 20) {
+  $end = (Get-Date).AddSeconds($seconds)
+  while ((Get-Date) -lt $end) { $v = & $check; if ($v) { return $v }; Start-Sleep -Milliseconds 200 }
+  throw "timed out waiting for $what; in front: '$([Win]::Title([Win]::GetForegroundWindow()))'"
+}
+function Step($name, [scriptblock]$body) {
+  try { $note = & $body; $ok = $true } catch { $note = $_.Exception.Message; $ok = $false }
+  $results.Add([pscustomobject]@{ Step = $name; Result = if ($ok) { 'passed' } else { 'FAILED' }; Note = "$note" })
+  Write-Host "$(if ($ok) { 'passed' } else { 'FAILED' })  $name  $note"
+  try { Picture ($name -replace '[^A-Za-z0-9]+', '-') } catch { Write-Host "no screenshot: $($_.Exception.Message)" }
+}
+function BringForward($part) {
+  $h = WaitFor { $h = [Win]::Find($part); if ($h -ne [IntPtr]::Zero) { $h } } "a window named $part" 40
+  # Windows lets a program change the window in front only after a key press. Not when it is there already: Alt would open its menu.
+  WaitFor {
+    if ([Win]::GetForegroundWindow() -ne $h) { [Win]::Chord(0x12); [void][Win]::SetForegroundWindow($h); Start-Sleep -Milliseconds 300 }
+    [Win]::GetForegroundWindow() -eq $h
+  } "$part to come to the front" | Out-Null
+  return $h
+}
+$deck = 'PromptPro Command Deck'
+$text = "Windows trial: caf$([char]0xE9) $([char]0x2192) 42"
+# Opens the Deck over the program in front, finds the prompt and inserts it. Shift+Enter types instead of pasting.
+function Insert([switch]$Type) {
+  $before = [Win]::GetForegroundWindow()
+  [Win]::Chord(0x11, 0x10, 0x20)
+  WaitFor { [Win]::Find($deck) -ne [IntPtr]::Zero } 'the Command Deck after its hotkey' | Out-Null
+  WaitFor { [Win]::Title([Win]::GetForegroundWindow()) -eq $deck } 'the Command Deck to get the keyboard' | Out-Null
+  Start-Sleep -Seconds 2
+  [System.Windows.Forms.SendKeys]::SendWait('Windows trial')
+  Start-Sleep -Seconds 1
+  Picture 'deck'
+  if ($Type) { [Win]::Chord(0x10, 0x0D) } else { [Win]::Chord(0x0D) }
+  WaitFor { [Win]::Find($deck) -eq [IntPtr]::Zero } 'the Command Deck to close' | Out-Null
+  WaitFor { [Win]::GetForegroundWindow() -eq $before } 'the program to come back to the front' 5 | Out-Null
+  Start-Sleep -Seconds 2
+}
+function Same($got) { if ($got -cne $text) { throw "arrived: '$got'" }; "arrived exactly: '$got'" }
+function NotepadText($h) {
+  $root = [System.Windows.Automation.AutomationElement]::FromHandle($h)
+  foreach ($type in 'Document', 'Edit') {
+    $is = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::$type)
+    $e = $root.FindFirst('Descendants', $is)
+    if ($e) { return $e.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1).TrimEnd("`r", "`n") }
+  }
+  throw 'no text area in Notepad'
+}
+
+Step 'Install' {
+  $setup = (Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe | Sort-Object LastWriteTime | Select-Object -Last 1).FullName
+  $p = Start-Process $setup -ArgumentList '/S' -Wait -PassThru
+  if ($p.ExitCode -ne 0) { throw "the installer ended with $($p.ExitCode)" }
+  $script:app = (Get-ChildItem "$env:LOCALAPPDATA\PromptPro", "$env:ProgramFiles\PromptPro" -Filter 'PromptPro.exe' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1).FullName
+  if (-not $script:app) { throw 'PromptPro.exe was not installed' }
+  (Get-ChildItem (Split-Path $script:app) -Filter *.exe).Name -join ', '
+}
+$library = "$env:APPDATA\com.promptpro.dev\promptpro.db"
+Step 'Start' {
+  $script:running = Start-Process $script:app -PassThru
+  WaitFor { Test-Path $library } 'the library' 60 | Out-Null
+  WaitFor { [Win]::Find('PromptPro') -ne [IntPtr]::Zero } 'the main window' 60 | Out-Null
+  Start-Sleep -Seconds 5
+  if ($script:running.HasExited) { throw "PromptPro ended with $($script:running.ExitCode)" }
+  'it runs and shows its window'
+}
+Step 'Command line adds the prompt' {
+  $file = Join-Path $env:RUNNER_TEMP 'prompt.txt'
+  [IO.File]::WriteAllText($file, $text)
+  $cli = Join-Path (Split-Path $script:app) 'promptpro-cli.exe'
+  $said = & $cli add $file 2>&1
+  if ($LASTEXITCODE -ne 0) { throw "$said" }
+  (& $cli --version) -join ' '
+}
+Step 'Browser helper is registered' {
+  $key = 'HKCU:\Software\Google\Chrome\NativeMessagingHosts\com.promptpro.host'
+  $manifest = (Get-Item $key).GetValue('')
+  $path = (Get-Content $manifest -Raw | ConvertFrom-Json).path
+  if (-not (Test-Path $path)) { throw "the helper is not at $path" }
+  'registered for Chrome'
+}
+Step 'Paste into Notepad' {
+  Start-Process notepad
+  $h = BringForward 'Notepad'
+  Insert
+  Same (NotepadText $h)
+}
+Step 'Type into Notepad' {
+  Get-Process notepad | Stop-Process -Force; Start-Sleep -Seconds 1
+  Start-Process notepad
+  $h = BringForward 'Notepad'
+  Insert -Type
+  Same (NotepadText $h)
+}
+Step 'Paste into Edge' {
+  $page = Join-Path $env:RUNNER_TEMP 'box.html'
+  [IO.File]::WriteAllText($page, '<!doctype html><meta charset="utf-8"><title>box:</title><textarea id="t" autofocus rows="8" cols="60"></textarea><script>t.oninput = () => { document.title = "box:" + t.value + ":end" }; t.focus()</script>')
+  $edge = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe').'(default)'
+  Start-Process $edge -ArgumentList '--no-first-run', "--user-data-dir=$env:RUNNER_TEMP\edge", ('file:///' + $page.Replace('\', '/'))
+  $h = BringForward 'box:'
+  Start-Sleep -Seconds 3
+  Insert
+  $title = [Win]::Title($h)
+  if ($title -notmatch '(?s)^box:(.*):end') { throw "nothing arrived; the window is named '$title'" }
+  Same $Matches[1]
+}
+Step 'Paste into a terminal' {
+  $got = Join-Path $env:RUNNER_TEMP 'terminal.txt'
+  $code = "`$Host.UI.RawUI.WindowTitle = 'trial terminal'; `$x = Read-Host 'text'; [IO.File]::WriteAllText('$got', `$x)"
+  Start-Process conhost.exe -ArgumentList 'powershell.exe', '-NoProfile', '-EncodedCommand', ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code)))
+  BringForward 'trial terminal' | Out-Null
+  Start-Sleep -Seconds 1
+  Insert
+  Picture 'terminal-before-enter'
+  if (Test-Path $got) { throw 'the terminal got an Enter that nobody pressed' }
+  [Win]::Chord(0x0D)
+  WaitFor { Test-Path $got } 'the terminal to take the line' | Out-Null
+  Start-Sleep -Milliseconds 500
+  Same ([IO.File]::ReadAllText($got))
+}
+Step 'Still running' {
+  if ($script:running.HasExited) { throw "PromptPro ended with $($script:running.ExitCode)" }
+  'PromptPro is still running'
+}
+
+$windows = (Get-CimInstance Win32_OperatingSystem).Caption
+$table = @("PromptPro $((Get-Content package.json -Raw | ConvertFrom-Json).version) on $windows", '', '| Step | Result | Note |', '| --- | --- | --- |') +
+  ($results | ForEach-Object { "| $($_.Step) | $($_.Result) | $($_.Note -replace '\|', '/' -replace '\r?\n', ' ') |" })
+$table | Set-Content (Join-Path $out 'result.md') -Encoding utf8
+$table | Add-Content $env:GITHUB_STEP_SUMMARY -Encoding utf8
+if ($results | Where-Object Result -eq 'FAILED') { exit 1 }

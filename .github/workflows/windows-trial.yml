@@ -1,0 +1,38 @@
+# A trial, not a release: does PromptPro install, start and insert text on a real Windows desktop?
+# It runs only on the branch windows-trial and keeps screenshots and a result list, never the installer.
+name: Windows trial
+
+on:
+  push:
+    branches: [windows-trial]
+
+permissions:
+  contents: read
+
+jobs:
+  trial:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            src-tauri/target
+          key: windows-trial-${{ hashFiles('src-tauri/Cargo.lock') }}
+      - run: npm ci
+      - name: Build the unsigned installer
+        run: npx tauri build --bundles nsis
+      - name: Install, start and insert
+        shell: pwsh
+        run: ./tests/windows/trial.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-trial
+          path: windows-trial/
