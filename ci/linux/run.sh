@@ -24,8 +24,9 @@ docker run --rm --memory=6g --memory-swap=6g -e CARGO_BUILD_JOBS=4 -e CARGO_PROF
     step npm ci;            npm ci --no-audit --no-fund --loglevel=error >/dev/null
     step lint;              npm run lint
     step tsc;               npx tsc --noEmit
-    # Fails on a high or critical advisory in what ships (npm production dependencies) or any RustSec vulnerability.
-    step dependency audit;  npm audit --audit-level=high && (cd src-tauri && cargo audit -q)
+    # Fails on a high or critical advisory in any npm package, development tools included, or any RustSec
+    # vulnerability. Two commands, not joined with &&: a failure on the left of && does not stop the script.
+    step dependency audit;  npm audit --audit-level=high; (cd src-tauri && cargo audit -q)
     # At most two jobs: linking the app, the helper, the CLI and their tests in parallel ran out of memory in
     # the 7.7 GB Docker has here (the linker was killed), with four jobs too.
     step cargo test;        (cd src-tauri && cargo test -j 2 2>&1 | grep -E "^test result|FAILED|panicked|^error")

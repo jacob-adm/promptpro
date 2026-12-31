@@ -195,6 +195,25 @@ mod tests {
     }
 
     #[test]
+    fn backups_made_by_hand_and_daily_ones_never_push_each_other_out() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = db_at(tmp.path(), "live.db");
+        let backups = tmp.path().join("backups");
+        let day = |d: u32| NaiveDate::from_ymd_opt(2026, 11, d).unwrap();
+        for d in 1..=3 {
+            daily_backup(&db, &backups, day(d), 3).unwrap();
+        }
+        for time in ["080000", "090000", "100000", "110000"] {
+            std::fs::write(backups.join(format!("promptpro-2026-11-04-{time}.db")), "made by hand").unwrap();
+        }
+        backup_now_in(&db, &backups, 3).unwrap();
+        let count = |len: usize| list_backup_files(&backups).iter().filter(|p| p.file_stem().unwrap().len() == "promptpro-".len() + len).count();
+        assert_eq!((count(10), count(17)), (3, 3), "daily, by hand");
+        assert!(daily_backup(&db, &backups, day(4), 3).unwrap().is_some(), "a backup by hand does not stand in for the daily one");
+        assert_eq!((count(10), count(17)), (3, 3), "daily, by hand");
+    }
+
+    #[test]
     fn an_import_counts_the_prompts_that_will_ask_before_first_use() {
         let tmp = tempfile::tempdir().unwrap();
         let src = db_at(tmp.path(), "a.db");

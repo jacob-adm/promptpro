@@ -97,7 +97,7 @@ promptpro delete "review this"
 - **`edit --append`** puts the text on a new line at the end and keeps what is there. A prompt can grow to 1 MiB this way.
 - **`edit --if-category NAME`** changes the prompt only while it is in that category. Otherwise nothing changes, the command says where the prompt is, and it exits with status 3. Capital letters make no difference.
 - **Undo:** see [Look back and undo](#look-back-and-undo).
-- **Permission:** a prompt that reads or writes files, or presses Enter by itself, still asks in the app before it does so. The command says so when you save one.
+- **Permission:** a prompt that reads or writes files, presses Enter by itself or types its text (`[MIMIC]`) still asks in the app before it does so. The command says so when you save one.
 - Text that looks like it holds a secret is saved, with a warning on the error output, because the library is not encrypted.
 
 ### Several agents or scripts at once
@@ -192,7 +192,7 @@ promptpro inbox delete "meeting notes" # to the Inbox trash; restore brings it b
 
 ## Move or back up your library
 
-`promptpro backup` copies the library, with history, libraries, the text in the Inbox and settings, to the `backups` folder the app uses, and prints the file's path. Pictures in the Inbox are not part of a backup. A library chosen with `PROMPTPRO_DB_PATH` gets a folder of its own next to it, such as `team.db-backups` for `team.db`. `promptpro backup --list` lists the backups. As in the app, the newest 14 are kept. To go back to one, see [Restore a backup](settings.md#restore-a-backup).
+`promptpro backup` copies the library, with history, libraries, the text in the Inbox and settings, to the `backups` folder the app uses, and prints the file's path. Pictures in the Inbox are not part of a backup. A library chosen with `PROMPTPRO_DB_PATH` gets a folder of its own next to it, such as `team.db-backups` for `team.db`. `promptpro backup --list` lists the backups. As in the app, the newest 14 made by hand are kept, and the app's daily backups are not touched. To go back to one, see [Restore a backup](settings.md#restore-a-backup).
 
 An export file holds the prompts and contexts only, and can be read into another library:
 
@@ -307,7 +307,7 @@ In a settings file, use `"args": ["mcp", "--allow-write"]`. To switch it off, co
 - **An agent can undo its own edits.** `prompt_history` lists a prompt's earlier versions, and `restore_prompt` brings one back.
 - **No tool deletes a prompt**, or brings back one that you deleted.
 - **Your text is kept.** Before the server replaces a text it did not write itself, it saves that text in the prompt's [history](prompts.md#version-history) as "Before an agent changed it". Text that is only added to stays in the prompt, so it is saved when an agent later replaces it. The app does not clear these versions away, however often the agent edits.
-- **Files and Enter still ask.** If an agent writes a prompt that reads or writes files, or presses Enter by itself, the app asks you before it does so.
+- **Files and Enter still ask.** If an agent writes a prompt that reads or writes files, presses Enter by itself or types its text, the app asks you before it does so.
 - An agent can be misled by a web page or file it reads. Switch this on for agents you would trust to edit your prompts, and look through a changed prompt before you use it.
 
 An agent that can run commands on your computer can run `promptpro add`, `edit` and `delete` with or without this option.

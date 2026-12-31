@@ -4,9 +4,9 @@
 
 Keep the prompts you reuse in one library on your own computer, and put any of them into the app or web page you are working in with one shortcut.
 
-PromptPro is a desktop app for macOS and Linux, with a browser extension for Chrome, other Chromium browsers and Firefox that reads and writes the same library. Prompts, clipboard history and settings stay in a local database. There is no account, and the app opens no network connection. Prompts leave your computer only if you send them to a model elsewhere from the command line.
+PromptPro is a desktop app for macOS and Linux, with a browser extension for Chrome, other Chromium browsers and Firefox that reads and writes the same library. Prompts, clipboard history and settings stay in a local database. There is no account, and the app opens no network connection. PromptPro itself sends a prompt to another computer only when you tell its command line to, with `promptpro compare`. A prompt you insert into a web page, give to an agent or keep in a synced folder goes where that page, agent or folder sends it.
 
-Status: 1.1.21. It runs on macOS (Apple Silicon) and Linux (x86_64); there is no Windows or Intel Mac build. The macOS build is signed with a Developer ID and notarized by Apple, and the Linux files have so far been run only in containers. The [release notes](RELEASE_NOTES.md) list what was checked, on what, and every known gap.
+Status: 1.1.22. It runs on macOS (Apple Silicon) and Linux (x86_64); there is no Windows or Intel Mac build. The macOS build is signed with a Developer ID and notarized by Apple, and the Linux files have so far been run only in containers. The [release notes](RELEASE_NOTES.md) list what was checked, on what, and every known gap.
 
 ![PromptPro: the prompt library, the browser extension side panel and the command palette](docs/images/hero.png)
 

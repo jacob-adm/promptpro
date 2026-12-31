@@ -263,8 +263,10 @@
 
   // The picker is an extension page in a frame over this page. The page cannot read inside it, so
   // prompts and clipboard text never enter this page's DOM; only the text the user inserts does.
-  function showPicker() {
-    if (pickerFrame) return;
+  // `token` proves to the background script that the user opened this picker. It goes to the frame in a message only
+  // the extension's own page can receive, so the web page, which can read the frame's address, never sees it.
+  function showPicker(token) {
+    if (pickerFrame || !token) return;
     pageContext = {
       selection: window.getSelection()?.toString().trim() || '',
       page_url: window.location.href,
@@ -279,7 +281,11 @@
       position: 'fixed', top: '0', left: '0', width: '100vw', height: '100vh', border: '0',
       zIndex: '2147483647', background: 'transparent', colorScheme: 'normal'
     });
-    (document.body || document.documentElement).appendChild(frame);
+    frame.addEventListener('load', () => {
+      frame.contentWindow?.postMessage({ token }, chrome.runtime.getURL(''));
+    });
+    // Beside the body, not in it: the page's own effects and top-most widgets there cannot fade or cover the picker.
+    document.documentElement.appendChild(frame);
     pickerFrame = frame;
     frame.focus();
   }
@@ -292,13 +298,27 @@
     lastFocusedEditor?.focus?.();
   }
 
-  function togglePicker() {
+  function togglePicker(token) {
     if (pickerFrame) hidePicker();
-    else showPicker();
+    else showPicker(token);
+  }
+
+  // Whether the page still shows the picker. picker.js asks Chrome for more; this is all Firefox can tell.
+  function pickerIsShown() {
+    if (document.elementFromPoint(window.innerWidth / 2, window.innerHeight / 2) !== pickerFrame) return false;
+    return [pickerFrame, document.documentElement].every(el => {
+      const { opacity, filter, visibility, clipPath } = getComputedStyle(el);
+      return Number(opacity || 1) === 1 && (filter || 'none') === 'none' && (clipPath || 'none') === 'none' && visibility !== 'hidden';
+    });
   }
 
   function finishPicker(result) {
+    const shown = pickerIsShown();
     hidePicker();
+    if (!shown) {
+      showToast('Nothing inserted: this page hides or covers PromptPro. Use the side panel here.');
+      return;
+    }
     const resolved = String(result?.resolved || '');
     if (result?.clipboardOnly) {
       if (navigator.clipboard?.writeText) {
@@ -321,7 +341,7 @@
     if (message.action === 'PING') {
       sendResponse({ pong: true });
     } else if (message.action === 'TOGGLE_PICKER') {
-      togglePicker();
+      togglePicker(message.token);
       sendResponse({ success: true });
     } else if (message.action === 'INJECT_TEXT') {
       // Answer once the text is in the box (the insert is asynchronous), and say so when it is not.
@@ -329,8 +349,10 @@
       injectTextIntoElement(target, message.text, !!message.auto_submit)
         .then(ok => sendResponse(ok === true ? { success: true } : { success: false, error: 'No text box to insert into' }))
         .catch(e => sendResponse({ success: false, error: String(e && e.message || e) }));
+    } else if (/^(GET_PAGE_CONTEXT|PICKER_)/.test(message.action) && !pickerFrame) {
+      sendResponse({ success: false, error: 'No picker is open here' });
     } else if (message.action === 'GET_PAGE_CONTEXT') {
-      sendResponse(pageContext || {});
+      sendResponse(pageContext);
     } else if (message.action === 'PICKER_CLOSE') {
       hidePicker();
       sendResponse({ success: true });

@@ -27,7 +27,7 @@ The extension lists the prompts in your desktop library, inserts them into web p
 
 - Click in a text box and press **Cmd+Shift+K** (macOS) or **Alt+Shift+K** (Linux) to open the picker, or right-click the text box and choose **PromptPro: Insert Prompt...**. It opens on these sites: chatgpt.com, chat.openai.com, claude.ai, gemini.google.com, aistudio.google.com, perplexity.ai, copilot.microsoft.com, poe.com, chat.deepseek.com, chat.mistral.ai, grok.com, x.com, github.com, huggingface.co, and pages on your own computer (localhost).
 - In the in-page picker, type to search and press Enter to insert the highlighted prompt. It asks for blanks by the same rule as a card (W-106).
-- The extension's in-page prompt picker opens in its own extension frame. The web page cannot read the prompts it lists, the variables you fill in or your clipboard text; the page receives only the text you insert (W-101).
+- The extension's in-page prompt picker opens in its own extension frame. The web page cannot read the prompts it lists, the variables you fill in or your clipboard text; the page receives only the text you insert (W-101). The picker works only when you open it, and inserts nothing while the page hides or covers it: then PromptPro says so, and the side panel still works. That can also happen on a page that a dark-mode tool recolors with a filter. Firefox notices a hidden picker, but not every kind of cover.
 
 ## Developer tools tab
 

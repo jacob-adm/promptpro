@@ -83,8 +83,10 @@ export function resolveTemplatePreview(
   }
 
   // 3. Keystroke Chords & Repeatable Navigation
-  text = text.replace(/\[(TAB|ENTER|SPACE|BACK|DELETE|LEFT|RIGHT|UP|DOWN|HOME|END)=(\d+)\]/gi, (_, key, countStr) => {
-    const count = parseInt(countStr, 10) || 1;
+  text = text.replace(/\[(TAB|ENTER|SPACE|BACK|DELETE|LEFT|RIGHT|UP|DOWN|HOME|END)=(\d+)\]/gi, (code, key, countStr) => {
+    const count = parseInt(countStr, 10);
+    // The app refuses such a prompt; here the code stays as written.
+    if (count > 1000) return code;
     const uKey = key.toUpperCase();
     detected.push({ tag: `[${uKey}=${count}]`, category: 'keystroke', description: `Repeat ${uKey} ${count} times` });
     const ch = uKey === 'TAB' ? '\t'

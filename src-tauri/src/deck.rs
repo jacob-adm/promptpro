@@ -220,6 +220,11 @@ fn prompt_text(db: &Database, prompt_id: &str) -> Result<String, String> {
         .ok_or_else(|| format!("prompt {prompt_id} not found"))
 }
 
+fn sentence(why: &str) -> String {
+    let mut chars = why.chars();
+    chars.next().map_or_else(String::new, |c| c.to_uppercase().chain(chars).chain(['.']).collect())
+}
+
 fn resolve(db: &Database, prompt_id: &str, answers: &HashMap<String, String>) -> Result<TemplateResolution, String> {
     let text = prompt_text(db, prompt_id)?;
     let clips = queued_clips();
@@ -230,6 +235,9 @@ fn resolve(db: &Database, prompt_id: &str, answers: &HashMap<String, String>) ->
     }
     if let Some(n) = plan.missing_clip {
         return Err(no_such_clip(n, clips.len()));
+    }
+    if let Some(why) = plan.problems.first() {
+        return Err(sentence(why));
     }
     Ok(resolve_with_clips(&text, answers, &clips, Some(db)))
 }
@@ -596,7 +604,7 @@ pub async fn hide_deck(app_handle: AppHandle) {
 
 /// Shown when a hotkey or the tray uses a prompt whose directives have not been allowed yet.
 pub const NEEDS_PERMISSION: &str =
-    "This prompt reads or writes files or presses Enter by itself. Use it once from the Command Deck to allow it.";
+    "This prompt reads or writes files, presses Enter by itself or types its text. Use it once from the Command Deck to allow it.";
 
 /// What to do with hidden characters (zero-width, bidi, tag) in the text about to be inserted.
 #[derive(serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]

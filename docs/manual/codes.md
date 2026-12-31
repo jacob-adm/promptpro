@@ -18,7 +18,7 @@ In these examples the clipboard holds `Ada`, the selected text is `Lovelace` and
 | `{{tone=formal}}` | A blank with a default. | `Be {{tone=formal}}` | `Be formal` |
 | `{{size:short\|long}}` | A choice list, which starts on the first choice. | | |
 | `[PROMPT="Audience" DEFAULT="everyone"]` | A blank with a longer label. | `For [PROMPT="Audience" DEFAULT="everyone"]` | `For everyone` |
-| `{{include:name}}` | Another prompt, found by its category or the start of its text. | | |
+| `{{include:name}}` | Another prompt, found by its ID, its category or the start of its text. If no prompt fits, or more than one does, PromptPro says so and inserts nothing. | | |
 | `[RANDOM:1:6]` | A random whole number, both ends included. | `[RANDOM:3:3]` | `3` |
 | `[GUID]` | A new random ID. | | |
 
@@ -112,8 +112,8 @@ A filter changes a value. Write it after a `|`: `{{clipboard | upper}}`. It work
 | --- | --- |
 | `[AUTOSUBMIT]` | Presses Enter after the text. PromptPro [asks once](command-deck.md) before it does. |
 | `[CLIPBOARDONLY]` | Copies the text instead of inserting it. |
-| `[MIMIC]` or `[MIMIC DELAY="20"]` | Types the text instead of pasting it, with a pause in milliseconds between characters. |
-| `[TAB]`, `[ENTER]`, `[SPACE]`, or `[TAB=2]` | Inserts a tab, a line break or a space, as often as the number says. `[KEYS="Tab\|Enter"]` inserts several in a row. |
+| `[MIMIC]` or `[MIMIC DELAY="20"]` | Types the text instead of pasting it, with a pause in milliseconds between characters. PromptPro asks before the first use, because a line break in the text presses Enter. |
+| `[TAB]`, `[ENTER]`, `[SPACE]`, or `[TAB=2]` | Inserts a tab, a line break or a space, as often as the number says, up to 1000. `[KEYS="Tab\|Enter"]` inserts several in a row. |
 | `{{file:...}}`, `[CLIPBOARDFROMFILE="..."]`, `[TOTEXTFILE="..."]` | Reads or writes a file. See [Command Deck](command-deck.md). |
 
 ---

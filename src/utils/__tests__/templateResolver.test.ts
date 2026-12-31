@@ -13,6 +13,11 @@ describe('Client-Side Template & ArsClip Token Resolver', () => {
     expect(res.detectedTokens.some(t => t.tag === '{{clipboard}}')).toBe(true);
   });
 
+  it('leaves a huge repeat count as written, so it cannot use up the memory', () => {
+    expect(resolveTemplatePreview('a[TAB=600000000]b', {}).resolved).toBe('a[TAB=600000000]b');
+    expect(resolveTemplatePreview('[SPACE=1000]', {}).resolved).toHaveLength(1000);
+  });
+
   it('detects and strips [AUTOSUBMIT] and [MIMIC] macro directives', () => {
     const res = resolveTemplatePreview('[AUTOSUBMIT][MIMIC DELAY="25"]Generate response for {{task}}', {
       task: 'deployment'

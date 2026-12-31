@@ -307,7 +307,8 @@ fn handle_request(req: HostRequest, db: &Database) -> HostResponse {
                 "file_writes": resolution.file_writes,
                 "clipboard_only": resolution.clipboard_only,
                 "disable_monitoring": resolution.disable_monitoring,
-                "mimic": resolution.mimic,
+                "mimic": resolution.mimic && allowed,
+                "problem": resolution.problems.first(),
                 "mimic_delay_ms": resolution.mimic_delay_ms,
             }))
         }
@@ -684,6 +685,22 @@ mod tests {
         assert_eq!(data["needs_permission"], true);
         assert_eq!(data["auto_submit"], false);
         assert!(!data["resolved"].as_str().unwrap().contains("PRIVATE KEY BODY"), "read a file nobody allowed");
+    }
+
+    #[test]
+    fn the_answer_says_what_is_wrong_and_never_types_what_was_not_allowed() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let db = Database::from_path(temp_dir.path().join("problem.db")).unwrap();
+        let ask = |text: &str| handle_request(HostRequest::ResolveTemplate {
+            text: text.to_string(), variables: None, selection: None, clipboard: None, clip_queue: None,
+            page_url: None, page_title: None, active_domain: None,
+        }, &db).data.unwrap();
+        assert_eq!(ask("Plain")["problem"], serde_json::Value::Null);
+        assert!(ask("{{include:gone}}")["problem"].as_str().unwrap().contains("no prompt has that name"));
+        let typed = ask("[MIMIC]a\nb");
+        assert_eq!((&typed["needs_permission"], &typed["mimic"]), (&serde_json::json!(true), &serde_json::json!(false)));
+        promptpro_lib::permissions::allow(&db, "[MIMIC]a\nb").unwrap();
+        assert_eq!(ask("[MIMIC]a\nb")["mimic"], true);
     }
 
     #[test]

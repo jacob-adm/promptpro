@@ -267,7 +267,7 @@ test('W-101 The web page cannot read the in-page picker: prompts, the variables 
       await page.value(`document.querySelector('#box').focus()`)
       const worker = await browser.worker()
       try {
-        await worker.value(`chrome.tabs.query({ active: true, lastFocusedWindow: true }).then(([t]) => chrome.tabs.sendMessage(t.id, { action: 'TOGGLE_PICKER' }))`)
+        await worker.value(`chrome.tabs.query({ active: true, lastFocusedWindow: true }).then(([t]) => onContextMenuClicked({ menuItemId: 'promptpro_open_picker' }, t))`)
       } finally {
         worker.close()
       }
@@ -318,6 +318,25 @@ test('W-101 The web page cannot read the in-page picker: prompts, the variables 
       }
       assert.equal(inserted, `${secret} about tests`)
       assert.equal(await page.value(`document.querySelectorAll('iframe').length`), 0, 'the picker frame stayed open')
+
+      // A picker that the page adds by itself, with a token it made up, lists nothing.
+      const asker = await browser.worker()
+      const address = await asker.value(`chrome.runtime.getURL('picker/picker.html')`).finally(() => asker.close())
+      await page.value(`(() => {
+        const f = document.createElement('iframe')
+        f.onload = () => f.contentWindow.postMessage({ token: 'made-up' }, '*')
+        f.src = ${JSON.stringify(address)}
+        document.body.append(f)
+      })()`)
+      const own = await browser.pickerFrame()
+      try {
+        for (let i = 0; i < 20 && !(await own.value(`!!document.querySelector('.promptpro-search-input')`)); i++) await sleep(250)
+        await sleep(1500)
+        assert.ok(await own.value(`!!document.querySelector('.promptpro-search-input')`), 'the page did not load the picker, so this checks nothing')
+        assert.equal(await own.value(`document.querySelectorAll('.promptpro-item').length`), 0, 'a picker the page added lists prompts')
+      } finally {
+        own.close()
+      }
     })
   } finally {
     server.close()

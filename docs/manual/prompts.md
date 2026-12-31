@@ -41,7 +41,7 @@ To rename a context, click its pencil button or double-click its name, type the 
 
 ## Version history
 
-When a prompt's text is changed, PromptPro keeps the text it replaces as a version marked **Saved automatically** (W-131). This covers changes made in the app, in the browser extension, in a synced file and by an import. PromptPro keeps the newest 50 automatic versions of each prompt.
+When a prompt's text is changed, PromptPro keeps the text it replaces as a version marked **Saved automatically** (W-131). This covers changes made in the app, in the browser extension, in a synced file and by an import. PromptPro keeps 50 automatic versions of each prompt. When there are more, it drops the text that was in use for the shortest time, and never the first one or the newest 10, so many edits made in a row by a program do not push out your own texts.
 
 Click **Checkpoint Version** to save a version yourself, with an optional note. Checkpoints are never dropped. Open **History** to see the saved versions and click **Restore** to put one back in the editor. Click **Update Prompt** to keep the restored version (W-10).
 

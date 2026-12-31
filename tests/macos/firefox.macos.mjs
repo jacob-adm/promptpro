@@ -117,7 +117,7 @@ test('W-122 on macOS in Firefox: the extension reaches the app, inserts its prom
   await wd('POST', '/url', { url })
   await wd('POST', `/element/${await element('#box')}/click`, {})
   await wd('POST', '/window', { handle: sidebar })
-  const toggled = await run(`chrome.tabs.query({}).then(ts => { const t = ts.find(x => (x.url || '').startsWith(arguments[0])); return t ? chrome.tabs.sendMessage(t.id, { action: 'TOGGLE_PICKER' }).then(() => 'sent to ' + t.id, e => 'send failed: ' + e) : 'no tab: ' + JSON.stringify(ts.map(x => x.url)) }).then(done, e => done(String(e)))`, url)
+  const toggled = await run(`chrome.tabs.query({}).then(ts => { const t = ts.find(x => (x.url || '').startsWith(arguments[0])); return t ? browser.runtime.getBackgroundPage().then(bg => bg.onContextMenuClicked({ menuItemId: 'promptpro_open_picker' }, t)).then(() => 'sent to ' + t.id, e => 'send failed: ' + e) : 'no tab: ' + JSON.stringify(ts.map(x => x.url)) }).then(done, e => done(String(e)))`, url)
   assert.match(toggled, /^sent to /, `the picker was not asked to open: ${toggled}`)
   await wd('POST', '/window', { handle: page })
   let frame = null

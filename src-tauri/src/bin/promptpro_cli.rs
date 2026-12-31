@@ -115,8 +115,8 @@ Commands:
   inbox delete <item>    Move an item to the Inbox trash
   inbox restore <item>   Bring an item back from the Inbox trash
   backup [--list]        Copy the library to its backups folder, the app's own for
-                         the app's library, and print where. The newest 14 are
-                         kept. Pictures in the Inbox are not copied.
+                         the app's library, and print where. The newest 14
+                         made by hand are kept. Pictures in the Inbox are not copied.
                          --list lists the backups.
   export [FILE | -] [--force]
                          Write every prompt and context as the app's export file,
@@ -509,6 +509,9 @@ fn fill(db: &Database, p: &Prompt, values: &HashMap<String, String>, clipboard: 
     let used = res.popped.len().max(res.highest_clip);
     if clips.len() > used && !clipboard_is_the_clip {
         return err(format!("{} clips were given, and the prompt takes {}: it has one [POPCLIP] for each clip it takes", clips.len(), used));
+    }
+    if let Some(why) = res.problems.first() {
+        return err(why.clone());
     }
     if let Some(token) = res.bad_dates.first() {
         return err(format!("{} has a date format that does not exist; correct it in the prompt, for example [DATE FORMAT=\"YYYY-MM-DD\"]", token));
@@ -1100,7 +1103,7 @@ fn write_args(cmd: &str, rest: &[String], max_names: usize) -> Result<WriteArgs,
 /// Notes on the error output about text just stored.
 fn note_written(v: &Value) {
     if v["asks_before_use"].as_bool() == Some(true) {
-        eprintln!("promptpro: note: this prompt uses files or presses Enter by itself; the app asks before it does so");
+        eprintln!("promptpro: note: this prompt uses files, presses Enter by itself or types its text; the app asks before it does so");
     }
     let kinds: Vec<&str> = v["secret_kinds"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
     if !kinds.is_empty() {

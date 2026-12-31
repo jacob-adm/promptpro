@@ -48,7 +48,7 @@ export interface FillRequest {
 
 /** What a prompt does beyond inserting text, asked about before its first use. */
 export interface PermissionRequest {
-  directives: { fileReads: string[]; fileWrites: string[]; autoSubmit: boolean }
+  directives: { fileReads: string[]; fileWrites: string[]; autoSubmit: boolean; typesText?: boolean }
   /** Each file write with its resolved path; a protected one is written only once its box is ticked. */
   writes: { path: string; resolved: string | null; protected: boolean }[]
   preview: string
@@ -370,6 +370,7 @@ export const DeckWindow: React.FC = () => {
               </li>
             ))}
             {asking.request.directives.autoSubmit && <li>Presses Enter after inserting, so it sends at once</li>}
+            {asking.request.directives.typesText && <li>Types its text key by key, so a line break in it presses Enter</li>}
           </ul>
           <p className="text-secondary">It will insert this (files shown by name, not read yet):</p>
           <pre aria-label="Text it will insert" className="p-2 text-xs whitespace-pre-wrap rounded border border-border">{asking.request.preview}</pre>

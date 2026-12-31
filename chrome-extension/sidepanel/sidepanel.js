@@ -842,7 +842,8 @@
       await openVariableModal(prompt, fillable);
     } else {
       // Direct resolution and insertion
-      const { resolved, autoSubmit, needsPermission } = await resolveTemplateDirect(prompt.text);
+      const { resolved, autoSubmit, needsPermission, problem } = await resolveTemplateDirect(prompt.text);
+      if (problem) { showToast(`Not inserted: ${problem}`, 'error'); return; }
       if (needsPermission) { showToast(NEEDS_PERMISSION, 'error'); return; }
       await injectIntoActiveTab(resolved, autoSubmit);
     }
@@ -856,7 +857,8 @@
     if (fillable.length > 0) {
       await openVariableModal(prompt, fillable, true);
     } else {
-      const { resolved } = await resolveTemplateDirect(prompt.text);
+      const { resolved, problem } = await resolveTemplateDirect(prompt.text);
+      if (problem) { showToast(`Not copied: ${problem}`, 'error'); return; }
       await copyToClipboard(resolved);
     }
   }
@@ -882,7 +884,8 @@
         return {
           resolved: resp.resolved,
           autoSubmit: !!resp.autoSubmit,
-          needsPermission: !!resp.needsPermission
+          needsPermission: !!resp.needsPermission,
+          problem: resp.problem || null
         };
       }
     } catch {
@@ -1223,16 +1226,18 @@
 
     varModalInject.onclick = async () => {
       if (!allFilled()) return;
-      const { resolved, autoSubmit, needsPermission } = await resolveTemplateDirect(prompt.text, varValues);
+      const { resolved, autoSubmit, needsPermission, problem } = await resolveTemplateDirect(prompt.text, varValues);
       closeVariableModal();
+      if (problem) { showToast(`Not inserted: ${problem}`, 'error'); return; }
       if (needsPermission) { showToast(NEEDS_PERMISSION, 'error'); return; }
       await injectIntoActiveTab(resolved, autoSubmit);
     };
 
     varModalCopy.onclick = async () => {
       if (!allFilled()) return;
-      const { resolved } = await resolveTemplateDirect(prompt.text, varValues);
+      const { resolved, problem } = await resolveTemplateDirect(prompt.text, varValues);
       closeVariableModal();
+      if (problem) { showToast(`Not copied: ${problem}`, 'error'); return; }
       await copyToClipboard(resolved);
     };
 

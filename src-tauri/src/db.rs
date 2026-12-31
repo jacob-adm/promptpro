@@ -304,10 +304,11 @@ impl Database {
             [],
         )?;
 
-        conn.execute(
-            // The app, the extension helper, file sync and import all overwrite prompts, so the database itself
-            // keeps the text they replace: up to 50 per prompt, besides the checkpoints made by hand.
-            "CREATE TRIGGER IF NOT EXISTS keep_replaced_text BEFORE UPDATE OF text ON prompts
+        // The app, the extension helper, file sync and import all overwrite prompts, so the database itself
+        // keeps the text they replace: 50 per prompt, besides the checkpoints made by hand. Of more than 50, the
+        // one that was in use for the shortest time goes, never the first or the newest 10. So many edits made in
+        // a row by a program thin out among themselves and leave the texts from before.
+        const KEEP_TEXT: &str = "CREATE TRIGGER keep_replaced_text BEFORE UPDATE OF text ON prompts
              WHEN OLD.text IS NOT NEW.text AND OLD.text IS NOT (
                 SELECT content FROM prompt_versions WHERE prompt_id = OLD.id ORDER BY version_number DESC LIMIT 1)
              BEGIN
@@ -315,12 +316,22 @@ impl Database {
                 VALUES ('auto-' || lower(hex(randomblob(16))), OLD.id,
                     (SELECT COALESCE(MAX(version_number), 0) + 1 FROM prompt_versions WHERE prompt_id = OLD.id),
                     OLD.text, 'Saved automatically', strftime('%Y-%m-%d %H:%M:%f+00:00', 'now'));
-                DELETE FROM prompt_versions WHERE prompt_id = OLD.id AND id LIKE 'auto-%' AND id NOT IN (
-                    SELECT id FROM prompt_versions WHERE prompt_id = OLD.id AND id LIKE 'auto-%'
-                    ORDER BY version_number DESC LIMIT 50);
-             END",
-            [],
-        )?;
+                DELETE FROM prompt_versions WHERE id IN (
+                    SELECT id FROM (
+                        SELECT id, version_number,
+                            julianday(timestamp) - LAG(julianday(timestamp)) OVER (ORDER BY version_number) AS in_use,
+                            ROW_NUMBER() OVER (ORDER BY version_number DESC) AS place, COUNT(*) OVER () AS kept
+                        FROM prompt_versions WHERE prompt_id = OLD.id AND id LIKE 'auto-%')
+                    WHERE kept > 50 AND place > 10 AND in_use IS NOT NULL
+                    ORDER BY in_use, version_number LIMIT 1);
+             END";
+        let current: Option<String> = conn
+            .query_row("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = 'keep_replaced_text'", [], |row| row.get(0))
+            .optional()?;
+        // An older version drops the oldest text instead. It leaves this trigger alone when it finds it.
+        if current.as_deref() != Some(KEEP_TEXT) {
+            conn.execute_batch(&format!("BEGIN IMMEDIATE; DROP TRIGGER IF EXISTS keep_replaced_text; {KEEP_TEXT}; COMMIT;"))?;
+        }
 
         conn.execute(
             "CREATE TABLE IF NOT EXISTS libraries (
@@ -2010,8 +2021,35 @@ mod kept_text_tests {
         assert_eq!(kept(&db), [(1, "A".to_string())]);
     }
 
+    /// Texts by hand, each in use for an hour, the last one until now.
+    fn worked_on_by_hand(db: &Database) {
+        for n in 1..=5 {
+            db.conn.execute(
+                "INSERT INTO prompt_versions (id, prompt_id, version_number, content, notes, timestamp)
+                 VALUES (?1, 'p', ?2, ?3, 'Saved automatically', strftime('%Y-%m-%d %H:%M:%f+00:00', 'now', ?4))",
+                rusqlite::params![format!("auto-{n}"), n, format!("by hand {n}"), format!("-{} hours", 7 - n)],
+            ).unwrap();
+        }
+    }
+
     #[test]
-    fn only_the_oldest_automatic_versions_are_dropped() {
+    fn many_quick_edits_leave_the_texts_from_before() {
+        let (_dir, db, p) = db_with("by hand 6");
+        worked_on_by_hand(&db);
+        for n in 1..=200 {
+            edit(&db, &p, &format!("quick {n}"));
+        }
+        let all: Vec<String> = kept(&db).into_iter().map(|v| v.1).collect();
+        assert_eq!(all.len(), 50);
+        for n in 1..=6 {
+            assert!(all.contains(&format!("by hand {n}")), "by hand {n} is gone: {all:?}");
+        }
+        let newest: Vec<String> = (190..=199).rev().map(|n| format!("quick {n}")).collect();
+        assert_eq!(all[..10], newest[..], "the newest 10 are always there");
+    }
+
+    #[test]
+    fn a_checkpoint_is_never_dropped_and_does_not_count() {
         let (_dir, db, p) = db_with("text 0");
         checkpoint(&db, "by hand");
         for n in 1..=60 {
@@ -2020,8 +2058,25 @@ mod kept_text_tests {
         let all = kept(&db);
         assert_eq!(all.len(), 51, "50 automatic versions and the checkpoint");
         assert_eq!(all[0].1, "text 59");
-        assert_eq!(all[49].1, "text 10");
+        assert_eq!(all[49].1, "text 0", "the first text is kept");
         assert_eq!(all[50], (1, "by hand".to_string()));
+    }
+
+    #[test]
+    fn a_library_from_an_older_version_gets_the_new_rule_once() {
+        let (dir, db, p) = db_with("by hand 6");
+        let old = "CREATE TRIGGER IF NOT EXISTS keep_replaced_text BEFORE UPDATE OF text ON prompts BEGIN
+            DELETE FROM prompt_versions WHERE prompt_id = OLD.id; END";
+        db.conn.execute_batch(&format!("DROP TRIGGER keep_replaced_text; {old};")).unwrap();
+        worked_on_by_hand(&db);
+        let again = Database::from_path(dir.path().join("t.db")).unwrap();
+        again.conn.execute_batch(old).unwrap(); // the older version opens it once more
+        edit(&again, &p, "B");
+        assert_eq!(kept(&again).len(), 6);
+        let schema = |db: &Database| db.conn.query_row("PRAGMA schema_version", [], |r| r.get::<_, i64>(0)).unwrap();
+        let before = schema(&again);
+        let third = Database::from_path(dir.path().join("t.db")).unwrap();
+        assert_eq!(schema(&third), before, "opening it again changes nothing");
     }
 
     #[test]

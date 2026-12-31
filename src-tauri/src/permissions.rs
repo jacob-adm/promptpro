@@ -1,6 +1,6 @@
 //! Prompts that read or write files, or press Enter on their own, run only once the person has
-//! allowed that exact prompt text. Editing the prompt, a sync or import that changes it, or a change to an
-//! included prompt that alters what it reads, writes or sends, asks again.
+//! allowed that exact prompt text. Editing the prompt, a sync or import that changes it, or any change to a
+//! prompt it includes asks again.
 
 use crate::db::Database;
 use crate::resolver::preview_template_context;
@@ -16,22 +16,29 @@ pub struct Directives {
     pub file_reads: Vec<String>,
     pub file_writes: Vec<String>,
     pub auto_submit: bool,
+    /// It types its text key by key, so each line break in it is a press of Enter.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub types_text: bool,
+    /// The texts of the prompts it includes. Left out when empty, as `types_text` is when false, so what
+    /// the person allowed in an older version stays allowed.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub included: Vec<String>,
 }
 
 impl Directives {
     pub fn any(&self) -> bool {
-        !self.file_reads.is_empty() || !self.file_writes.is_empty() || self.auto_submit
+        !self.file_reads.is_empty() || !self.file_writes.is_empty() || self.auto_submit || self.types_text
     }
 }
 
 /// The directives in `text`, found without reading or writing any file (includes are followed).
 pub fn directives(text: &str, db: Option<&Database>) -> Directives {
     let r = preview_template_context(text, &HashMap::new(), None, None, db, None, None, None);
-    Directives { file_reads: r.file_reads, file_writes: r.file_writes, auto_submit: r.auto_submit }
+    Directives { file_reads: r.file_reads, file_writes: r.file_writes, auto_submit: r.auto_submit, types_text: r.mimic, included: r.included }
 }
 
-/// SHA-256 of the prompt text together with everything it would do, so a change to an included
-/// prompt that adds, drops or moves a file read, a file write or auto-submit asks again.
+/// SHA-256 of the prompt text together with everything it would do, so any change to a prompt
+/// it includes asks again.
 fn fingerprint(text: &str, d: &Directives) -> String {
     use sha2::{Digest, Sha256};
     let body = serde_json::to_string(&(text, d)).expect("directives serialize");
@@ -194,6 +201,41 @@ mod tests {
         assert!(is_protected(std::path::Path::new("/etc/x")));
         assert!(!is_protected(&home.join("Documents/out.txt")));
         assert!(!is_protected(&std::env::temp_dir().canonicalize().unwrap().join("out.txt")));
+    }
+
+    fn add(db: &Database, id: &str, text: &str) -> crate::db::Prompt {
+        let now = chrono::Utc::now();
+        let p = crate::db::Prompt { id: id.into(), user_id: "local".into(), text: text.into(), category: "General".into(),
+            context_id: "default".into(), created_at: now, updated_at: now, is_favorite: false, last_used: None };
+        db.create_prompt(&p).unwrap();
+        p
+    }
+
+    #[test]
+    fn a_prompt_that_types_its_text_asks_because_a_line_break_presses_enter() {
+        let (_dir, db) = db();
+        let text = "[MIMIC DELAY=\"1\"]first line\nsecond line";
+        assert!(!is_allowed(&db, text));
+        allow(&db, text).unwrap();
+        assert!(is_allowed(&db, text));
+        assert!(is_allowed(&db, "first line\nsecond line"), "a pasted one asks nothing");
+    }
+
+    #[test]
+    fn any_change_to_an_included_prompt_asks_again() {
+        let (_dir, db) = db();
+        let part = add(&db, "part", "Be brief.");
+        let text = "{{include:part}} [AUTOSUBMIT]";
+        allow(&db, text).unwrap();
+        assert!(is_allowed(&db, text));
+        db.update_prompt(&crate::db::Prompt { text: "Be long.".into(), ..part }).unwrap();
+        assert!(!is_allowed(&db, text));
+    }
+
+    #[test]
+    fn what_was_allowed_before_this_version_stays_allowed_when_nothing_is_included_or_typed() {
+        let json = serde_json::to_string(&directives("Send it [AUTOSUBMIT]", None)).unwrap();
+        assert!(!json.contains("types") && !json.contains("included"), "{json}");
     }
 
     #[test]

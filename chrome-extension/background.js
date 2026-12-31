@@ -2,6 +2,8 @@
 // script, listed after secret-rules.js in the manifest, and has no importScripts.
 if (typeof importScripts === 'function') importScripts('secret-rules.js');
 const NATIVE_HOST = 'com.promptpro.host';
+// The largest count in a code such as [TAB=3], as in the app: a huge one asks for more memory than there is.
+const MAX_REPEAT = 1000;
 
 // Default starter prompts if running before native daemon sync. Nobody has used them yet: their cards say "never used".
 const DEFAULT_PROMPTS = [
@@ -602,6 +604,45 @@ async function recordRecentClip(text, domain = '') {
   }
 }
 
+// A web page can put picker/picker.html in a frame of its own, so a picker is served only when it can show the
+// token made here, where the user opened it. The first picker page to show the token owns it; any other gets nothing.
+// Kept in session storage, which only the extension's own pages read: the browser may stop this script while a picker is open.
+const pickerKey = (tabId) => `picker:${tabId}`;
+
+async function openPicker(tabId) {
+  await ensureContentScript(tabId);
+  const token = crypto.randomUUID();
+  await inPickerTurn(() => chrome.storage.session.set({ [pickerKey(tabId)]: { token } }));
+  // The top frame only: that is where content.js runs.
+  await chrome.tabs.sendMessage(tabId, { action: 'TOGGLE_PICKER', token }, { frameId: 0 }).catch(() => {});
+}
+
+// One check at a time, so two pages cannot both be the first. Not inTurn: that one waits for the library.
+let lastPickerTurn = Promise.resolve();
+function inPickerTurn(work) {
+  const turn = lastPickerTurn.then(work);
+  lastPickerTurn = turn.catch(() => {});
+  return turn;
+}
+
+// Whether the user opened the picker this message comes from. `page` is a random id each picker page makes for itself,
+// as Firefox does not say which document sent a message. The last message of a picker ends it.
+function pickerMayAsk(sender, { action, token, page }) {
+  return inPickerTurn(async () => {
+    if (!sender.tab || !token || !page) return false;
+    const key = pickerKey(sender.tab.id);
+    let open = (await chrome.storage.session.get([key]))[key];
+    if (open?.token !== token) return false;
+    if (!open.page) {
+      open = { token, page, frameId: sender.frameId };
+      await chrome.storage.session.set({ [key]: open });
+    }
+    if (open.page !== page || open.frameId !== sender.frameId) return false;
+    if (action === 'PICKER_CLOSE' || action === 'PICKER_RESULT') await chrome.storage.session.remove(key);
+    return true;
+  });
+}
+
 // Handle context menu clicks. A named, top-level function, so the end-to-end tests can run exactly
 // what a menu item runs: a browser's own context menu cannot be opened or clicked over DevTools.
 async function onContextMenuClicked(info, tab) {
@@ -656,8 +697,7 @@ async function onContextMenuClicked(info, tab) {
       }).catch(() => {});
     }
   } else if (info.menuItemId === 'promptpro_open_picker' && tab?.id) {
-    await ensureContentScript(tab.id);
-    chrome.tabs.sendMessage(tab.id, { action: 'TOGGLE_PICKER' }).catch(() => {});
+    await openPicker(tab.id);
   }
 }
 chrome.contextMenus.onClicked.addListener(onContextMenuClicked);
@@ -666,10 +706,7 @@ chrome.contextMenus.onClicked.addListener(onContextMenuClicked);
 chrome.commands.onCommand.addListener(async (command) => {
   if (command === 'inject_prompt') {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    if (tab?.id) {
-      await ensureContentScript(tab.id);
-      chrome.tabs.sendMessage(tab.id, { action: 'TOGGLE_PICKER' }).catch(() => {});
-    }
+    if (tab?.id) await openPicker(tab.id);
   }
 });
 
@@ -677,11 +714,12 @@ chrome.commands.onCommand.addListener(async (command) => {
 // from the side panel. Page content scripts send nothing here, so nothing is answered for them.
 const PICKER_ACTIONS = new Set(['LIST_PROMPTS', 'RESOLVE_TEMPLATE', 'GET_CLIPBOARD', 'PICKER_CONTEXT', 'PICKER_CLOSE', 'PICKER_RESULT']);
 
+const isPicker = (sender) => String(sender?.url || '').startsWith(chrome.runtime.getURL('picker/picker.html'));
+
 function senderMayAsk(sender, action) {
   const url = String(sender?.url || '');
   if (sender?.id !== chrome.runtime.id || !url.startsWith(chrome.runtime.getURL(''))) return false;
-  if (url.startsWith(chrome.runtime.getURL('picker/picker.html'))) return PICKER_ACTIONS.has(action);
-  return true;
+  return !isPicker(sender) || PICKER_ACTIONS.has(action);
 }
 
 // Message broker for the side panel and the picker frame
@@ -692,6 +730,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
   (async () => {
     try {
+      if (isPicker(sender) && !(await pickerMayAsk(sender, message))) {
+        sendResponse({ success: false, error: 'This picker was not opened by the user' });
+        return;
+      }
       switch (message.action) {
         case 'CHECK_STATUS': {
           let nativeConnected = false;
@@ -724,9 +766,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         case 'PICKER_CONTEXT':
         case 'PICKER_CLOSE':
         case 'PICKER_RESULT': {
-          const fromPicker = !!sender.tab && sender.id === chrome.runtime.id
-            && String(sender.url || '').startsWith(chrome.runtime.getURL('picker/picker.html'));
-          if (!fromPicker) {
+          if (!isPicker(sender)) {
             sendResponse({ success: false, error: 'Only the PromptPro picker may send this' });
             break;
           }
@@ -819,6 +859,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                 variableSpecs: nativeResp.data.variable_specs,
                 autoSubmit: !!nativeResp.data.auto_submit,
                 needsPermission: !!nativeResp.data.needs_permission,
+                problem: nativeResp.data.problem || null,
                 clipboardOnly: !!nativeResp.data.clipboard_only,
                 disableMonitoring: !!nativeResp.data.disable_monitoring,
                 mimic: !!nativeResp.data.mimic,
@@ -859,6 +900,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           let disableMonitoring = false;
           let mimic = false;
           let mimicDelay = null;
+          let problem = null; // why this prompt must not be used, as the helper says it
 
           // Without the app nothing can be allowed, so a prompt never sends by itself here.
           if (resolved.includes('[AUTOSUBMIT]')) {
@@ -901,8 +943,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             }).join('');
           });
 
-          resolved = resolved.replace(/\[(TAB|ENTER|SPACE|BACK|DELETE|LEFT|RIGHT|UP|DOWN|HOME|END)=(\d+)\]/gi, (_, key, countStr) => {
+          resolved = resolved.replace(/\[(TAB|ENTER|SPACE|BACK|DELETE|LEFT|RIGHT|UP|DOWN|HOME|END)=(\d+)\]/gi, (code, key, countStr) => {
             const count = parseInt(countStr, 10) || 1;
+            if (count > MAX_REPEAT) {
+              problem ??= `${code} repeats a key more than ${MAX_REPEAT} times`;
+              return code;
+            }
             const uKey = key.toUpperCase();
             const ch = uKey === 'TAB' ? '\t'
               : uKey === 'ENTER' ? '\n'
@@ -1245,6 +1291,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             missingVariables,
             variableSpecs,
             autoSubmit,
+            problem,
             clipboardOnly,
             disableMonitoring,
             mimic,

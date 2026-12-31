@@ -246,7 +246,7 @@ export const SHOTS = [
     },
     notes: [
       { at: { text: 'Back up now', up: 1 }, title: 'Your data', text: 'Back up now copies the whole database. Export and Import move your prompts to a file and back.' },
-      { at: { css: 'main details summary' }, title: 'Backups', text: 'Lists the backups. PromptPro makes one a day and keeps the newest 14.' },
+      { at: { css: 'main details summary' }, title: 'Backups', text: 'Lists the backups. PromptPro makes one a day and keeps the newest 14, besides the newest 14 you make.' },
       { at: { text: 'Choose folder…' }, title: 'Prompts as files', text: 'Keeps every prompt as a Markdown file in a folder you pick. Deleting a file deletes its prompt.' },
       { at: { text: 'Open Inbox privacy filters →' }, title: 'Clipboard capture', text: 'Pausing capture and the apps that are never captured are on the Inbox page.' },
     ],

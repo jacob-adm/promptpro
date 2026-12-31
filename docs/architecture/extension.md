@@ -40,7 +40,7 @@ The side panel sends these actions to the background worker. Actions with a help
 | `ADD_IGNORED_DOMAIN` | | Verified by W-110. Adds one of your own blocked sites, kept in the extension: it takes a site or a full address and keeps its host name, and refuses text that is not a site with a reason. |
 | `REMOVE_IGNORED_DOMAIN` | | Verified by W-110. Removes one of your own blocked sites. |
 | `GET_SECURITY_STATUS` | | Verified by W-110. The side panel's Blocked sites dialog reads your sites and the built-in list from it. |
-| `PICKER_CONTEXT` | | Verified by W-101. The in-page picker runs in its own extension frame (`picker/picker.html`) so the web page cannot read it. Its three actions are accepted only from that page and relayed to the top frame of its own tab. This one asks for the page's URL, title and selection. |
+| `PICKER_CONTEXT` | | Verified by W-101. The in-page picker runs in its own extension frame (`picker/picker.html`) so the web page cannot read it. It is served only when it shows the one-time token that `background.js` makes when the user opens it, and only the first picker page to show that token; a picker a web page adds itself gets nothing (`tests/unit/pickerAccess.test.ts`). Its three actions are accepted only from that page and relayed to the top frame of its own tab. This one asks for the page's URL, title and selection. |
 | `PICKER_CLOSE` | | Verified by W-101. Closes the picker frame. |
 | `PICKER_RESULT` | | Verified by W-101. Hands the resolved text to the page script to insert, or to copy in clipboard-only mode. |
 

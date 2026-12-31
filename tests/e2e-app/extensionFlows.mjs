@@ -185,7 +185,7 @@ export async function pickerByKeyboard(browser, url, seed) {
   await focusBox(page)
   const worker = await browser.worker()
   try {
-    await worker.value(`chrome.tabs.query({ active: true, lastFocusedWindow: true }).then(([t]) => chrome.tabs.sendMessage(t.id, { action: 'TOGGLE_PICKER' }))`)
+    await worker.value(`chrome.tabs.query({ active: true, lastFocusedWindow: true }).then(([t]) => onContextMenuClicked({ menuItemId: 'promptpro_open_picker' }, t))`)
   } finally {
     worker.close()
   }
@@ -211,7 +211,7 @@ export async function pickerByKeyboard(browser, url, seed) {
 async function pickOnly(browser, query) {
   const worker = await browser.worker()
   try {
-    await worker.value(`chrome.tabs.query({ active: true, lastFocusedWindow: true }).then(([t]) => chrome.tabs.sendMessage(t.id, { action: 'TOGGLE_PICKER' }))`)
+    await worker.value(`chrome.tabs.query({ active: true, lastFocusedWindow: true }).then(([t]) => onContextMenuClicked({ menuItemId: 'promptpro_open_picker' }, t))`)
   } finally {
     worker.close()
   }

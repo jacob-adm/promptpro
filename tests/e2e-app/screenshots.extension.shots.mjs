@@ -170,7 +170,7 @@ function context({ app, browser, panel, url }) {
       await ctx.front('page')
       const worker = await browser.worker()
       try {
-        await worker.value(`chrome.tabs.query({ active: true, lastFocusedWindow: true }).then(([t]) => chrome.tabs.sendMessage(t.id, { action: 'TOGGLE_PICKER' }))`)
+        await worker.value(`chrome.tabs.query({ active: true, lastFocusedWindow: true }).then(([t]) => onContextMenuClicked({ menuItemId: 'promptpro_open_picker' }, t))`)
       } finally {
         worker.close()
       }

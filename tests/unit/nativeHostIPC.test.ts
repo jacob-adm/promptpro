@@ -443,7 +443,9 @@ describe('PromptPro Native Messaging Host IPC Protocol', () => {
     })
 
     expect(response.status).toBe('ok')
-    expect(response.data.mimic).toBe(true)
+    // Typed text can press Enter, so it is not typed out until the person allowed the prompt in the app.
+    expect(response.data.needs_permission).toBe(true)
+    expect(response.data.mimic).toBe(false)
     expect(response.data.mimic_delay_ms).toBe(35)
     expect(response.data.resolved).toBe('\t \nHello\t \bWorld')
   })

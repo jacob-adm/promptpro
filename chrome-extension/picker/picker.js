@@ -1,6 +1,7 @@
 // The prompt picker, shown in an extension frame over the page. The page cannot read this frame (it is
 // cross-origin), so prompt texts, the variables form and clipboard text stay out of its reach. It talks to
-// the page's content script only through the background script, never through window.postMessage.
+// the page's content script only through the background script. The one window message it takes brings the token
+// that shows the user opened it; until then, as in a frame the page added itself, it stays empty.
 (() => {
   const shadowRoot = document; // the picker's own page; the name is kept from the in-page version
   let built = false;
@@ -8,6 +9,59 @@
   let selectedIndex = 0;
   let activeCategory = 'All';
   let pageContext = { selection: '', page_url: '', page_title: '', active_domain: '' };
+  let token = null;
+  const page = crypto.randomUUID(); // tells this document from any other that shows the same token
+
+  function ask(message, answer) {
+    chrome.runtime.sendMessage({ ...message, token, page }, answer);
+  }
+
+  // The page around this frame can hide, fade, move or cover it to have the user choose blindly. Chrome reports all
+  // of that (trackVisibility); Firefox reports only a picker out of view, and content.js looks at the frame's style.
+  // Chrome's first report is always "not visible", until the outer page has been drawn too, so a choice made while the
+  // picker opens waits for it to show. Once shown, or late to show, a picker that was hidden counts again only after
+  // half a second in view, so the page cannot bring it back just before a click.
+  const OPENING_MS = 1000;
+  const STEADY_MS = 500;
+  let shown = false;
+  let usableFrom = 0;
+  let endOpening;
+  const opened = new Promise(resolve => { endOpening = resolve; });
+
+  function watchShown(palette) {
+    let opening = true;
+    opened.then(() => { opening = false; });
+    setTimeout(endOpening, OPENING_MS);
+    new IntersectionObserver(reports => {
+      for (const { isVisible = true, intersectionRatio } of reports) {
+        const now = isVisible && intersectionRatio > 0.95;
+        if (now && !shown && !opening) usableFrom = performance.now() + STEADY_MS;
+        if (now) endOpening();
+        shown = now;
+      }
+    }, { threshold: [0, 0.96], trackVisibility: true, delay: 100 }).observe(palette);
+  }
+
+  async function isShown() {
+    await opened;
+    return shown && performance.now() >= usableFrom;
+  }
+
+  let toastTimer;
+  function showToast(message) {
+    let toast = document.querySelector('.promptpro-toast');
+    if (!toast) {
+      toast = document.createElement('div');
+      toast.className = 'promptpro-toast';
+      toast.setAttribute('role', 'status');
+      // Inside the palette: anything drawn over it from outside counts as covering it (watchShown).
+      document.querySelector('.promptpro-palette').appendChild(toast);
+    }
+    toast.textContent = message;
+    toast.classList.add('visible');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toast.classList.remove('visible'), 6000);
+  }
 
   function ensureShadowDOM() {
     if (built) return;
@@ -25,19 +79,27 @@
       .promptpro-modal-backdrop {
         position: fixed;
         inset: 0;
-        background: rgba(10, 15, 30, 0.65);
-        backdrop-filter: blur(8px);
-        -webkit-backdrop-filter: blur(8px);
         display: none;
         align-items: center;
         justify-content: center;
         z-index: 2147483647;
+      }
+      /* A layer of its own: Chrome never reports what is inside a blurred element as visible (watchShown). */
+      .promptpro-modal-backdrop::before {
+        content: '';
+        position: fixed;
+        inset: 0;
+        z-index: -1;
+        background: rgba(10, 15, 30, 0.65);
+        backdrop-filter: blur(8px);
+        -webkit-backdrop-filter: blur(8px);
       }
       .promptpro-modal-backdrop.active {
         display: flex;
       }
 
       .promptpro-palette {
+        position: relative;
         width: 620px;
         max-width: 92vw;
         max-height: 80vh;
@@ -369,9 +431,11 @@
 
       /* Floating Toast Notification */
       .promptpro-toast {
-        position: fixed;
-        bottom: 24px;
-        right: 24px;
+        position: absolute;
+        bottom: 16px;
+        right: 16px;
+        max-width: calc(100% - 32px);
+        box-sizing: border-box;
         background: #0f172a;
         color: #f8fafc;
         border: 1px solid #4f46e5;
@@ -831,7 +895,7 @@
     });
 
     // ArsClip Clipboard & Selection Auto-Suggest
-    chrome.runtime.sendMessage({ action: 'GET_CLIPBOARD' }, (resp) => {
+    ask({ action: 'GET_CLIPBOARD' }, (resp) => {
       const clipboardText = (resp && resp.clipboard) ? resp.clipboard.trim() : '';
       const recentClips = (resp && Array.isArray(resp.recentClips)) ? resp.recentClips : [];
 
@@ -920,11 +984,15 @@
   }
 
   function hidePicker() {
-    chrome.runtime.sendMessage({ action: 'PICKER_CLOSE' });
+    ask({ action: 'PICKER_CLOSE' });
   }
 
-  function resolveAndInject(templateText, variables) {
-    chrome.runtime.sendMessage({
+  async function resolveAndInject(templateText, variables) {
+    if (!(await isShown())) {
+      showToast('Not inserted: this page hid or covered PromptPro. Try again, or use the side panel.');
+      return;
+    }
+    ask({
       action: 'RESOLVE_TEMPLATE',
       text: templateText,
       variables,
@@ -933,9 +1001,13 @@
       page_title: pageContext.page_title,
       active_domain: pageContext.active_domain
     }, async (resp) => {
+      if (resp?.problem) {
+        showToast(`Not inserted: ${resp.problem}`);
+        return;
+      }
       const resolved = await PromptProHidden.confirmInsert(resp?.resolved || templateText, PromptProHidden.askInPage(document), pageContext.active_domain || '');
       if (resolved === null) return;
-      chrome.runtime.sendMessage({
+      ask({
         action: 'PICKER_RESULT',
         resolved,
         clipboardOnly: !!resp?.clipboardOnly,
@@ -960,18 +1032,27 @@
     if (e.key === 'Escape' && !e.defaultPrevented) hidePicker();
   });
 
-  ensureShadowDOM();
-  document.querySelector('.promptpro-modal-backdrop').classList.add('active');
-  showMainView();
-  document.querySelector('.promptpro-search-input')?.focus();
-  chrome.runtime.sendMessage({ action: 'PICKER_CONTEXT' }, (ctx) => {
-    if (ctx && typeof ctx === 'object') pageContext = { ...pageContext, ...ctx };
-    chrome.runtime.sendMessage({ action: 'LIST_PROMPTS' }, (resp) => {
-      if (resp?.success && resp.prompts) {
-        promptsCache = resp.prompts;
-        renderCategories();
-        renderPromptList();
-      }
+  function start() {
+    ensureShadowDOM();
+    document.querySelector('.promptpro-modal-backdrop').classList.add('active');
+    watchShown(document.querySelector('.promptpro-palette'));
+    showMainView();
+    ask({ action: 'PICKER_CONTEXT' }, (ctx) => {
+      if (ctx && typeof ctx === 'object') pageContext = { ...pageContext, ...ctx };
+      ask({ action: 'LIST_PROMPTS' }, (resp) => {
+        if (resp?.success && resp.prompts) {
+          promptsCache = resp.prompts;
+          renderCategories();
+          renderPromptList();
+        }
+      });
     });
+  }
+
+  // content.js sends the token once this page has loaded. A made-up one shows an empty picker: background.js checks it.
+  window.addEventListener('message', (e) => {
+    if (token || typeof e.data?.token !== 'string') return;
+    token = e.data.token;
+    start();
   });
 })();

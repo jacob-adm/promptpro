@@ -41,6 +41,14 @@ async function useFirstPrompt() {
 describe('Command Deck: prompts that do more than insert text', () => {
   beforeEach(() => { mockInvoke.mockReset() })
 
+  it('asks before it types a prompt out, because a line break presses Enter', async () => {
+    backend({ ...REQUEST, directives: { fileReads: [], fileWrites: [], autoSubmit: false, typesText: true }, writes: [] } as typeof REQUEST)
+    render(<DeckWindow />)
+    await useFirstPrompt()
+    expect(await screen.findByText(/Types its text key by key/)).toBeInTheDocument()
+    expect(calls('inject_prompt')).toHaveLength(0)
+  })
+
   it('asks first, says what the prompt reads, writes and sends, and inserts nothing yet', async () => {
     backend(REQUEST)
     render(<DeckWindow />)

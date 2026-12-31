@@ -387,6 +387,21 @@ fn use_includes_other_prompts() {
 }
 
 #[test]
+fn a_prompt_with_a_wrong_include_or_a_huge_count_is_saved_and_listed_but_not_used() {
+    let lib = Lib::to_write();
+    for (text, why) in [
+        ("Hello {{include:nobody has this}}", "no prompt has that name"),
+        ("Hello [TAB=99999999999999]", "repeats a key more than 1000 times"),
+    ] {
+        let id = json_out(&lib.run(&["add", "--json"], Some(text)))["id"].as_str().unwrap().to_string();
+        assert!(ok(&lib, &["show", &id]).contains(text));
+        let o = lib.run(&["use", &id], None);
+        assert!(code(&o) != 0 && out(&o).is_empty() && errs(&o).contains(why), "{}", errs(&o));
+    }
+    assert!(ok(&lib, &["list"]).contains("Hello"));
+}
+
+#[test]
 fn use_never_reads_or_writes_a_file_and_says_so() {
     let lib = Lib::new();
     let target = Path::new("/tmp/promptpro-cli-should-not-exist.txt");
@@ -1790,11 +1805,15 @@ fn a_backup_is_a_whole_library_next_to_the_one_it_copies() {
     assert_eq!(list(&file), list(&lib.path));
     assert_eq!(Database::from_path(file).unwrap().get_setting("prompt_files").unwrap(), None, "a restored backup must not sync at once");
     for n in 10..30 {
-        std::fs::write(lib.path.with_file_name("backups").join(format!("promptpro-2020-01-{n}.db")), "").unwrap();
+        std::fs::write(lib.path.with_file_name("backups").join(format!("promptpro-2020-01-{n}-120000.db")), "").unwrap();
     }
     ok(&lib, &["backup"]);
     let kept = json_out(&lib.run(&["backup", "--list", "--json"], None));
     assert_eq!(kept["count"], 14);
+    let daily = lib.path.with_file_name("backups").join("promptpro-2020-01-01.db");
+    std::fs::write(&daily, "").unwrap();
+    ok(&lib, &["backup"]);
+    assert!(daily.exists(), "a backup made by hand removed a daily one");
     refused(&lib, &["backup", "somewhere.db"], "backup does not take somewhere.db");
 }
 
@@ -1807,7 +1826,7 @@ fn a_backup_never_costs_another_and_what_is_left_of_one_is_not_taken_for_one() {
     // Files of the person's own, a backup that was cut off, and more recent dates than today's.
     for n in 0..20 {
         std::fs::write(dir.join(format!("promptpro-work{n}.db")), "mine").unwrap();
-        std::fs::write(dir.join(format!("promptpro-2999-01-{}.db", n + 10)), "").unwrap();
+        std::fs::write(dir.join(format!("promptpro-2999-01-{}-120000.db", n + 10)), "").unwrap();
     }
     std::fs::write(dir.join("unfinished-promptpro-1"), "half").unwrap();
     let made: Vec<_> = (0..3).map(|_| start(&lib, &["backup"])).collect();

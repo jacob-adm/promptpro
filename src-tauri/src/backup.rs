@@ -5,6 +5,7 @@ use crate::db::Database;
 use chrono::{Local, NaiveDate};
 use std::path::{Path, PathBuf};
 
+/// How many daily backups are kept, and how many made by hand or by a program.
 pub const KEEP_BACKUPS: usize = 14;
 /// The setting that holds the state of Prompts as files.
 pub const FILE_SYNC_KEY: &str = "prompt_files";
@@ -28,10 +29,15 @@ pub fn list_backup_files(dir: &Path) -> Vec<PathBuf> {
     files
 }
 
-/// Keeps the newest `keep`, and always `made`. The new backup is good whether or not an old one can go,
-/// so a failure is told and no more.
+/// Whether the app made it as its daily backup: such a name holds only the date.
+fn is_daily(path: &Path) -> bool {
+    stamp(path).is_some_and(|s| s.len() == 10)
+}
+
+/// Keeps the newest `keep` of the kind `made` is, and always `made`, so many backups made by a script never
+/// push out the daily ones. The new backup is good whether or not an old one can go, so a failure is told and no more.
 fn prune(dir: &Path, keep: usize, made: &Path) {
-    for old in list_backup_files(dir).into_iter().skip(keep).filter(|p| p != made) {
+    for old in list_backup_files(dir).into_iter().filter(|p| is_daily(p) == is_daily(made)).skip(keep).filter(|p| p != made) {
         match std::fs::remove_file(&old) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => eprintln!("promptpro: the backup was made, but an old one could not be removed: {}: {e}", old.display()),
             _ => {}
@@ -84,11 +90,11 @@ fn copy(db: &Database, part: &Path) -> Result<(), String> {
     db.vacuum_into(part).and_then(|_| Database::from_path(part.to_path_buf())).and_then(|copy| copy.remove_setting(FILE_SYNC_KEY)).map_err(|e| e.to_string())
 }
 
-/// Writes today's backup if there is none yet, then keeps only the newest `keep`.
+/// Writes today's backup if there is none yet, then keeps only the newest `keep` daily ones.
 /// Returns the new file, or None when today's backup already existed.
 pub fn daily_backup(db: &Database, dir: &Path, today: NaiveDate, keep: usize) -> Result<Option<PathBuf>, String> {
     let today = today.format("%Y-%m-%d").to_string();
-    if list_backup_files(dir).iter().any(|p| stamp(p).is_some_and(|s| s.starts_with(&today))) {
+    if list_backup_files(dir).iter().any(|p| stamp(p) == Some(&today)) {
         return Ok(None);
     }
     let path = write_backup(db, dir, || format!("promptpro-{today}.db"))?;

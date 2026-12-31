@@ -107,7 +107,17 @@ async function startAgain(...args) {
   focusApp(app.pid)
 }
 const waitUntil = async (check, what, ms = 6000) => {
-  for (const end = Date.now() + ms; Date.now() < end; await sleep(150)) if (check()) return
+  for (const end = Date.now() + ms; Date.now() < end; await sleep(150)) {
+    try {
+      if (check()) return
+    } catch (e) {
+      // System Events can answer "Invalid index" for a moment while a window closes. It says the same when
+      // PromptPro is gone, so that is checked, and the wait goes on only while it runs.
+      if (!String(e.message).includes('Invalid index')) throw e
+      assert.equal(app.exitCode ?? app.signalCode, null, `PromptPro quit while waiting for ${what}`)
+      console.log(`System Events did not list PromptPro, which is running, while waiting for ${what}`)
+    }
+  }
   throw new Error(`timed out waiting for ${what}`)
 }
 

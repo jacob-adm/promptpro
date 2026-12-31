@@ -22,6 +22,8 @@ function loadBroker(native: { reply?: unknown; error?: string } = {}) {
       if (p === 'chrome.runtime.sendNativeMessage') {
         return (_host: string, msg: unknown, cb: (r: unknown) => void) => { nativeCalls.push(msg); cb(native.error ? undefined : native.reply ?? { status: 'ok', data: [] }); };
       }
+      // A picker the user opened: pickerAccess.test.ts checks who gets such a token.
+      if (p === 'chrome.storage.session.get') return async () => ({ 'picker:7': { token: 't' } });
       if (p === 'chrome.storage.local.get') return async () => ({ ...stored });
       if (p === 'chrome.storage.local.set') return async (values: object) => { Object.assign(stored, values); };
       if (key === 'then') return undefined;
@@ -43,6 +45,7 @@ function loadBroker(native: { reply?: unknown; error?: string } = {}) {
 
 const sidePanel = { id: ID, url: `${BASE}sidepanel/sidepanel.html` };
 const picker = { id: ID, url: `${BASE}picker/picker.html`, tab: { id: 7, url: 'https://github.com/x' } };
+const opened = { token: 't', page: 'real' };
 const contentScript = { id: ID, url: 'https://github.com/x', tab: { id: 7, url: 'https://github.com/x' } };
 
 const PRIVILEGED = [
@@ -84,7 +87,7 @@ describe('extension message broker senders', () => {
   it('still serves the side panel and the picker', async () => {
     const { send } = loadBroker();
     expect((await send({ action: 'LIST_PROMPTS' }, sidePanel)).success).toBe(true);
-    expect((await send({ action: 'LIST_PROMPTS' }, picker)).success).toBe(true);
+    expect((await send({ action: 'LIST_PROMPTS', ...opened }, picker)).success).toBe(true);
     expect((await send({ action: 'DELETE_PROMPT', id: 'p1' }, sidePanel)).success).toBe(true);
   });
 });
@@ -133,7 +136,7 @@ describe('changes made while the library cannot be reached', () => {
 
     native.error = undefined;
     nativeCalls.length = 0;
-    await Promise.all([send({ action: 'LIST_PROMPTS' }, sidePanel), send({ action: 'LIST_PROMPTS' }, picker)]);
+    await Promise.all([send({ action: 'LIST_PROMPTS' }, sidePanel), send({ action: 'LIST_PROMPTS', ...opened }, picker)]);
     expect(nativeCalls).toMatchObject([
       { type: 'save_prompt', id: 'n1', text: 'final' },
       { type: 'get_prompt', id: 'n1' },

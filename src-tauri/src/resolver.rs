@@ -4,7 +4,7 @@
 //! bracket tokens (`[RUNCLIP]`, `[KEYS=...]`, `[SPLITLOOP]`, clipboard transforms, ...).
 //! Token names are kept for compatibility; the implementation is PromptPro's own.
 
-use crate::db::Database;
+use crate::db::{Database, Prompt};
 use arboard::Clipboard;
 use chrono::Local;
 use regex::Regex;
@@ -847,6 +847,35 @@ pub struct TemplateResolution {
     pub highest_clip: usize,
     /// The first clip number named that the queue does not have.
     pub missing_clip: Option<usize>,
+    /// The texts of the prompts it includes, in the order they were put in.
+    pub included: Vec<String>,
+    /// Includes and repeat counts left as written, each with the reason. Such a prompt is not used.
+    pub problems: Vec<String>,
+}
+
+/// The largest count in a code such as [TAB=3]. One prompt could otherwise ask for more memory than there is.
+const MAX_REPEAT: usize = 1000;
+
+/// The one prompt an include names: by its id, or by its category or the start of its text. Two that fit are
+/// refused, so a prompt added later never takes another one's place. `template` is the prompt being filled,
+/// which may be in the category it names.
+fn included_prompt<'a>(prompts: &'a [Prompt], name: &str, template: &str) -> Result<&'a Prompt, String> {
+    if let Some(p) = prompts.iter().find(|p| p.id == name) {
+        return Ok(p);
+    }
+    let wanted = name.trim().to_lowercase();
+    if wanted.is_empty() {
+        return Err("an include in this prompt names no prompt".to_string());
+    }
+    let fits: Vec<&Prompt> = prompts
+        .iter()
+        .filter(|p| p.text != template && (p.category.to_lowercase() == wanted || p.text.to_lowercase().starts_with(&wanted)))
+        .collect();
+    match fits[..] {
+        [one] => Ok(one),
+        [] => Err(format!("this prompt includes \"{name}\", and no prompt has that name")),
+        _ => Err(format!("this prompt includes \"{name}\", and {} prompts fit that name: write more of how it starts, or its id", fits.len())),
+    }
 }
 
 /// Whether resolving may touch the file system. A preview never does: it only lists the files.
@@ -1053,6 +1082,7 @@ fn resolve_with(
         }
     }
 
+    let mut problems: Vec<String> = Vec::new();
     let mut mimic = false;
     let mut mimic_delay_ms = None;
     if let Ok(re_mimic) = pattern(r#"\[MIMIC(?:\s+DELAY="?(\d+)"?)?\]"#) {
@@ -1070,7 +1100,10 @@ fn resolve_with(
     if let Ok(re_repeat) = pattern(r"(?i)\[(TAB|ENTER|SPACE|BACK|BACKSPACE|DELETE|LEFT|RIGHT|UP|DOWN|HOME|END)=(\d+)\]") {
         current_text = re_repeat.replace_all(&current_text, |caps: &regex::Captures| {
             let key = caps[1].to_uppercase();
-            let count = caps[2].parse::<usize>().unwrap_or(1);
+            let Some(count) = caps[2].parse::<usize>().ok().filter(|n| *n <= MAX_REPEAT) else {
+                problems.push(format!("{} repeats a key more than {MAX_REPEAT} times", &caps[0]));
+                return caps[0].to_string();
+            };
             let ch = match key.as_str() {
                 "TAB" => "\t",
                 "ENTER" => "\n",
@@ -1154,10 +1187,29 @@ fn resolve_with(
         });
 
     // 2. Recursive include resolution & ArsClip modular sub-prompts ([RUNCLIP] / [INLINECLIP])
+    let mut included: Vec<String> = Vec::new();
     if let Some(database) = db {
-        for _ in 0..5 {
+        // The text of the prompt an include names, or None, which leaves the code as written and says why.
+        let mut find = |prompts: &[Prompt], name: &str| match included_prompt(prompts, name, template) {
+            Ok(p) => {
+                included.push(p.text.clone());
+                Some(p.text.clone())
+            }
+            Err(why) => {
+                if !problems.contains(&why) {
+                    problems.push(why);
+                }
+                None
+            }
+        };
+        let mut too_deep = false;
+        for round in 0.. {
             // The library is read only for a prompt that includes another: an import checks thousands.
             if !["{{include:", "[RUNCLIP", "[INLINECLIP"].iter().any(|code| current_text.contains(code)) {
+                break;
+            }
+            if round == 5 {
+                too_deep = true;
                 break;
             }
             let mut substituted = false;
@@ -1191,16 +1243,9 @@ fn resolve_with(
 
                     for (raw_inc, target_name) in found_includes {
                         let full_token = format!("{{{{{}}}}}", raw_inc);
-                        let target_lower = target_name.to_lowercase();
-                        if let Some(matched) = all_prompts.iter().find(|p| {
-                            p.id == target_name
-                                || p.category.to_lowercase() == target_lower
-                                || p.text.to_lowercase().starts_with(&target_lower)
-                        }) {
-                            current_text = current_text.replace(&full_token, &matched.text);
+                        if let Some(text) = find(&all_prompts, &target_name) {
+                            current_text = current_text.replace(&full_token, &text);
                             substituted = true;
-                        } else {
-                            current_text = current_text.replace(&full_token, "");
                         }
                     }
                 }
@@ -1215,30 +1260,23 @@ fn resolve_with(
                         for cap in re_runclip.captures_iter(&current_text) {
                             let name = cap.get(1).or_else(|| cap.get(3)).map(|m| m.as_str()).unwrap_or("");
                             let pos = cap.get(2).map(|m| m.as_str().to_lowercase()).unwrap_or_else(|| "inline".to_string());
-                            let target_lower = name.to_lowercase();
-                            if let Some(matched) = all_prompts.iter().find(|p| {
-                                p.id == name
-                                    || p.category.to_lowercase() == target_lower
-                                    || p.text.to_lowercase().starts_with(&target_lower)
-                            }) {
+                            if let Some(text) = find(&all_prompts, name) {
                                 match pos.as_str() {
                                     "before" => {
                                         if !prepended.is_empty() { prepended.push_str("\n\n"); }
-                                        prepended.push_str(&matched.text);
+                                        prepended.push_str(&text);
                                         stripped = stripped.replace(&cap[0], "");
                                     }
                                     "after" => {
                                         if !appended.is_empty() { appended.push_str("\n\n"); }
-                                        appended.push_str(&matched.text);
+                                        appended.push_str(&text);
                                         stripped = stripped.replace(&cap[0], "");
                                     }
                                     _ => {
-                                        stripped = stripped.replace(&cap[0], &matched.text);
+                                        stripped = stripped.replace(&cap[0], &text);
                                     }
                                 }
                                 substituted = true;
-                            } else {
-                                stripped = stripped.replace(&cap[0], "");
                             }
                         }
 
@@ -1257,16 +1295,12 @@ fn resolve_with(
                     if let Ok(re_inline) = pattern(r#"\[INLINECLIP(?:\s+NAME="([^"]*)"|="([^"]*)")\]"#) {
                         current_text = re_inline.replace_all(&current_text, |cap: &regex::Captures| {
                             let name = cap.get(1).or_else(|| cap.get(2)).map(|m| m.as_str()).unwrap_or("");
-                            let target_lower = name.to_lowercase();
-                            if let Some(matched) = all_prompts.iter().find(|p| {
-                                p.id == name
-                                    || p.category.to_lowercase() == target_lower
-                                    || p.text.to_lowercase().starts_with(&target_lower)
-                            }) {
-                                substituted = true;
-                                matched.text.clone()
-                            } else {
-                                String::new()
+                            match find(&all_prompts, name) {
+                                Some(text) => {
+                                    substituted = true;
+                                    text
+                                }
+                                None => cap[0].to_string(),
                             }
                         }).to_string();
                     }
@@ -1276,6 +1310,9 @@ fn resolve_with(
             if !substituted {
                 break;
             }
+        }
+        if too_deep && problems.is_empty() {
+            problems.push("this prompt includes itself, or its includes go more than five deep".to_string());
         }
     }
 
@@ -1871,7 +1908,7 @@ fn resolve_with(
 
     // Write resolved text to any requested [TOTEXTFILE] destinations (never in a preview). A relative
     // path is never written, and a protected one only once the person confirmed that exact path.
-    for target_path in to_text_files.iter().filter(|_| files == FileAccess::Allowed) {
+    for target_path in to_text_files.iter().filter(|_| files == FileAccess::Allowed && problems.is_empty()) {
         let Some(p) = crate::permissions::writable(db, target_path) else { continue };
         if let Some(parent) = p.parent() {
             let _ = std::fs::create_dir_all(parent);
@@ -1901,6 +1938,8 @@ fn resolve_with(
         taken,
         highest_clip,
         missing_clip,
+        included,
+        problems,
     }
 }
 
@@ -2404,4 +2443,91 @@ mod needs_clipboard_tests {
         assert!(checked >= 40, "only {checked} examples were found in the manual");
     }
 
+}
+
+#[cfg(test)]
+mod refused_tests {
+    use super::*;
+
+    fn library(prompts: &[(&str, &str, &str)]) -> (tempfile::TempDir, Database) {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::from_path(dir.path().join("t.db")).unwrap();
+        for (id, text, category) in prompts {
+            let now = chrono::Utc::now();
+            db.create_prompt(&Prompt { id: (*id).into(), user_id: "local".into(), text: (*text).into(), category: (*category).into(),
+                context_id: "default".into(), created_at: now, updated_at: now, is_favorite: false, last_used: None }).unwrap();
+        }
+        (dir, db)
+    }
+
+    fn fill(db: &Database, text: &str) -> TemplateResolution {
+        preview_template_context(text, &HashMap::new(), None, None, Some(db), None, None, None)
+    }
+
+    const CODES: [&str; 4] = ["{{include:@}}", "[RUNCLIP NAME=\"@\"]", "[RUNCLIP NAME=\"@\" POSITION=\"before\"]", "[INLINECLIP NAME=\"@\"]"];
+
+    #[test]
+    fn an_include_takes_the_one_prompt_that_fits_and_never_another() {
+        let (_dir, db) = library(&[("one", "Signature: Ann", "Endings"), ("two", "Hello there", "Greetings")]);
+        for code in CODES {
+            for (name, want) in [("one", "Signature: Ann"), ("signature", "Signature: Ann"), ("greetings", "Hello there")] {
+                let r = fill(&db, &code.replace('@', name));
+                assert!(r.text.contains(want) && r.problems.is_empty(), "{code} {name}: {:?}", (r.text, r.problems));
+                assert_eq!(r.included, [want]);
+            }
+        }
+        let now = chrono::Utc::now();
+        db.create_prompt(&Prompt { id: "three".into(), user_id: "local".into(), text: "Signature".into(), category: "New".into(),
+            context_id: "default".into(), created_at: now, updated_at: now, is_favorite: false, last_used: None }).unwrap();
+        for code in CODES {
+            let text = code.replace('@', "Signature");
+            let r = fill(&db, &text);
+            assert!(r.problems.len() == 1 && r.problems[0].contains("2 prompts fit"), "{code}: {:?}", r.problems);
+            assert!(r.text.contains(&text) && r.included.is_empty(), "{code}: {}", r.text);
+            let r = fill(&db, &code.replace('@', "one"));
+            assert!(r.problems.is_empty(), "the id always works: {:?}", r.problems);
+        }
+    }
+
+    #[test]
+    fn an_include_that_names_nothing_says_so() {
+        let (_dir, db) = library(&[("one", "Text", "General")]);
+        for code in CODES {
+            for name in ["gone", " "] {
+                assert_eq!(fill(&db, &code.replace('@', name)).problems.len(), 1, "{code} {name:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_prompt_may_be_in_the_category_it_includes_but_not_include_itself() {
+        let (_dir, db) = library(&[("a", "Use {{include:Rules}}", "Rules"), ("b", "Be kind.", "Rules"), ("c", "Again {{include:c}}", "Loop")]);
+        assert_eq!(fill(&db, "Use {{include:Rules}}").text, "Use Be kind.");
+        let r = fill(&db, "Again {{include:c}}");
+        assert!(r.problems.len() == 1 && r.problems[0].contains("includes itself"), "{:?}", r.problems);
+    }
+
+    #[test]
+    fn a_huge_repeat_count_is_refused_and_a_large_one_works() {
+        for key in ["TAB", "enter", "SPACE", "BACKSPACE", "DELETE", "LEFT"] {
+            for count in ["1001", "99999999999999", "99999999999999999999999999"] {
+                let text = format!("a[{key}={count}]b");
+                let r = resolve_template_context(&text, &HashMap::new(), None, None, None, None, None, None);
+                assert_eq!((r.text.as_str(), r.problems.len()), (text.as_str(), 1));
+            }
+        }
+        let r = resolve_template_context("[SPACE=1000]", &HashMap::new(), None, None, None, None, None, None);
+        assert_eq!((r.text.len(), r.problems.len()), (1000, 0));
+    }
+
+    #[test]
+    fn a_refused_prompt_writes_no_file() {
+        let (dir, db) = library(&[]);
+        let out = dir.path().join("out.txt");
+        let text = format!("{{{{include:gone}}}} [TOTEXTFILE=\"{}\"]", out.display());
+        crate::permissions::allow(&db, &text).unwrap();
+        let r = resolve_template_context(&text, &HashMap::new(), None, None, Some(&db), None, None, None);
+        assert_eq!(r.problems.len(), 1);
+        assert!(!out.exists());
+    }
 }

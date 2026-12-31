@@ -30,9 +30,9 @@ Releases 1.1.9 and earlier are not notarized. For those, macOS says Apple could 
 
 ## Linux
 
-Install the `.deb` with `sudo apt install ./<file>.deb`, which also installs the libraries it needs. Each release's `.deb` is installed and started on a clean Ubuntu 22.04 before it is published.
+Install the `.deb` with `sudo apt install ./<file>.deb`, which also installs the libraries it needs. Each release's `.deb` is installed and started on a clean Ubuntu 22.04 before it is published. **It does not install on Ubuntu 24.04 or Debian 13:** they no longer have a library it needs, `libwebkit2gtk-4.0-37`. There, use the `.AppImage`.
 
-To use the `.AppImage`, make it executable (`chmod +x <file>.AppImage`) and run it.
+To use the `.AppImage`, make it executable (`chmod +x <file>.AppImage`) and run it. If it says it needs FUSE, install it with `sudo apt install libfuse2` on Ubuntu 22.04 or `sudo apt install libfuse2t64` on Ubuntu 24.04. On 24.04 the app inside the 1.1.22 AppImage was started in a container, not on a real desktop.
 
 ## Browser extension
 

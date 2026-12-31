@@ -20,20 +20,25 @@ native messaging helper, `promptpro-host`, over standard input and output. A com
   anything a password manager marks as private, text that looks like a secret such as an API key,
   and apps you tell it to ignore.
 - **Web pages cannot read your library.** The extension's prompt picker runs in an extension
-  frame, so a page receives only the text you insert. A page cannot message the extension, and the
-  helper accepts only the PromptPro extension.
+  frame, so a page receives only the text you insert. The picker answers only when you opened it, not
+  when a page loads it. A page cannot message the extension, and the helper accepts only the PromptPro
+  extension.
 - **The command line program writes only when told to.** `promptpro-cli` changes the library only
-  when you run `add`, `edit`, `favorite`, `delete`, `restore`, `import` or `compare --save`, or
-  start its MCP server with `--allow-write`; otherwise it opens the database read-only. The only file
-  it writes is the one you name for `export`. It presses no keys, reads a file only when you name it on
+  when you run `add`, `edit`, `favorite`, `delete`, `checkpoint`, `restore`, `import`, `compare --save`,
+  `wait --take`, or a `category`, `context`, `library`, `pin` or `inbox` command that changes something,
+  or start its MCP server with `--allow-write`; otherwise it opens the database read-only. It writes two
+  kinds of files: the one you name for `export`, and a copy of the library in the backups folder when
+  you run `backup`, which then removes the oldest copies made by hand beyond 14. It presses no keys, reads a file only when you name it on
   the command line, and reads the clipboard only when given `--clipboard`.
 - **Agents read; writing is off by default.** The MCP server never reads the clipboard. An agent
   connected to it can read every prompt in the library. With `--allow-write` it can also add and edit
-  prompts, not delete them, and the text it replaces is kept in the prompt's history. An agent that
+  prompts, mark favorites, restore earlier versions and move a prompt it waited for to another
+  category, not delete any, and the text it replaces is kept in the prompt's history. An agent that
   can run commands as you can also run the ones that write.
 - **Prompts that touch files or send by themselves ask first.** A prompt that reads or writes a
-  file, or presses Enter after inserting, runs only after you allow that prompt in the app, and
-  asks again when it changes. An import allows nothing.
+  file, presses Enter after inserting, or types its text key by key (where a line break is a press of Enter),
+  runs only after you allow that prompt in the app, and asks again when it, or a prompt it includes,
+  changes. An import allows nothing.
 - **Hidden characters are shown.** Before text with invisible characters is inserted, PromptPro
   marks each one and lets you strip them.
 - **Sign-in and bank sites are left alone.** Save Selection saves nothing from password manager,

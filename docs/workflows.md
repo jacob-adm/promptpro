@@ -85,7 +85,7 @@ Both runs also check the Privacy page's two facts on the running app (`privacy.e
 | W-95 | Extension | Fill a prompt from the extension: variables and an included prompt from the library | verified | tests/e2e-app/extension.e2e.mjs |
 | W-96 | Extension | Insert a prompt from the extension into the text box last clicked on a web page | verified | tests/e2e-app/extension.e2e.mjs |
 | W-97 | Extension | Save text selected on a web page as a prompt, as the right-click menu item does | verified | tests/e2e-app/extension.e2e.mjs |
-| W-101 | Extension | The web page cannot read the in-page picker: prompts, the variables form or the clipboard | verified | tests/e2e-app/extension.e2e.mjs |
+| W-101 | Extension | The web page cannot read the in-page picker: prompts, the variables form or the clipboard, and a picker it adds itself lists nothing | verified | tests/e2e-app/extension.e2e.mjs |
 | W-102 | Extension | Manage the library from the side panel: new, search, category, favourite, edit and delete | verified | tests/e2e-app/extension.e2e.mjs |
 | W-103 | Extension | Copy and insert a prompt from its side panel card, filling its variables first | verified | tests/e2e-app/extension.e2e.mjs |
 | W-104 | Extension | Use the side panel clip stream: starts empty, grab (never a secret), select, merge, JSON, clean, copy, insert, pop, delete and purge | verified | tests/e2e-app/extension.e2e.mjs |
