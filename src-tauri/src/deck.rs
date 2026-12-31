@@ -113,9 +113,12 @@ fn on_deck_event(window: &tauri::Window, event: &tauri::WindowEvent) {
         // Clicking into another app or window puts the Deck away, as Escape does. Only the Deck
         // hides: the person may have clicked into PromptPro's own main window.
         tauri::WindowEvent::Focused(false) => {
-            if window.is_visible().unwrap_or(false) {
-                let _ = window.hide();
-            }
+            let window = window.clone();
+            crate::focus::when_left(&window.clone(), move || {
+                if window.is_visible().unwrap_or(false) {
+                    let _ = window.hide();
+                }
+            });
         }
         _ => {}
     }

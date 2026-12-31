@@ -50,3 +50,28 @@ pub fn take(window: &Window) -> tauri::Result<()> {
         });
     })
 }
+
+/// Runs `then` when the person has really left `window`, which just reported that it lost the keyboard.
+#[cfg(not(windows))]
+pub fn when_left(_window: &Window, then: impl FnOnce() + Send + 'static) {
+    then()
+}
+
+/// On Windows a window also reports that when the web page inside it takes the keyboard, which happens each time the
+/// Deck opens. So wait until the change is over, and run `then` only if another window is in front.
+#[cfg(windows)]
+pub fn when_left(window: &Window, then: impl FnOnce() + Send + 'static) {
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetForegroundWindow() -> isize;
+    }
+    let Ok(own) = window.hwnd() else { return then() };
+    let own = own.0;
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        // SAFETY: takes no arguments and only returns a handle, 0 when no window is in front.
+        if unsafe { GetForegroundWindow() } != own {
+            then()
+        }
+    });
+}

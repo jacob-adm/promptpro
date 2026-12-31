@@ -130,7 +130,7 @@ Step 'Browser helper is registered' {
 # Opens the Deck for the first time after a fresh start and watches it for three seconds without touching anything.
 Start-Process notepad
 foreach ($round in 1..3) {
-  Step "The Deck stays open the first time, start $round" {
+  Step "The Deck stays open until another program is in front, start $round" {
     if ($round -gt 1) {
       Stop-Process -Id $script:running.Id -Force; Start-Sleep -Seconds 2
       $script:running = Start-Process $script:app -PassThru
@@ -147,8 +147,10 @@ foreach ($round in 1..3) {
     }
     $stayed = [Win]::Title([Win]::GetForegroundWindow()) -eq $deck
     Picture "first-open-$round"
-    if ($stayed) { [Win]::Chord(0x1B); Start-Sleep -Milliseconds 500 }
     if (-not $stayed) { throw ($seen -join '; ') }
+    # Going to another program puts the Deck away.
+    BringForward 'Notepad' | Out-Null
+    WaitFor { [Win]::Find($deck) -eq [IntPtr]::Zero } 'the Command Deck to go away after Notepad came to the front' 5 | Out-Null
     $seen -join '; '
   }
 }
