@@ -31,6 +31,30 @@ public static class Win {
     EnumWindows((h, p) => { if (IsWindowVisible(h) && Title(h).Contains(part)) { found = h; return false; } return true; }, IntPtr.Zero);
     return found;
   }
+  [StructLayout(LayoutKind.Sequential)] struct Rect { public int L, T, R, B; }
+  [StructLayout(LayoutKind.Sequential)] struct GuiInfo { public int Size, Flags; public IntPtr Active, Focus, Capture, Menu, Move, Caret; public Rect Area; }
+  [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread, ref GuiInfo info);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint process);
+  [DllImport("user32.dll")] static extern short GetAsyncKeyState(int vk);
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out Rect r);
+  [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] static extern void mouse_event(uint flags, int x, int y, uint data, UIntPtr extra);
+  // What could keep a shortcut from working: keys that Windows takes for pressed, and windows in a menu (flags 4, 8 and 16).
+  public static string State(params IntPtr[] windows) {
+    var s = new StringBuilder("keys down:");
+    foreach (var k in new[] { 0x10, 0x11, 0x12, 0xA4, 0xA5, 0x5B, 0x20 }) if ((GetAsyncKeyState(k) & 0x8000) != 0) s.Append(" " + k.ToString("X"));
+    foreach (var w in windows) {
+      uint process; var info = new GuiInfo(); info.Size = Marshal.SizeOf(info);
+      GetGUIThreadInfo(GetWindowThreadProcessId(w, out process), ref info);
+      s.Append("; '" + Title(w) + "' flags " + info.Flags + " menu owner " + info.Menu + " active '" + Title(info.Active) + "'");
+    }
+    return s.ToString();
+  }
+  // Clicks the window's title bar, as a person does to go to it.
+  public static void ClickTitle(IntPtr h) {
+    Rect r; GetWindowRect(h, out r); SetCursorPos(r.L + 200, r.T + 15); System.Threading.Thread.Sleep(50);
+    mouse_event(2, 0, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(30); mouse_event(4, 0, 0, 0, UIntPtr.Zero);
+  }
   // Notes every 5 ms, in the background, whether the window named `part` is shown and which window is in front.
   static volatile bool watching; static System.Threading.Thread watcher; static List<string> seen;
   public static void Watch(string part) {
@@ -75,6 +99,17 @@ function Step($name, [scriptblock]$body) {
   $results.Add([pscustomobject]@{ Step = $name; Result = if ($ok) { 'passed' } else { 'FAILED' }; Note = "$note" })
   Write-Host "$(if ($ok) { 'passed' } else { 'FAILED' })  $name  $note"
   try { Picture ($name -replace '[^A-Za-z0-9]+', '-') } catch { Write-Host "no screenshot: $($_.Exception.Message)" }
+}
+function ClickOn($part) {
+  $h = WaitFor { $h = [Win]::Find($part); if ($h -ne [IntPtr]::Zero) { $h } } "a window named $part" 40
+  [Win]::ClickTitle($h)
+  WaitFor { [Win]::GetForegroundWindow() -eq $h } "$part to come to the front after a click" 5 | Out-Null
+}
+function StartAgain {
+  Stop-Process -Id $script:running.Id -Force; Start-Sleep -Seconds 2
+  $script:running = Start-Process $script:app -PassThru
+  WaitFor { [Win]::Find('PromptPro') -ne [IntPtr]::Zero } 'the main window' 60 | Out-Null
+  Start-Sleep -Seconds 5
 }
 function BringForward($part) {
   $h = WaitFor { $h = [Win]::Find($part); if ($h -ne [IntPtr]::Zero) { $h } } "a window named $part" 40
@@ -147,13 +182,8 @@ Step 'Browser helper is registered' {
 Start-Process notepad
 foreach ($round in 1..3) {
   Step "The Deck stays open until another program is in front, start $round" {
-    if ($round -gt 1) {
-      Stop-Process -Id $script:running.Id -Force; Start-Sleep -Seconds 2
-      $script:running = Start-Process $script:app -PassThru
-      WaitFor { [Win]::Find('PromptPro') -ne [IntPtr]::Zero } 'the main window' 60 | Out-Null
-      Start-Sleep -Seconds 5
-    }
-    BringForward 'Notepad' | Out-Null
+    if ($round -gt 1) { StartAgain }
+    ClickOn 'Notepad'
     [Win]::Chord(0x11, 0x10, 0x20)
     $clock = [Diagnostics.Stopwatch]::StartNew(); $seen = @(); $last = ''
     while ($clock.ElapsedMilliseconds -lt 3000) {
@@ -165,36 +195,42 @@ foreach ($round in 1..3) {
     Picture "first-open-$round"
     if (-not $stayed) { throw ($seen -join '; ') }
     # Going to another program puts the Deck away.
-    BringForward 'Notepad' | Out-Null
+    ClickOn 'Notepad'
     WaitFor { [Win]::Find($deck) -eq [IntPtr]::Zero } 'the Command Deck to go away after Notepad came to the front' 5 | Out-Null
     $seen -join '; '
   }
 }
-# Opens the Deck twelve times and leaves it in turn with Escape and by going to Notepad, at once or after a second.
-Step 'The Deck opens twelve times in a row' {
-  $lines = @(); $bad = 0
-  foreach ($n in 0..11) {
-    $escape = $n % 2 -eq 0; $pause = $n % 4 -ge 2
-    BringForward 'Notepad' | Out-Null
-    [Win]::Watch($deck)
-    [Win]::Chord(0x11, 0x10, 0x20)
-    Start-Sleep -Milliseconds 1500
-    $open = [Win]::Title([Win]::GetForegroundWindow()) -eq $deck
-    if (-not $open) { $bad++ }
-    if ($open -and $escape) { [Win]::Chord(0x1B) } else { BringForward 'Notepad' | Out-Null }
-    $end = (Get-Date).AddSeconds(3)
-    while ([Win]::Find($deck) -ne [IntPtr]::Zero -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 20 }
-    if ([Win]::Find($deck) -ne [IntPtr]::Zero) { $bad++; $lines += "$($n + 1): did not go away" }
-    $lines += "$($n + 1) $(if ($open) { 'open' } else { 'NOT OPEN' }), left with $(if ($escape) { 'Escape' } else { 'Notepad' }): $([Win]::Watched())"
-    if ($pause) { Start-Sleep -Seconds 1 }
+# Opens the Deck, leaves it in one of the ways a person can, and opens it again: does the shortcut still work?
+foreach ($way in 'Escape', 'a click', 'Alt+Tab', 'an Alt tap and a switch') {
+  Step "The shortcut still works after leaving the Deck with $way" {
+    ClickOn 'Notepad'
+    $lines = @(); $bad = 0
+    foreach ($n in 1..4) {
+      [Win]::Watch($deck)
+      [Win]::Chord(0x11, 0x10, 0x20)
+      Start-Sleep -Milliseconds 1000
+      $open = [Win]::Title([Win]::GetForegroundWindow()) -eq $deck
+      if (-not $open) { $bad++; $lines += "$n state: $([Win]::State([Win]::Find('PromptPro'), [Win]::Find('Notepad')))" }
+      else {
+        switch ($way) {
+          'Escape' { [Win]::Chord(0x1B) }
+          'a click' { ClickOn 'Notepad' }
+          'Alt+Tab' { [Win]::Chord(0x12, 0x09) }
+          default { BringForward 'Notepad' | Out-Null }
+        }
+      }
+      Start-Sleep -Milliseconds 700
+      if ([Win]::Find($deck) -ne [IntPtr]::Zero) { $bad++; $lines += "${n}: did not go away" }
+      $lines += "$n $(if ($open) { 'open' } else { 'NOT OPEN' }): $([Win]::Watched())"
+    }
+    @("== $way") + $lines | Add-Content (Join-Path $out 'opens.txt') -Encoding utf8
+    if ($bad) { StartAgain; throw "$bad faults in 4 openings; see opens.txt" }
+    '4 of 4'
   }
-  $lines | Set-Content (Join-Path $out 'opens.txt') -Encoding utf8
-  $lines | ForEach-Object { Write-Host "  $_" }
-  if ($bad) { throw "$bad faults in 12 openings; see opens.txt" }
-  '12 of 12 opened and went away'
 }
 Step 'Paste into Notepad' {
-  $h = BringForward 'Notepad'
+  ClickOn 'Notepad'
+  $h = [Win]::Find('Notepad')
   Insert
   Same (NotepadText $h)
 }
