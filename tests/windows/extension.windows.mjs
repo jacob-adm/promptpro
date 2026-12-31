@@ -75,6 +75,20 @@ async function whyNoHelper(browser, name) {
   return `the extension cannot reach the helper. ${name} says: ${said}. Asked directly: ${direct}. ${manifest}: ${readFileSync(manifest, 'utf8')}`
 }
 
+/** Keeps the short messages the side panel shows, which are gone before a failed test can read them. */
+const NOTE_MESSAGES = `(() => {
+  window.messagesSeen = []
+  new MutationObserver(all => all.forEach(m => m.addedNodes.forEach(n => n.className?.includes?.('toast') && messagesSeen.push(n.textContent))))
+    .observe(document.body, { childList: true, subtree: true })
+})()`
+
+/** The side panel's messages so far, and the browser's windows and tabs. */
+async function seen(browser) {
+  const messages = await browser.ui.value('JSON.stringify(window.messagesSeen)')
+  const tabs = await browser.ui.value(`chrome.windows.getAll({ populate: true }).then(all => JSON.stringify(all.map(w => [w.type, w.state, w.focused, w.tabs.map(t => [t.active, t.url])])))`)
+  return `messages ${messages}; windows ${tabs}`
+}
+
 /** Runs `fn` with the extension on a new browser profile, beside the running app. */
 async function withExtension(fn, name = 'chrome') {
   const { exe } = BROWSERS[name]
@@ -137,7 +151,18 @@ for (const [name, title] of [['chrome', 'Google Chrome'], ['edge', 'Microsoft Ed
     // As on a computer where PromptPro was never installed: the browser finds no helper.
     assert.equal(spawnSync('reg', ['delete', key, '/f']).status, 0)
     try {
-      await withPage(url => withoutTheApp(() => openExtension(profile, { browser: exe, pipe: true, args: [] }), url))
+      let browser
+      const open = async () => {
+        browser = await openExtension(profile, { browser: exe, pipe: true, args: [] })
+        await browser.ui.value(NOTE_MESSAGES)
+        const close = browser.close
+        browser.close = async () => {
+          console.log(`${name} without the app: ${await seen(browser).catch(e => e.message)}`)
+          await close()
+        }
+        return browser
+      }
+      await withPage(url => withoutTheApp(open, url))
     } finally {
       spawnSync('reg', ['add', key, '/ve', '/t', 'REG_SZ', '/d', manifest, '/f'])
       try { rmSync(profile, { recursive: true, force: true, maxRetries: 5 }) } catch { /* never hide the test's own error */ }

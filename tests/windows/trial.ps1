@@ -164,7 +164,11 @@ Step 'Install' {
   if ($p.ExitCode -ne 0) { throw "the installer ended with $($p.ExitCode)" }
   $script:app = (Get-ChildItem "$env:LOCALAPPDATA\PromptPro", "$env:ProgramFiles\PromptPro" -Filter 'PromptPro.exe' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1).FullName
   if (-not $script:app) { throw 'PromptPro.exe was not installed' }
-  (Get-ChildItem (Split-Path $script:app) -Filter *.exe).Name -join ', '
+  $programs = Get-ChildItem (Split-Path $script:app) -Filter *.exe
+  foreach ($p in $programs) {
+    if ([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($p.FullName)) -match '(?i)vertdll\.dll') { throw "$($p.Name) needs vertdll.dll and does not start" }
+  }
+  $programs.Name -join ', '
 }
 $library = "$env:APPDATA\com.promptpro.dev\promptpro.db"
 Step 'Start' {
@@ -183,12 +187,15 @@ Step 'Command line adds the prompt' {
   if ($LASTEXITCODE -ne 0) { throw "$said" }
   (& $cli --version) -join ' '
 }
-Step 'Browser helper is registered' {
+Step 'Browser helper is registered and starts' {
   $key = 'HKCU:\Software\Google\Chrome\NativeMessagingHosts\com.promptpro.host'
   $manifest = (Get-Item $key).GetValue('')
   $path = (Get-Content $manifest -Raw | ConvertFrom-Json).path
   if (-not (Test-Path $path)) { throw "the helper is not at $path" }
-  'registered for Chrome'
+  # Without a request it ends at once, and well.
+  cmd /c "`"$path`" < nul"
+  if ($LASTEXITCODE -ne 0) { throw ('the helper ended with 0x{0:X8}' -f $LASTEXITCODE) }
+  'registered for Chrome, and it starts'
 }
 # Opens the Deck for the first time after a fresh start and watches it for three seconds without touching anything.
 Start-Process notepad

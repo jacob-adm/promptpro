@@ -369,7 +369,24 @@ fn write_message<W: Write>(writer: &mut W, response: &HostResponse) -> Result<()
     Ok(())
 }
 
+/// Names the library that Rust's locks need. The import files of the old `windows` crates that Tauri 1 brings along say
+/// `vertdll.dll` for these three, which loads only inside an enclave: the helper then ended with 0xC0000142 before
+/// `main`. What this program itself links comes first, so these win.
+#[cfg(windows)]
+fn link_locks_from_the_right_library() {
+    use std::ffi::c_void;
+    #[link(name = "api-ms-win-core-synch-l1-2-0", kind = "raw-dylib")]
+    extern "system" {
+        fn WaitOnAddress(address: *const c_void, compare: *const c_void, size: usize, milliseconds: u32) -> i32;
+        fn WakeByAddressSingle(address: *const c_void);
+        fn WakeByAddressAll(address: *const c_void);
+    }
+    std::hint::black_box([WaitOnAddress as usize, WakeByAddressSingle as usize, WakeByAddressAll as usize]);
+}
+
 fn main() -> Result<()> {
+    #[cfg(windows)]
+    link_locks_from_the_right_library();
     let db = match std::env::var("PROMPTPRO_DB_PATH") {
         Ok(custom_path) => Database::from_path(std::path::PathBuf::from(custom_path)),
         Err(_) => Database::open_default(),

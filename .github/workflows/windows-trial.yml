@@ -39,35 +39,16 @@ jobs:
             ~/.cargo/registry
             src-tauri/target
           key: windows-trial-2-${{ hashFiles('src-tauri/Cargo.lock') }}
-      - name: Measure the helper before the trial
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force windows-trial | Out-Null
-          Start-Process (Get-ChildItem ../installer/nsis/*-setup.exe | Select-Object -First 1).FullName -ArgumentList '/S' -Wait
-          $d = "$env:LOCALAPPDATA\PromptPro"
-          foreach ($e in 'promptpro-host.exe', 'promptpro-cli.exe', 'PromptPro.exe') { "== $e"; & 'C:\Program Files\LLVM\bin\llvm-objdump.exe' -p "$d\$e" | Select-String 'DLL Name|Subsystem' } *>&1 | Out-File windows-trial/imports.txt -Encoding utf8
-          node tests/windows/helper-probe.mjs 'before, PowerShell' *>&1 | Out-File windows-trial/helper.txt -Encoding utf8
-          exit 0
-      - name: Measure the helper from bash
-        shell: bash
-        run: node tests/windows/helper-probe.mjs 'before, bash' >> windows-trial/helper.txt 2>&1 || true
       - name: Install, start and insert
         shell: pwsh
         run: ./tests/windows/trial.ps1
-      - name: Measure the helper after the trial
-        if: ${{ !cancelled() }}
-        shell: pwsh
-        run: |
-          node tests/windows/helper-probe.mjs 'after, PowerShell' *>&1 | Out-File windows-trial/helper.txt -Append -Encoding utf8
-          Get-WinEvent -FilterHashtable @{ LogName = 'Application', 'System'; Level = 1, 2, 3 } -MaxEvents 25 -ErrorAction SilentlyContinue | Format-List TimeCreated, ProviderName, Message | Out-File windows-trial/events.txt -Encoding utf8
-          exit 0
       # Also after a failed trial: the two say different things.
       - name: The browser extension with the installed app
         if: ${{ !cancelled() }}
         shell: bash
         run: |
           set -o pipefail
-          node --test --test-concurrency=1 --test-reporter=spec --test-name-pattern='reaches the app' tests/windows/extension.windows.mjs 2>&1 | tee windows-trial/extension.txt
+          node --test --test-concurrency=1 --test-reporter=spec tests/windows/extension.windows.mjs 2>&1 | tee windows-trial/extension.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
