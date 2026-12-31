@@ -31,6 +31,21 @@ public static class Win {
     EnumWindows((h, p) => { if (IsWindowVisible(h) && Title(h).Contains(part)) { found = h; return false; } return true; }, IntPtr.Zero);
     return found;
   }
+  // Notes every 5 ms, in the background, whether the window named `part` is shown and which window is in front.
+  static volatile bool watching; static System.Threading.Thread watcher; static List<string> seen;
+  public static void Watch(string part) {
+    seen = new List<string>(); watching = true;
+    watcher = new System.Threading.Thread(() => {
+      var clock = System.Diagnostics.Stopwatch.StartNew(); string last = "";
+      while (watching) {
+        string now = (Find(part) != IntPtr.Zero ? "shown" : "hidden") + ", in front: '" + Title(GetForegroundWindow()) + "'";
+        if (now != last) { seen.Add(clock.ElapsedMilliseconds + " ms " + now); last = now; }
+        System.Threading.Thread.Sleep(5);
+      }
+    });
+    watcher.Start();
+  }
+  public static string Watched() { watching = false; watcher.Join(); return string.Join("; ", seen); }
   // Presses the keys in order and lets them go in reverse, as a person does with a shortcut.
   public static void Chord(params byte[] keys) {
     foreach (var k in keys) { keybd_event(k, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(30); }
@@ -154,6 +169,29 @@ foreach ($round in 1..3) {
     WaitFor { [Win]::Find($deck) -eq [IntPtr]::Zero } 'the Command Deck to go away after Notepad came to the front' 5 | Out-Null
     $seen -join '; '
   }
+}
+# Opens the Deck twelve times and leaves it in turn with Escape and by going to Notepad, at once or after a second.
+Step 'The Deck opens twelve times in a row' {
+  $lines = @(); $bad = 0
+  foreach ($n in 0..11) {
+    $escape = $n % 2 -eq 0; $pause = $n % 4 -ge 2
+    BringForward 'Notepad' | Out-Null
+    [Win]::Watch($deck)
+    [Win]::Chord(0x11, 0x10, 0x20)
+    Start-Sleep -Milliseconds 1500
+    $open = [Win]::Title([Win]::GetForegroundWindow()) -eq $deck
+    if (-not $open) { $bad++ }
+    if ($open -and $escape) { [Win]::Chord(0x1B) } else { BringForward 'Notepad' | Out-Null }
+    $end = (Get-Date).AddSeconds(3)
+    while ([Win]::Find($deck) -ne [IntPtr]::Zero -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 20 }
+    if ([Win]::Find($deck) -ne [IntPtr]::Zero) { $bad++; $lines += "$($n + 1): did not go away" }
+    $lines += "$($n + 1) $(if ($open) { 'open' } else { 'NOT OPEN' }), left with $(if ($escape) { 'Escape' } else { 'Notepad' }): $([Win]::Watched())"
+    if ($pause) { Start-Sleep -Seconds 1 }
+  }
+  $lines | Set-Content (Join-Path $out 'opens.txt') -Encoding utf8
+  $lines | ForEach-Object { Write-Host "  $_" }
+  if ($bad) { throw "$bad faults in 12 openings; see opens.txt" }
+  '12 of 12 opened and went away'
 }
 Step 'Paste into Notepad' {
   $h = BringForward 'Notepad'
