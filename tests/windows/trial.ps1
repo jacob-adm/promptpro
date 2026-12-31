@@ -39,14 +39,17 @@ public static class Win {
   [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out Rect r);
   [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] static extern void mouse_event(uint flags, int x, int y, uint data, UIntPtr extra);
-  // What could keep a shortcut from working: keys that Windows takes for pressed, and windows in a menu (flags 4, 8 and 16).
+  [DllImport("user32.dll")] static extern IntPtr SendMessageTimeout(IntPtr h, uint msg, IntPtr w, IntPtr l, uint flags, uint ms, out IntPtr result);
+  // What could keep a shortcut from working: keys that Windows takes for pressed, windows in a menu (flags 4, 8 and 16),
+  // and a window that answers nothing within a second.
   public static string State(params IntPtr[] windows) {
     var s = new StringBuilder("keys down:");
     foreach (var k in new[] { 0x10, 0x11, 0x12, 0xA4, 0xA5, 0x5B, 0x20 }) if ((GetAsyncKeyState(k) & 0x8000) != 0) s.Append(" " + k.ToString("X"));
     foreach (var w in windows) {
       uint process; var info = new GuiInfo(); info.Size = Marshal.SizeOf(info);
       GetGUIThreadInfo(GetWindowThreadProcessId(w, out process), ref info);
-      s.Append("; '" + Title(w) + "' flags " + info.Flags + " menu owner " + info.Menu + " active '" + Title(info.Active) + "'");
+      IntPtr none; bool answers = SendMessageTimeout(w, 0, IntPtr.Zero, IntPtr.Zero, 2, 1000, out none) != IntPtr.Zero;
+      s.Append("; '" + Title(w) + "' " + (answers ? "answers" : "DOES NOT ANSWER") + ", flags " + info.Flags + " menu owner " + info.Menu + " active '" + Title(info.Active) + "'");
     }
     return s.ToString();
   }
@@ -130,7 +133,13 @@ function Insert([switch]$Type) {
   if ([Win]::Find($deck) -ne [IntPtr]::Zero) { throw 'the Command Deck was still open from before' }
   $before = [Win]::GetForegroundWindow()
   [Win]::Chord(0x11, 0x10, 0x20)
-  WaitFor { [Win]::Find($deck) -ne [IntPtr]::Zero } 'the Command Deck after its hotkey' | Out-Null
+  try { WaitFor { [Win]::Find($deck) -ne [IntPtr]::Zero } 'the Command Deck after its hotkey' 5 | Out-Null }
+  catch {
+    $state = [Win]::State([Win]::Find('PromptPro'), $before)
+    [Win]::Chord(0x11, 0x10, 0x20); Start-Sleep -Seconds 1
+    $again = [Win]::Find($deck) -ne [IntPtr]::Zero
+    throw "$($_.Exception.Message); $state; pressed again: $(if ($again) { 'opened' } else { 'nothing' })"
+  }
   WaitFor { [Win]::Title([Win]::GetForegroundWindow()) -eq $deck } 'the Command Deck to get the keyboard' | Out-Null
   Start-Sleep -Seconds 2
   if ([Win]::Title([Win]::GetForegroundWindow()) -ne $deck) { throw 'the Command Deck went away before anything was typed' }
@@ -204,7 +213,7 @@ foreach ($round in 1..3) {
   }
 }
 # Opens the Deck, leaves it in one of the ways a person can, and opens it again: does the shortcut still work?
-foreach ($way in 'Escape', 'a click', 'Alt+Tab', 'an Alt tap and a switch') {
+foreach ($way in 'Escape', 'a click', 'Alt+Tab', 'an Alt tap and a switch', 'Escape, then an Alt tap in the main window') {
   Step "The shortcut still works after leaving the Deck with $way" {
     ClickOn 'Notepad'
     $lines = @(); $bad = 0
@@ -219,7 +228,13 @@ foreach ($way in 'Escape', 'a click', 'Alt+Tab', 'an Alt tap and a switch') {
           'Escape' { [Win]::Chord(0x1B) }
           'a click' { ClickOn 'Notepad' }
           'Alt+Tab' { [Win]::Chord(0x12, 0x09) }
-          default { BringForward 'Notepad' | Out-Null }
+          'an Alt tap and a switch' { BringForward 'Notepad' | Out-Null }
+          default {
+            [Win]::Chord(0x1B); Start-Sleep -Milliseconds 300
+            BringForward 'PromptPro' | Out-Null
+            [Win]::Chord(0x12); Start-Sleep -Milliseconds 300
+            ClickOn 'Notepad'
+          }
         }
       }
       Start-Sleep -Milliseconds 700
@@ -227,7 +242,7 @@ foreach ($way in 'Escape', 'a click', 'Alt+Tab', 'an Alt tap and a switch') {
       $lines += "$n $(if ($open) { 'open' } else { 'NOT OPEN' }): $([Win]::Watched())"
     }
     @("== $way") + $lines | Add-Content (Join-Path $out 'opens.txt') -Encoding utf8
-    if ($bad) { StartAgain; throw "$bad faults in 4 openings; see opens.txt" }
+    if ($bad) { Picture 'shortcut-dead'; StartAgain; throw "$bad faults in 4 openings; see opens.txt" }
     '4 of 4'
   }
 }
