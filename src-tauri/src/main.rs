@@ -664,6 +664,12 @@ fn main() {
 
     tauri::Builder::default()
         .manage(WindowManager::new())
+        .on_page_load(|window, _| {
+            #[cfg(windows)]
+            focus::ignore_alt_tap(&window);
+            #[cfg(not(windows))]
+            let _ = window;
+        })
         .setup(move |app| {
             deck::remember_app(&app.handle());
             setup_window_events(&app.handle())?;

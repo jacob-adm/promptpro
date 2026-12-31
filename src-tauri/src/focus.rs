@@ -81,3 +81,37 @@ pub fn hide_when_left(window: &Window) -> tauri::Result<()> {
     });
     Ok(())
 }
+
+/// Makes `window` ignore a tap on Alt. Windows answers one by waiting for a choice from the window's menu, which
+/// PromptPro does not have, and can go on waiting after another program came to the front. While it waits, every
+/// press of a PromptPro shortcut is lost. Alt+Space still opens the window's own menu.
+/// Safe to call again for the same window: Windows keeps one entry for each function and number.
+#[cfg(windows)]
+pub fn ignore_alt_tap(window: &Window) {
+    type Proc = unsafe extern "system" fn(isize, u32, usize, isize, usize, usize) -> isize;
+    #[link(name = "comctl32")]
+    extern "system" {
+        fn SetWindowSubclass(window: isize, proc: Proc, id: usize, data: usize) -> i32;
+        fn DefSubclassProc(window: isize, message: u32, w: usize, l: isize) -> isize;
+    }
+    const WM_SYSCOMMAND: u32 = 0x0112;
+    const SC_KEYMENU: usize = 0xF100;
+    unsafe extern "system" fn proc(window: isize, message: u32, w: usize, l: isize, _id: usize, _data: usize) -> isize {
+        // `l` is the key pressed with Alt, 0 for Alt alone. The last four bits of `w` belong to Windows.
+        if message == WM_SYSCOMMAND && w & 0xFFF0 == SC_KEYMENU && l == 0 {
+            return 0;
+        }
+        // SAFETY: passes on exactly what Windows called this function with.
+        unsafe { DefSubclassProc(window, message, w, l) }
+    }
+    let target = window.clone();
+    // Windows accepts this only from the thread that made the window.
+    let _ = window.run_on_main_thread(move || {
+        if let Ok(own) = target.hwnd() {
+            // SAFETY: the handle belongs to a live window of this thread, and `proc` lives as long as the program.
+            if unsafe { SetWindowSubclass(own.0, proc, 1, 0) } == 0 {
+                tracing::warn!("could not make a window ignore the Alt key");
+            }
+        }
+    });
+}
