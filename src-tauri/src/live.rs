@@ -2,10 +2,11 @@
 //! extension's helper write to the same library, and nothing tells the app when they do.
 //!
 //! SQLite counts the changes made by other connections, and reading that count does not read the
-//! library. The prompts are compared only when the count moved, because a captured clip or a changed
-//! setting moves it too.
+//! library. The prompts, contexts and libraries are compared only when the count moved, because a
+//! captured clip or a changed setting moves it too.
 
-use promptpro_lib::db::{Database, Prompt};
+use promptpro_lib::db::{Context, Database, Library, Prompt};
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::thread;
 use std::time::Duration;
@@ -13,30 +14,45 @@ use tauri::{AppHandle, Manager};
 
 const POLL: Duration = Duration::from_secs(1);
 
+/// What the window shows of the library.
+#[derive(PartialEq)]
+struct Shown {
+    prompts: Vec<Prompt>,
+    contexts: Vec<Context>,
+    libraries: Vec<(Library, BTreeSet<String>)>,
+}
+
+impl Shown {
+    fn read(db: &Database) -> anyhow::Result<Self> {
+        let libraries = db.get_libraries()?.into_iter().map(|l| Ok((l.clone(), db.library_prompt_ids(&l.id)?))).collect::<anyhow::Result<_>>()?;
+        Ok(Self { prompts: db.get_prompts()?, contexts: db.get_contexts()?, libraries })
+    }
+}
+
 pub struct Watch {
     db: Database,
     version: i64,
-    prompts: Vec<Prompt>,
+    shown: Shown,
 }
 
 impl Watch {
     pub fn open(path: &Path) -> anyhow::Result<Self> {
         let db = Database::open_read_only(path)?;
         let version = db.data_version()?;
-        let prompts = db.get_prompts()?;
-        Ok(Self { db, version, prompts })
+        let shown = Shown::read(&db)?;
+        Ok(Self { db, version, shown })
     }
 
-    /// Whether any prompt was added, changed or removed since the last call.
+    /// Whether any prompt, context or library was added, changed or removed since the last call.
     pub fn changed(&mut self) -> anyhow::Result<bool> {
         let version = self.db.data_version()?;
         if version == self.version {
             return Ok(false);
         }
-        let prompts = self.db.get_prompts()?;
+        let shown = Shown::read(&self.db)?;
         self.version = version;
-        let changed = prompts != self.prompts;
-        self.prompts = prompts;
+        let changed = shown != self.shown;
+        self.shown = shown;
         Ok(changed)
     }
 }
@@ -112,6 +128,25 @@ mod tests {
 
         other.delete_prompt("p1").unwrap();
         assert!(watch.changed().unwrap());
+    }
+
+    #[test]
+    fn a_context_a_library_or_what_is_in_it_changed_by_another_connection_is_seen() {
+        let (_tmp, path, other) = library();
+        other.upsert_prompt_if_newer(&prompt("Pay does nothing", "To fix")).unwrap();
+        let mut watch = Watch::open(&path).unwrap();
+        other.create_context(&Context { id: "c1".into(), name: "Client".into(), user_id: "u".into() }).unwrap();
+        assert!(watch.changed().unwrap());
+        other.rename_context("c1", "Customer").unwrap();
+        assert!(watch.changed().unwrap());
+        other.create_library(&Library { id: "l1".into(), name: "Kit".into(), owner_id: "u".into(), description: None }).unwrap();
+        assert!(watch.changed().unwrap());
+        assert!(other.add_prompt_to_library("l1", "p1").unwrap());
+        assert!(watch.changed().unwrap());
+        assert!(!other.add_prompt_to_library("l1", "p1").unwrap(), "a prompt is in a library once");
+        other.remove_prompt_from_library("l1", "p1").unwrap();
+        assert!(watch.changed().unwrap());
+        assert!(!watch.changed().unwrap());
     }
 
     #[test]

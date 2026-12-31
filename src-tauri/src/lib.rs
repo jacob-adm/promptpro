@@ -1,3 +1,4 @@
+pub mod backup;
 pub mod db;
 pub mod encryption;
 pub mod permissions;

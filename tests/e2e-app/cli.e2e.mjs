@@ -6,9 +6,9 @@ import { spawn, spawnSync } from 'node:child_process'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { launch, resetData, startDriver, stopDriver } from './app.mjs'
+import { launch, resetData, startDriver, stopDriver, writeClipboard } from './app.mjs'
 
 before(startDriver)
 after(stopDriver)
@@ -104,6 +104,141 @@ test('W-144 From a terminal, fill each [POPCLIP] of a prompt with its own file',
     assert.equal(few.status, 2)
     assert.equal(few.stdout.toString(), '')
     assert.match(few.stderr.toString(), /takes 2 clips, and 1 was given\. Give each with --clip FILE, in order/)
+  } finally {
+    await app.quit()
+  }
+})
+
+test('W-158 While the app is open, several commands change one prompt at the same moment: one takes it, every added line is kept, and the app shows the result', async () => {
+  resetData()
+  const card = `Shared card ${Date.now()}`
+  const start = (args, input = '') => new Promise((done, failed) => {
+    const child = spawn(join(dirname(BIN), 'promptpro-cli'), args, { env, stdio: ['pipe', 'ignore', 'pipe'] })
+    let said = ''
+    child.stderr.on('data', d => { said += d })
+    child.stdin.on('error', () => {}) // a command that reads no text may be gone already
+    child.on('error', failed).on('close', status => done({ status, said }))
+    child.stdin.end(input)
+  })
+  const app = await launch()
+  try {
+    await app.seeText('No prompts found')
+    const id = cli(['add', '--category', 'To fix'], card)
+    await app.seeText(card)
+
+    const agents = ['One', 'Two', 'Three', 'Four']
+    const took = await Promise.all(agents.map(a => start(['edit', id, '--if-category', 'To fix', '--category', `Agent ${a}`])))
+    assert.deepEqual(took.map(t => t.status).sort(), [0, 3, 3, 3], JSON.stringify(took))
+    const winner = `Agent ${agents[took.findIndex(t => t.status === 0)]}`
+    assert.match(took.find(t => t.status === 3).said, new RegExp(`the prompt is in ${winner}, not in To fix`))
+
+    const added = await Promise.all(agents.map(a => start(['edit', id, '-', '--append'], `Line from ${a}`)))
+    assert.deepEqual(added.map(t => t.status), [0, 0, 0, 0], JSON.stringify(added))
+    const now = JSON.parse(cli(['show', id, '--json']))
+    assert.equal(now.category, winner)
+    const [first, ...lines] = now.text.split('\n')
+    assert.equal(first, card)
+    assert.deepEqual(lines.sort(), agents.map(a => `Line from ${a}`).sort())
+    await app.seeText(winner)
+    await app.clickText(card)
+    await app.waitFor('the open prompt has every line', `return [...document.querySelectorAll('textarea')].some(t => arguments[0].every(l => t.value.includes(l)))`, lines)
+  } finally {
+    await app.quit()
+  }
+})
+
+test('W-159 While the app is open, create and rename a context, a library and a category from a terminal and put a prompt in them: the app shows each without a click', async () => {
+  resetData()
+  const card = `Organized card ${Date.now()}`
+  const app = await launch()
+  // Nothing here gives the window the focus.
+  try {
+    await app.seeText('No prompts found')
+    const id = cli(['add', '--category', 'Coding/Rust'], card)
+    await app.seeText(card)
+
+    cli(['context', 'create', 'Client work'])
+    const folded = await app.run(`return [...document.querySelectorAll('details')].some(d => !d.open && d.querySelector('summary')?.innerText.trim().toUpperCase() === 'CONTEXTS')`)
+    if (folded) await app.clickText('Contexts')
+    await app.seeText('Client work')
+    cli(['context', 'rename', 'Client work', 'Customers'])
+    await app.seeText('Customers')
+    cli(['edit', id, '--context', 'Customers'])
+    await app.clickButton('Customers')
+    await app.seeText(card)
+
+    cli(['category', 'rename', 'Coding', 'Systems'])
+    await app.seeText('Systems')
+    cli(['context', 'delete', 'Customers', '--yes'])
+    await app.waitFor('the context is gone', `return !document.body.innerText.includes('Customers')`)
+    await app.seeText(card)
+
+    await app.go('Libraries')
+    cli(['library', 'create', 'Review kit'])
+    await app.clickText('Review kit')
+    await app.seeText('No prompts in this library yet')
+    cli(['library', 'add', 'Review kit', id])
+    const inLibrary = `const list = document.querySelector('[aria-label="Prompts in this library"]'); return !!list && list.innerText.includes(arguments[0])`
+    await app.waitFor('the prompt is in the open library', inLibrary, card)
+    cli(['library', 'remove', 'Review kit', id])
+    await app.seeText('No prompts in this library yet')
+    assert.equal(JSON.parse(cli(['show', id, '--json'])).category, 'Systems/Rust')
+  } finally {
+    await app.quit()
+  }
+})
+
+test('W-160 From a terminal, wait for the next prompt in a category and take it: a prompt saved in the open app ends the wait, and the app shows it moved', async () => {
+  resetData()
+  const card = `Card for an agent ${Date.now()}`
+  const app = await launch()
+  const waiting = spawn(join(dirname(BIN), 'promptpro-cli'), ['wait', '--category', 'To fix', '--take', 'Agent has it', '--timeout', '60', '--json'], { env, stdio: ['ignore', 'pipe', 'pipe'] })
+  let said = ''
+  waiting.stdout.on('data', d => { said += d })
+  const ended = new Promise(done => waiting.on('close', done))
+  try {
+    await app.seeText('No prompts found')
+    await sleep(1500)
+    assert.equal(waiting.exitCode, null, 'it ended before a prompt came')
+    await app.clickButton('New')
+    await app.fill('#prompt-main-textarea', card)
+    await app.replace('#prompt-category', 'To fix')
+    await app.clickCss('form button[type="submit"]')
+    assert.equal(await ended, 0)
+    const got = JSON.parse(said)
+    assert.deepEqual([got.text, got.category], [card, 'Agent has it'])
+    await app.waitFor('the app shows the card moved', `return [...document.querySelectorAll('div')].some(d => d.querySelector('button[aria-label="Delete this prompt"]') && d.innerText.includes(arguments[0]) && d.innerText.includes('Agent has it'))`, card)
+  } finally {
+    waiting.kill()
+    await app.quit()
+  }
+})
+
+test('W-161 From a terminal, pin a clip, keep a version with a note, save an Inbox item and back up; the open app shows all four', async () => {
+  resetData()
+  const pinned = `Pinned from a script ${Date.now()}`
+  const copied = `Copied before the script ran ${Date.now()}`
+  const app = await launch()
+  try {
+    await app.go('Inbox')
+    writeClipboard(copied)
+    await app.seeText(copied)
+    await app.go('Clip queue')
+    await app.clickButton('Pinned')
+    cli(['pin', 'add'], pinned)
+    await app.seeText(pinned)
+
+    const id = cli(['inbox', 'save', 'copied before', '--category', 'Scripts'])
+    cli(['checkpoint', id, '--note', 'before the rewrite'])
+    await app.go('Prompts')
+    await app.clickText(copied)
+    await app.clickText('History (1)')
+    await app.seeText('before the rewrite')
+
+    const file = cli(['backup'])
+    await app.go('Settings')
+    await app.clickText('Backups (')
+    await app.seeText(basename(file))
   } finally {
     await app.quit()
   }

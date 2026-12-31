@@ -19,10 +19,9 @@ export const LibraryPrompts: React.FC<{ libraryId: string }> = ({ libraryId }) =
       .then(setInLibrary)
       .catch(e => toast.error(`Could not load the library's prompts: ${e}`));
 
-  useEffect(() => {
-    load();
-    fetchPrompts().catch(() => {});
-  }, [libraryId]);
+  // The list of libraries is read again when one changes outside the window, and so are its prompts.
+  useEffect(() => { load(); }, [libraryId, libraries]);
+  useEffect(() => { fetchPrompts().catch(() => {}); }, [libraryId]);
 
   const ids = new Set(inLibrary.map(p => p.id));
   const others = prompts.filter(p => !ids.has(p.id));

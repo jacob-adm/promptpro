@@ -301,22 +301,7 @@ async fn create_prompt_version(
     input: CreatePromptVersionInput,
 ) -> Result<PromptVersion, String> {
     let db = Database::new(&app_handle).map_err(|e| e.to_string())?;
-    
-    // Get the next version number
-    let version_number = db.get_latest_version_number(&input.prompt_id)
-        .map_err(|e| e.to_string())? + 1;
-
-    let version = PromptVersion {
-        id: Uuid::new_v4().to_string(),
-        prompt_id: input.prompt_id,
-        version_number,
-        content: input.content,
-        notes: input.notes,
-        timestamp: Utc::now(),
-    };
-
-    db.create_prompt_version(&version).map_err(|e| e.to_string())?;
-    Ok(version)
+    db.checkpoint(&input.prompt_id, &input.content, input.notes).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -373,7 +358,7 @@ async fn add_prompt_to_library(
     prompt_id: String,
 ) -> Result<(), String> {
     let db = Database::new(&app_handle).map_err(|e| e.to_string())?;
-    db.add_prompt_to_library(&library_id, &prompt_id).map_err(|e| e.to_string())
+    db.add_prompt_to_library(&library_id, &prompt_id).map(|_| ()).map_err(|e| e.to_string())
 }
 
 #[tauri::command]

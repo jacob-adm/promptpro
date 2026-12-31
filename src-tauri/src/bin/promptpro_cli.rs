@@ -2,7 +2,7 @@
 //! and checks text for secrets with the app's own rules. Those commands open the library read-only.
 //! `add`, `edit`, `favorite` and `delete` change it, and the app can undo what they replace or delete.
 //! `promptpro-cli mcp` offers the read-only operations as MCP tools, and with --allow-write also
-//! adding and editing.
+//! adding, editing, restoring and marking favourites.
 
 use promptpro_lib::db::{compute_diff, Database, DeletedPrompt, DiffLineType, Prompt, PromptVersion, Upsert, KEEP_DELETED_DAYS};
 use promptpro_lib::{comparison, completion, transfer};
@@ -16,8 +16,14 @@ use std::io::{self, BufRead, IsTerminal, Read, Write};
 
 #[path = "../cli/compare.rs"]
 mod compare;
+#[path = "../cli/keep.rs"]
+mod keep;
 #[path = "../cli/keys.rs"]
 mod keys;
+#[path = "../cli/organize.rs"]
+mod organize;
+#[path = "../cli/wait.rs"]
+mod wait;
 
 /// Largest input read from stdin or a file, and largest MCP message.
 const MAX_INPUT: usize = 1024 * 1024;
@@ -29,13 +35,17 @@ const MAX_VALUE: usize = 64 * 1024;
 const EXIT_FINDINGS: i32 = 1;
 /// Exit status for every error: bad arguments, no such prompt, a missing blank, input too large, no library.
 const EXIT_ERROR: i32 = 2;
+/// Exit status when `edit --if-category` finds the prompt in another category.
+const EXIT_ELSEWHERE: i32 = 3;
 
 const USAGE: &str = "\
 Usage: promptpro <command> [options]
 
 Commands:
-  list [--category NAME] [--search TEXT] [--favorites]
-                         List the prompts in your library
+  list [--category NAME] [--context NAME] [--library NAME] [--search TEXT]
+          [--favorites] [--sort updated|created|used|name|category] [--limit N]
+                         List the prompts in your library, favourites first, or
+                         in the order --sort names. --limit shows the first N.
   show <prompt>          Print a prompt and its blanks
   use <prompt> [--set NAME=VALUE]... [--clip FILE]... [--clipboard]
                          Fill a prompt's blanks and print the result.
@@ -43,16 +53,48 @@ Commands:
                          Each --clip FILE fills the next [POPCLIP], in order.
   inspect [FILE | -]     Check text for secrets with PromptPro's rules.
                          Exits 1 when something looks like a secret.
-  add [FILE | -] [--category NAME] [--favorite]
+  add [FILE | -] [--category NAME] [--context NAME] [--favorite]
                          Add a prompt. Its text comes from a file or is piped in.
                          Prints the new prompt's id.
-  edit <prompt> [FILE | -] [--category NAME]
-                         Replace a prompt's text, its category, or both.
-                         With only --category the text stays as it is.
+  edit <prompt> [FILE | -] [--append] [--category NAME] [--context NAME]
+          [--if-category NAME]
+                         Replace a prompt's text, or move it to another category
+                         or context. Without a file, --category and --context
+                         leave the text as it is.
+                         --append adds the text on a new line at the end instead.
+                         --if-category changes the prompt only while it is in that
+                         category; otherwise nothing changes and it exits 3.
                          The app keeps the old text in the prompt's history.
+  wait --category NAME [--context NAME] [--take CATEGORY] [--timeout SECONDS]
+                         Wait until a prompt is in a category or context, then
+                         print it. One that is already there is printed at once,
+                         the one unchanged for longest first. --take moves it to
+                         another category, so only one of those waiting gets it.
+                         Exits 4 when none came before --timeout.
   favorite <prompt> [--off]
                          Mark a prompt as a favourite, or unmark it with --off
   delete <prompt>        Delete a prompt. It can be restored for 30 days.
+  category [list]        List the categories and how many prompts each holds
+  category rename <category> NAME [--merge]
+                         Rename a category and its subcategories. --merge puts
+                         its prompts in a category that already exists.
+  context [list]         List the contexts and how many prompts each holds
+  context create NAME    Create a context
+  context rename <context> NAME
+                         Rename a context
+  context delete <context> [--yes]
+                         Delete a context. Its prompts move to Default Context,
+                         which needs --yes.
+  library [list]         List the libraries and how many prompts each holds
+  library create NAME [--description TEXT]
+                         Create a library, a named group of prompts
+  library add <library> <prompt>
+                         Put a prompt in a library
+  library remove <library> <prompt>
+                         Take a prompt out of a library. It is not deleted.
+  checkpoint <prompt> [--note TEXT]
+                         Keep the prompt's text as it is now as a version that is
+                         never dropped, with a note
   history <prompt> [--show N | --diff N]
                          List the earlier versions kept of a prompt, print
                          version N, or compare it with the text as it is now
@@ -60,6 +102,22 @@ Commands:
   restore <prompt> N     Bring back version N. The text it replaces is kept too.
   restore --deleted <prompt>
                          Bring back a deleted prompt with its history
+  pin [list]             List the pinned clips. The numbers are those of
+                         [PINNEDITEM=N].
+  pin add [FILE | -]     Pin a text from a file, or piped in
+  pin remove N           Unpin clip N, which removes it for good
+  inbox [list] [--trash] [--limit N]
+                         List what was copied, the newest first, or the trash
+  inbox show <item>      Print an item's text. <item> is the start of its id or
+                         words from its first line.
+  inbox save <item> [--category NAME]
+                         Save an item as a prompt. It stays in the Inbox too.
+  inbox delete <item>    Move an item to the Inbox trash
+  inbox restore <item>   Bring an item back from the Inbox trash
+  backup [--list]        Copy the library to its backups folder, the app's own for
+                         the app's library, and print where. The newest 14 are
+                         kept. Pictures in the Inbox are not copied.
+                         --list lists the backups.
   export [FILE | -] [--force]
                          Write every prompt and context as the app's export file,
                          to FILE or standard output. --force replaces a file.
@@ -96,18 +154,23 @@ Commands:
   completion zsh|bash|fish
                          Print a script that lets Tab finish commands, prompts,
                          blanks and their choices. Its first lines say how to use it.
-  mcp [--allow-write]    Offer list, show, use and inspect as MCP tools on stdin and stdout
-                         --allow-write adds tools that add and edit prompts; none deletes
+  mcp [--allow-write]    Offer list, show, use, inspect, history and wait as MCP
+                         tools on stdin and stdout. --allow-write adds tools that
+                         add, edit, restore and mark prompts; none deletes.
 
 Every command except completion and mcp takes --json for one JSON object on stdout.
 
 <prompt> is a prompt's id, the start of its id (4 or more characters),
 or words from its first line.
 
-Only add, edit, favorite, delete, restore, import, compare --save and
-mcp --allow-write change the library. Set PROMPTPRO_DB_PATH to use a library other than the app's.
+Only add, edit, favorite, delete, checkpoint, restore, import, compare --save,
+wait --take, mcp --allow-write and what creates, renames, adds, saves, removes,
+deletes or restores a category, context, library, pinned clip or Inbox item
+change your library. Set PROMPTPRO_DB_PATH to use a library other than the app's.
 
-Exit status: 0 success, 1 a secret was found (inspect), 2 an error.
+Exit status: 0 success, 1 a secret was found (inspect), 2 an error,
+3 the prompt is not in the category given with --if-category (edit),
+4 no prompt came in time (wait).
 ";
 
 #[derive(Debug, PartialEq)]
@@ -288,18 +351,45 @@ const LIST_HINT: &str = "Run `promptpro list` to see your prompts.";
 #[derive(Default)]
 struct ListFilter {
     category: Option<String>,
+    context: Option<String>,
+    library: Option<String>,
     search: Option<String>,
     favorites: bool,
+    sort: Option<String>,
+    limit: Option<usize>,
 }
 
+/// The orders `list --sort` knows.
+const SORTS: [&str; 5] = ["updated", "created", "used", "name", "category"];
+
 fn op_list(db: &Database, f: &ListFilter) -> Result<Value, CliError> {
+    let contexts = organize::contexts(db)?;
+    let context = f.context.as_ref().map(|c| organize::named(contexts.clone(), "context", c)).transpose()?.map(|(id, _)| id);
+    let library = f.library.as_ref().map(|l| organize::named(organize::libraries(db)?, "library", l)).transpose()?;
+    let inside = library.map(|(id, _)| db.library_prompt_ids(&id)).transpose()?;
+    if f.limit == Some(0) {
+        return err("the limit is 1 or more");
+    }
     let mut prompts = db.get_prompts()?;
     prompts.retain(|p| {
-        f.category.as_ref().map_or(true, |c| p.category.eq_ignore_ascii_case(c))
+        f.category.as_ref().map_or(true, |c| p.category.to_lowercase() == c.trim().to_lowercase())
+            && context.as_ref().map_or(true, |c| p.context_id == *c)
+            && inside.as_ref().map_or(true, |ids| ids.contains(&p.id))
             && f.search.as_ref().map_or(true, |q| p.text.to_lowercase().contains(&q.to_lowercase()))
             && (!f.favorites || p.is_favorite)
     });
-    prompts.sort_by_key(|p| !p.is_favorite); // stable: favourites first, then the app's order
+    // Every sort is stable, so prompts that are equal keep the app's order: the last changed first.
+    match f.sort.as_deref() {
+        None => prompts.sort_by_key(|p| !p.is_favorite),
+        Some("updated") => {}
+        Some("created") => prompts.sort_by_key(|p| std::cmp::Reverse(p.created_at)),
+        Some("used") => prompts.sort_by_key(|p| std::cmp::Reverse(p.last_used)), // never used comes last
+        Some("name") => prompts.sort_by_cached_key(|p| title(p).to_lowercase()),
+        Some("category") => prompts.sort_by_cached_key(|p| (p.category.to_lowercase(), title(p).to_lowercase())),
+        Some(other) => return err(format!("'{}' is not an order; use one of: {}", other, SORTS.join(", "))),
+    }
+    let matching = prompts.len();
+    prompts.truncate(f.limit.unwrap_or(usize::MAX));
     let items: Vec<Value> = prompts
         .iter()
         .map(|p| {
@@ -307,6 +397,7 @@ fn op_list(db: &Database, f: &ListFilter) -> Result<Value, CliError> {
                 "id": p.id,
                 "title": title(p),
                 "category": p.category,
+                "context": context_name(&contexts, p),
                 "favorite": p.is_favorite,
                 "last_used": p.last_used,
                 "blanks": blanks(&p.text).iter().map(|s| s.name.clone()).collect::<Vec<_>>(),
@@ -314,7 +405,12 @@ fn op_list(db: &Database, f: &ListFilter) -> Result<Value, CliError> {
             })
         })
         .collect();
-    Ok(json!({ "count": items.len(), "prompts": items }))
+    Ok(json!({ "count": items.len(), "matching": matching, "prompts": items }))
+}
+
+/// The name of a prompt's context.
+fn context_name<'a>(contexts: &'a [(String, String)], p: &Prompt) -> Option<&'a str> {
+    contexts.iter().find(|(id, _)| *id == p.context_id).map(|(_, name)| name.as_str())
 }
 
 fn op_show(db: &Database, reference: &str) -> Result<Value, CliError> {
@@ -324,6 +420,7 @@ fn op_show(db: &Database, reference: &str) -> Result<Value, CliError> {
         "id": p.id,
         "title": title(p),
         "category": p.category,
+        "context": context_name(&organize::contexts(db)?, p),
         "favorite": p.is_favorite,
         "text": p.text,
         "blanks": blanks(&p.text).iter().map(blank_json).collect::<Vec<_>>(),
@@ -472,14 +569,14 @@ fn written(db: &Database, p: &Prompt) -> Value {
     })
 }
 
-fn op_add(db: &Database, text: String, category: Option<&str>, favorite: bool) -> Result<Value, CliError> {
+fn op_add(db: &Database, text: String, category: Option<&str>, context: Option<&str>, favorite: bool) -> Result<Value, CliError> {
     let now = chrono::Utc::now();
     let p = Prompt {
         id: uuid::Uuid::new_v4().to_string(),
         user_id: "default".into(),
         text: checked_text(text)?,
         category: checked_category(category.unwrap_or("General"))?,
-        context_id: "default".into(),
+        context_id: context.map_or(Ok("default".into()), |c| organize::named(organize::contexts(db)?, "context", c).map(|(id, _)| id))?,
         created_at: now,
         updated_at: now,
         is_favorite: favorite,
@@ -489,34 +586,115 @@ fn op_add(db: &Database, text: String, category: Option<&str>, favorite: bool) -
     Ok(written(db, &p))
 }
 
-/// Changes a prompt's text, category, or both. `changed` is false when it already was that way.
-fn op_edit(db: &Database, reference: &str, text: Option<String>, category: Option<&str>) -> Result<Value, CliError> {
-    let prompts = db.get_prompts()?;
-    let old = find_prompt(&prompts, reference)?;
+/// What an edit changes. A text or category that is None stays as it is.
+#[derive(Debug, Default)]
+struct Edit {
+    text: Option<String>,
+    /// `text` goes on a new line at the end instead of replacing the prompt's text.
+    append: bool,
+    category: Option<String>,
+    /// Move the prompt to this context.
+    context: Option<String>,
+    /// Change the prompt only while it is in this category.
+    if_category: Option<String>,
+}
+
+/// The prompt as `edit` makes it.
+fn edited(db: &Database, old: &Prompt, edit: Edit) -> Result<Prompt, CliError> {
     let mut p = old.clone();
-    if let Some(t) = text {
-        p.text = checked_text(t)?;
+    if let Some(text) = edit.text.map(checked_text).transpose()? {
+        p.text = match edit.append {
+            true if old.text.ends_with('\n') => format!("{}{}", old.text, text),
+            true => format!("{}\n{}", old.text, text),
+            false => text,
+        };
+        if edit.append && p.text.len() > MAX_INPUT {
+            return err(format!("the prompt would be larger than {}: nothing was changed", size(MAX_INPUT)));
+        }
     }
-    if let Some(c) = category {
-        p.category = checked_category(c)?;
+    if let Some(c) = edit.category {
+        p.category = checked_category(&c)?;
     }
-    let changed = p != *old;
-    if changed {
-        p.updated_at = chrono::Utc::now();
-        db.update_prompt(&p)?;
+    if let Some(c) = edit.context {
+        p.context_id = organize::named(organize::contexts(db)?, "context", &c)?.0;
     }
-    let mut v = written(db, &p);
-    v["changed"] = json!(changed);
-    Ok(v)
+    Ok(p)
+}
+
+/// Changes a prompt. `changed` is false when it already was that way, and when it is not in the category
+/// the edit asks for; then `elsewhere` is true and `category` says where it is. `before_write` gets the
+/// prompt as it was and as it will be. No other program writes in between, so two edits at the same
+/// moment both count.
+fn op_edit(db: &Database, reference: &str, edit: Edit, before_write: impl FnOnce(&Prompt, &Prompt) -> Result<(), CliError>) -> Result<Value, CliError> {
+    db.write_alone(|| {
+        let prompts = db.get_prompts()?;
+        let old = find_prompt(&prompts, reference)?;
+        let wanted = edit.if_category.as_deref().map(checked_category).transpose()?;
+        let elsewhere = wanted.is_some_and(|c| old.category.to_lowercase() != c.to_lowercase());
+        let mut p = edited(db, old, edit)?; // a wrong text or category is an error wherever the prompt is
+        if elsewhere {
+            p = old.clone();
+        }
+        let changed = p != *old;
+        if changed {
+            p.updated_at = chrono::Utc::now();
+            before_write(old, &p)?;
+            db.update_prompt(&p)?;
+        }
+        let mut v = written(db, &p);
+        v["changed"] = json!(changed);
+        v["elsewhere"] = json!(elsewhere);
+        Ok(v)
+    })
+}
+
+/// What to say when the prompt was not in the category the edit asked for.
+fn not_there(v: &Value, wanted: &str) -> String {
+    format!("nothing was changed: the prompt is in {}, not in {}", one_line(v["category"].as_str().unwrap_or(""), 60), one_line(wanted.trim(), 60))
+}
+
+/// Gives a prompt the text of its version `n`. `before_write` is as in `op_edit`.
+fn op_restore(db: &Database, reference: &str, n: i32, before_write: impl FnOnce(&Prompt, &Prompt) -> Result<(), CliError>) -> Result<Value, CliError> {
+    db.write_alone(|| {
+        let prompts = db.get_prompts()?;
+        let p = find_prompt(&prompts, reference)?;
+        let version = find_version(db.get_prompt_versions(&p.id)?, n)?;
+        let back = Prompt { text: version.content, updated_at: chrono::Utc::now(), ..p.clone() };
+        let changed = back.text != p.text;
+        if changed {
+            before_write(p, &back)?;
+            db.update_prompt(&back)?;
+        }
+        let mut v = written(db, &back);
+        v["changed"] = json!(changed);
+        v["version"] = json!(n);
+        Ok(v)
+    })
+}
+
+/// The versions kept of a prompt, newest first, each by its first line; or one version with its text.
+fn op_history(db: &Database, reference: &str, version: Option<i32>) -> Result<Value, CliError> {
+    let prompts = db.get_prompts()?;
+    let p = find_prompt(&prompts, reference)?;
+    let versions = db.get_prompt_versions(&p.id)?;
+    if let Some(n) = version {
+        let v = find_version(versions, n)?;
+        return Ok(json!({ "id": p.id, "version": n, "saved": v.timestamp, "note": v.notes, "text": v.content }));
+    }
+    let versions: Vec<Value> =
+        versions.iter().map(|v| json!({ "version": v.version_number, "saved": v.timestamp, "note": v.notes, "first_line": first_line(&v.content) })).collect();
+    Ok(json!({ "id": p.id, "title": title(p), "versions": versions }))
 }
 
 fn op_favorite(db: &Database, reference: &str, on: bool) -> Result<Value, CliError> {
-    let prompts = db.get_prompts()?;
-    let p = find_prompt(&prompts, reference)?;
-    if p.is_favorite != on {
-        db.toggle_favorite(&p.id)?;
-    }
-    Ok(json!({ "id": p.id, "title": title(p), "favorite": on, "changed": p.is_favorite != on }))
+    db.write_alone(|| {
+        let prompts = db.get_prompts()?;
+        let p = find_prompt(&prompts, reference)?;
+        if p.is_favorite != on {
+            db.toggle_favorite(&p.id)?;
+        }
+        Ok(json!({ "id": p.id, "title": title(p), "favorite": on, "changed": p.is_favorite != on }))
+    })
 }
 
 fn op_delete(db: &Database, reference: &str) -> Result<Value, CliError> {
@@ -616,6 +794,13 @@ fn cmd_list(args: &[String]) -> Result<i32, CliError> {
     while i < a.rest.len() {
         match a.rest[i].as_str() {
             "--category" => f.category = Some(take_value(&a.rest, &mut i, "--category")?),
+            "--context" => f.context = Some(take_value(&a.rest, &mut i, "--context")?),
+            "--library" => f.library = Some(take_value(&a.rest, &mut i, "--library")?),
+            "--sort" => f.sort = Some(take_value(&a.rest, &mut i, "--sort")?),
+            "--limit" => {
+                let n = take_value(&a.rest, &mut i, "--limit")?;
+                f.limit = Some(n.parse().map_err(|_| CliError(format!("--limit needs a number, not '{}'", n)))?);
+            }
             "--search" => f.search = Some(take_value(&a.rest, &mut i, "--search")?),
             "--favorites" | "--favourites" => f.favorites = true,
             other => return err(format!("list does not take {}", other)),
@@ -629,7 +814,7 @@ fn cmd_list(args: &[String]) -> Result<i32, CliError> {
     }
     let prompts = v["prompts"].as_array().cloned().unwrap_or_default();
     if prompts.is_empty() {
-        let filtered = f.category.is_some() || f.search.is_some() || f.favorites;
+        let filtered = f.category.is_some() || f.context.is_some() || f.library.is_some() || f.search.is_some() || f.favorites;
         println!("{}", if filtered { "No prompts match." } else { "The library has no prompts yet." });
         return Ok(0);
     }
@@ -647,7 +832,9 @@ fn cmd_list(args: &[String]) -> Result<i32, CliError> {
         let tail = if needs.is_empty() { String::new() } else { format!("  [{}]", one_line(&needs.join(", "), usize::MAX)) };
         println!("{} {:<8}  {:<width$}  {}{}", star, id, cat, one_line(p["title"].as_str().unwrap_or(""), 60), tail, width = width);
     }
-    println!("\n{} prompt{}. * = favourite. [ ] = what to give when you use it.", prompts.len(), if prompts.len() == 1 { "" } else { "s" });
+    let matching = v["matching"].as_u64().unwrap_or(0) as usize;
+    let shown = if matching > prompts.len() { format!("{} of ", prompts.len()) } else { String::new() };
+    println!("\n{}{} prompt{}. * = favourite. [ ] = what to give when you use it.", shown, matching, if matching == 1 { "" } else { "s" });
     Ok(0)
 }
 
@@ -667,10 +854,17 @@ fn cmd_show(args: &[String]) -> Result<i32, CliError> {
     let v = op_show(&open_library()?, &reference)?;
     if a.json {
         emit(&v)?;
-        return Ok(0);
+    } else {
+        print_prompt(&v);
     }
+    Ok(0)
+}
+
+/// A prompt as `show` and `wait` print it.
+fn print_prompt(v: &Value) {
     println!("id        {}", one_line(v["id"].as_str().unwrap_or(""), usize::MAX));
     println!("category  {}", one_line(v["category"].as_str().unwrap_or(""), usize::MAX));
+    println!("context   {}", one_line(v["context"].as_str().unwrap_or(""), usize::MAX));
     let blanks = v["blanks"].as_array().cloned().unwrap_or_default();
     if blanks.is_empty() {
         println!("blanks    none");
@@ -691,7 +885,6 @@ fn cmd_show(args: &[String]) -> Result<i32, CliError> {
         println!("clipboard used: pipe text in or add --clipboard");
     }
     println!("\n{}", visible(v["text"].as_str().unwrap_or("")));
-    Ok(0)
 }
 
 /// Whether text that is not blank is already waiting on stdin. It waits at most 200 ms and reads
@@ -878,6 +1071,9 @@ struct WriteArgs {
     names: Vec<String>,
     category: Option<String>,
     favorite: bool,
+    append: bool,
+    if_category: Option<String>,
+    context: Option<String>,
 }
 
 fn write_args(cmd: &str, rest: &[String], max_names: usize) -> Result<WriteArgs, CliError> {
@@ -887,6 +1083,9 @@ fn write_args(cmd: &str, rest: &[String], max_names: usize) -> Result<WriteArgs,
         match rest[i].as_str() {
             "--category" => w.category = Some(take_value(rest, &mut i, "--category")?),
             "--favorite" | "--favourite" if cmd == "add" => w.favorite = true,
+            "--context" => w.context = Some(take_value(rest, &mut i, "--context")?),
+            "--append" if cmd == "edit" => w.append = true,
+            "--if-category" if cmd == "edit" => w.if_category = Some(take_value(rest, &mut i, "--if-category")?),
             other if other.starts_with("--") => return err(format!("{} does not take {}", cmd, other)),
             _ if w.names.len() == max_names => {
                 return err(format!("{} does not take {}; put words with spaces in quotes", cmd, rest[i]));
@@ -913,7 +1112,7 @@ fn cmd_add(args: &[String]) -> Result<i32, CliError> {
     let a = split_json_flag(args);
     let w = write_args("add", &a.rest, 1)?;
     let db = open_library_to_write()?;
-    let v = op_add(&db, read_to_store(w.names.first().map(String::as_str))?, w.category.as_deref(), w.favorite)?;
+    let v = op_add(&db, read_to_store(w.names.first().map(String::as_str))?, w.category.as_deref(), w.context.as_deref(), w.favorite)?;
     if a.json { emit(&v)? } else { println!("{}", v["id"].as_str().unwrap_or("")) }
     note_written(&v);
     Ok(0)
@@ -924,10 +1123,19 @@ fn cmd_edit(args: &[String]) -> Result<i32, CliError> {
     let reference = one_reference(&a.rest, "edit")?;
     let w = write_args("edit", &a.rest[1..], 1)?;
     let db = open_library_to_write()?;
-    find_prompt(&db.get_prompts()?, &reference)?; // a wrong name is reported before text is waited for
-    // --category alone changes only the category: stdin is not read, so a script's open stdin cannot hang it.
-    let text = if w.names.is_empty() && w.category.is_some() { None } else { Some(read_to_store(w.names.first().map(String::as_str))?) };
-    let v = op_edit(&db, &reference, text, w.category.as_deref())?;
+    // A wrong name is reported before text is waited for. The id still names the prompt after that wait.
+    let id = find_prompt(&db.get_prompts()?, &reference)?.id.clone();
+    // --category or --context alone leaves the text: stdin is not read, so a script's open stdin cannot hang it.
+    let text = if w.names.is_empty() && (w.category.is_some() || w.context.is_some()) && !w.append { None } else { Some(read_to_store(w.names.first().map(String::as_str))?) };
+    let wanted = w.if_category.clone().unwrap_or_default();
+    let v = op_edit(&db, &id, Edit { text, append: w.append, category: w.category, context: w.context, if_category: w.if_category }, |_, _| Ok(()))?;
+    if v["elsewhere"].as_bool() == Some(true) {
+        if a.json {
+            emit(&v)?;
+        }
+        eprintln!("promptpro: {}", not_there(&v, &wanted));
+        return Ok(EXIT_ELSEWHERE);
+    }
     let name = v["title"].as_str().unwrap_or("");
     if a.json {
         emit(&v)?;
@@ -1120,24 +1328,11 @@ fn cmd_restore(args: &[String]) -> Result<i32, CliError> {
         [] => return err("restore needs a version number; `promptpro history <prompt>` lists them"),
         _ => return err("restore takes one prompt and one version number; put words with spaces in quotes"),
     };
-    let db = open_library_to_write()?;
-    let prompts = db.get_prompts()?;
-    let p = find_prompt(&prompts, &reference)?;
-    let version = find_version(db.get_prompt_versions(&p.id)?, n)?;
-    let mut back = p.clone();
-    back.text = version.content;
-    back.updated_at = chrono::Utc::now();
-    let changed = back.text != p.text;
-    if changed {
-        db.update_prompt(&back)?;
-    }
-    let mut v = written(&db, &back);
-    v["changed"] = json!(changed);
-    v["version"] = json!(n);
+    let v = op_restore(&open_library_to_write()?, &reference, n, |_, _| Ok(()))?;
     if a.json {
         emit(&v)?;
-    } else if changed {
-        println!("Restored version {}: {}", n, one_line(&title(&back), 60));
+    } else if v["changed"].as_bool() == Some(true) {
+        println!("Restored version {}: {}", n, one_line(v["title"].as_str().unwrap_or(""), 60));
     } else {
         println!("Version {} is already the prompt's text.", n);
     }
@@ -1565,7 +1760,7 @@ fn positionals(args: &[String]) -> Vec<&String> {
     let mut found = Vec::new();
     let mut rest = args.iter();
     while let Some(a) = rest.next() {
-        if ["--category", "--search", "--set", "--show", "--diff", "--model", "--url", "--input", "--inputs", "--version", "--clip"].contains(&a.as_str()) {
+        if ["--category", "--if-category", "--context", "--library", "--sort", "--limit", "--take", "--timeout", "--note", "--description", "--search", "--set", "--show", "--diff", "--model", "--url", "--input", "--inputs", "--version", "--clip"].contains(&a.as_str()) {
             rest.next();
         } else if !a.starts_with("--") {
             found.push(a);
@@ -1583,13 +1778,18 @@ fn wants_file(words: &[String]) -> bool {
     if cmd == "use" && before.last().is_some_and(|p| p == "--clip") {
         return true;
     }
-    let value_next = before.last().is_some_and(|p| ["--category", "--search"].contains(&p.as_str()));
-    !now.starts_with("--") && !value_next && (given == 0 && ["add", "inspect", "export", "import"].contains(&cmd.as_str()) || given == 1 && cmd == "edit")
+    let value_next = before.last().is_some_and(|p| ["--category", "--if-category", "--context", "--search", "--note"].contains(&p.as_str()));
+    !now.starts_with("--") && !value_next && (given == 0 && ["add", "inspect", "export", "import"].contains(&cmd.as_str()) || given == 1 && (cmd == "edit" || cmd == "pin" && before[0] == "add"))
 }
 
 /// Text that can be shown in a terminal as it is: no control or hidden characters.
 fn printable(text: &str) -> bool {
     !text.chars().any(char::is_control) && promptpro_lib::hidden::find(text).is_empty()
+}
+
+/// A text's first line, for Tab to show beside a number or an id.
+fn shown_label(text: &str) -> String {
+    transfer::menu_label(text).chars().filter(|c| !c.is_control()).collect()
 }
 
 /// Each prompt by its first line, or by its id where the first line would not name it: another prompt
@@ -1637,15 +1837,23 @@ fn offers(words: &[String]) -> Result<Option<Vec<(String, String)>>, CliError> {
         let db = open_library()?;
         let prompts = db.get_prompts()?;
         let kept = db.get_prompt_versions(&find_prompt(&prompts, reference)?.id)?;
-        Ok(kept.iter().map(|v| (v.version_number.to_string(), format!("{}  {}", local_time(v.timestamp), transfer::menu_label(&v.content).chars().filter(|c| !c.is_control()).collect::<String>()))).collect())
+        Ok(kept.iter().map(|v| (v.version_number.to_string(), format!("{}  {}", local_time(v.timestamp), shown_label(&v.content)))).collect())
     };
+    let categories = || -> Result<Vec<String>, CliError> {
+        let mut names: Vec<String> = open_library()?.get_prompts()?.into_iter().map(|p| p.category).collect();
+        names.sort();
+        names.dedup();
+        Ok(names)
+    };
+    let names = |all: Vec<(String, String)>| all.into_iter().map(|(_, name)| name).collect::<Vec<_>>();
     match (cmd, args.last().map(String::as_str)) {
-        ("list" | "add" | "edit", Some("--category")) => {
-            let mut names: Vec<String> = open_library()?.get_prompts()?.into_iter().map(|p| p.category).collect();
-            names.sort();
-            names.dedup();
-            return Ok(bare(names));
+        ("list" | "add" | "edit" | "wait" | "inbox", Some("--category")) | ("edit", Some("--if-category")) | ("wait", Some("--take")) => {
+            return Ok(bare(categories()?));
         }
+        ("list" | "add" | "edit" | "wait", Some("--context")) => return Ok(bare(names(organize::contexts(&open_library()?)?))),
+        ("list", Some("--library")) => return Ok(bare(names(organize::libraries(&open_library()?)?))),
+        ("list", Some("--sort")) => return Ok(bare(SORTS.map(String::from).to_vec())),
+        ("list" | "inbox", Some("--limit")) | ("checkpoint", Some("--note")) | ("wait", Some("--timeout")) | ("library", Some("--description")) => return Ok(Some(Vec::new())),
         ("list", Some("--search")) => return Ok(Some(Vec::new())),
         ("compare", Some("--model")) => return Ok(bare(compare::kinds().chain(["api", "program"]).chain(compare::SERVICES.iter().map(|s| s.kind)).map(|k| format!("{}:", k)).collect())),
         ("history", Some("--show" | "--diff")) | ("compare", Some("--version")) => return Ok(Some(given.first().map(|p| versions(p)).transpose()?.unwrap_or_default())),
@@ -1663,7 +1871,7 @@ fn offers(words: &[String]) -> Result<Option<Vec<(String, String)>>, CliError> {
         _ => {}
     }
     if !now.starts_with('-') {
-        let names_a_prompt = ["show", "use", "edit", "favorite", "favourite", "delete", "history", "restore"].contains(&cmd);
+        let names_a_prompt = ["show", "use", "edit", "favorite", "favourite", "delete", "history", "restore", "checkpoint"].contains(&cmd);
         let deleted = args.iter().any(|a| a == "--deleted");
         if cmd == "restore" && deleted && given.is_empty() {
             return Ok(Some(prompt_offers(as_prompts(deleted_prompts(&open_library()?)?))));
@@ -1673,6 +1881,32 @@ fn offers(words: &[String]) -> Result<Option<Vec<(String, String)>>, CliError> {
         }
         if cmd == "restore" && given.len() == 1 && !deleted {
             return Ok(Some(versions(given[0])?));
+        }
+        let verb = given.first().map(|v| v.as_str());
+        match (cmd, verb, given.len()) {
+            ("category", None, _) => return Ok(bare(["list", "rename"].map(String::from).to_vec())),
+            ("context", None, _) => return Ok(bare(["list", "create", "rename", "delete"].map(String::from).to_vec())),
+            ("library", None, _) => return Ok(bare(["list", "create", "add", "remove"].map(String::from).to_vec())),
+            ("pin", None, _) => return Ok(bare(["list", "add", "remove"].map(String::from).to_vec())),
+            ("inbox", None, _) => return Ok(bare(["list", "show", "save", "delete", "restore"].map(String::from).to_vec())),
+            ("pin", Some("remove"), 1) => {
+                let pins = open_library()?.get_pins()?;
+                return Ok(Some(pins.iter().enumerate().map(|(n, t)| (n.to_string(), shown_label(t))).collect()));
+            }
+            ("inbox", Some(verb @ ("show" | "save" | "delete" | "restore")), 1) => {
+                let items = keep::items(&open_library()?, verb == "restore")?;
+                return Ok(Some(items.iter().map(|i| (i.id.chars().take(8).collect(), shown_label(&i.text))).filter(|(id, _): &(String, String)| printable(id)).collect()));
+            }
+            ("category", Some("rename"), 1 | 2) => return Ok(bare(categories()?)),
+            ("context", Some("rename" | "delete"), 1) => return Ok(bare(names(organize::contexts(&open_library()?)?))),
+            ("library", Some("add" | "remove"), 1) => return Ok(bare(names(organize::libraries(&open_library()?)?))),
+            ("library", Some("add"), 2) => return Ok(Some(prompt_offers(open_library()?.get_prompts()?))),
+            ("library", Some("remove"), 2) => {
+                let db = open_library()?;
+                let (id, _) = organize::named(organize::libraries(&db)?, "library", given[1])?;
+                return Ok(Some(prompt_offers(db.get_library_prompts(&id)?)));
+            }
+            _ => {}
         }
         if cmd == "key" && given.is_empty() {
             return Ok(bare(["set", "remove", "list"].map(String::from).to_vec()));
@@ -1738,51 +1972,101 @@ const MCP_VERSIONS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
 /// One run of the MCP server.
 #[derive(Default)]
 struct Session {
-    /// Started with --allow-write: the tools that add and edit are offered.
+    /// Started with --allow-write: the tools that change the library are offered.
     allow_write: bool,
     /// The text this run last gave each prompt, by id.
     wrote: HashMap<String, String>,
+    /// The calls of wait_for_prompt that still wait, by request id.
+    waits: Vec<(Value, wait::Waiting)>,
 }
+
+/// How many calls of wait_for_prompt may wait at once.
+const MAX_WAITS: usize = 32;
 
 impl Session {
     fn add(&mut self, db: &Database, text: String, category: Option<&str>) -> Result<Value, CliError> {
-        let added = op_add(db, text, category, false)?;
-        self.remember(db, &added)?;
+        let stored = checked_text(text.clone())?;
+        let added = op_add(db, text, category, None, false)?;
+        self.wrote.insert(added["id"].as_str().unwrap_or("").to_string(), stored);
         Ok(added)
     }
 
     /// Edits a prompt. A text this run did not write is first saved as a version of its own: the
-    /// automatic history keeps a limited number, which repeated edits would use up.
-    fn edit(&mut self, db: &Database, reference: &str, text: Option<String>, category: Option<&str>) -> Result<Value, CliError> {
-        let text = text.map(checked_text).transpose()?;
-        let category = category.map(checked_category).transpose()?;
-        if text.is_none() && category.is_none() {
-            return err("give the new text or category");
+    /// automatic history keeps a limited number, which repeated edits would use up. Text that is only
+    /// added to is still in the prompt, so it is saved when a later edit replaces it.
+    fn edit(&mut self, db: &Database, reference: &str, edit: Edit) -> Result<Value, CliError> {
+        if edit.text.is_none() && edit.category.is_none() {
+            return err("give the new text or category, or text to append");
         }
-        let prompts = db.get_prompts()?;
-        let old = find_prompt(&prompts, reference)?;
-        if text.as_ref().is_some_and(|t| *t != old.text) && self.wrote.get(&old.id) != Some(&old.text) {
-            let kept = db.get_prompt_versions(&old.id)?.iter().any(|v| v.content == old.text && !v.id.starts_with("auto-"));
-            if !kept {
-                db.create_prompt_version(&PromptVersion {
-                    id: uuid::Uuid::new_v4().to_string(),
-                    prompt_id: old.id.clone(),
-                    version_number: db.get_latest_version_number(&old.id)? + 1,
-                    content: old.text.clone(),
-                    notes: Some("Before an agent changed it".into()),
-                    timestamp: chrono::Utc::now(),
-                })?;
+        let (append, wanted) = (edit.append, edit.if_category.clone().unwrap_or_default());
+        let mut now_ours = None;
+        let v = op_edit(db, reference, edit, |old, new| {
+            if old.text == new.text {
+                return Ok(());
             }
+            if self.wrote.get(&old.id) == Some(&old.text) || !append {
+                now_ours = Some((new.id.clone(), new.text.clone()));
+            }
+            if append { Ok(()) } else { self.keep(db, old) }
+        })?;
+        if v["elsewhere"].as_bool() == Some(true) {
+            return err(not_there(&v, &wanted));
         }
-        let edited = op_edit(db, &old.id, text, category.as_deref())?;
-        self.remember(db, &edited)?;
-        Ok(edited)
+        self.wrote.extend(now_ours);
+        Ok(v)
     }
 
-    fn remember(&mut self, db: &Database, written: &Value) -> Result<(), CliError> {
-        if let Some(p) = db.get_prompts()?.into_iter().find(|p| written["id"] == p.id) {
-            self.wrote.insert(p.id, p.text);
+    /// Restores a version, keeping the text it replaces as `edit` does. The text that comes back may be
+    /// the user's own, so it does not count as written by this run.
+    fn restore(&mut self, db: &Database, reference: &str, n: i32) -> Result<Value, CliError> {
+        op_restore(db, reference, n, |old, _| self.keep(db, old))
+    }
+
+    /// Answers wait_for_prompt at once when a prompt is there. Otherwise the wait goes on between other
+    /// calls, and `look` answers it: None.
+    fn wait(&mut self, id: &Value, args: &Value) -> Result<Option<Value>, CliError> {
+        let seconds = args.get("seconds").and_then(Value::as_u64).unwrap_or(wait::TOOL_SECONDS);
+        if !(1..=wait::TOOL_MAX_SECONDS).contains(&seconds) {
+            return err(format!("seconds is from 1 to {}", wait::TOOL_MAX_SECONDS));
         }
+        if self.waits.len() >= MAX_WAITS {
+            return err(format!("{} calls are waiting already", MAX_WAITS));
+        }
+        let timeout = Some(std::time::Duration::from_secs(seconds));
+        let mut waiting = wait::Waiting::new(wait::Wanted { category: str_arg(args, "category"), context: str_arg(args, "context"), take: str_arg(args, "take"), timeout }, wait::TOOL_PATIENCE)?;
+        if let wait::Look::Found(v) = waiting.look()? {
+            return Ok(Some(found(v)));
+        }
+        self.waits.push((id.clone(), waiting));
+        Ok(None)
+    }
+
+    /// When the next wait is due to look.
+    fn next_look(&self) -> Option<std::time::Instant> {
+        self.waits.iter().map(|(_, waiting)| waiting.due).min()
+    }
+
+    /// Lets the wait that is due look once, and sends its answer if it is over. Only one looks at a time,
+    /// so the client's messages are read in between.
+    fn look(&mut self) -> io::Result<()> {
+        let Some(i) = (0..self.waits.len()).min_by_key(|i| self.waits[*i].1.due) else { return Ok(()) };
+        let waiting = &mut self.waits[i].1;
+        let answer = match waiting.look() {
+            Ok(wait::Look::GoOn) => return Ok(()),
+            Ok(wait::Look::Over) => Ok(nothing_came(waiting)),
+            Ok(wait::Look::Found(v)) => Ok(found(v)),
+            Err(e) => Err(e),
+        };
+        let (id, _) = self.waits.remove(i);
+        say(&tool_reply(&id, answer))
+    }
+
+    /// Saves a text that is about to be replaced as a version, unless this run wrote it or it is saved already.
+    fn keep(&self, db: &Database, old: &Prompt) -> Result<(), CliError> {
+        if self.wrote.get(&old.id) == Some(&old.text) || db.get_prompt_versions(&old.id)?.iter().any(|v| v.content == old.text && !v.id.starts_with("auto-")) {
+            return Ok(());
+        }
+        db.checkpoint(&old.id, &old.text, Some("Before an agent changed it".into()))?;
         Ok(())
     }
 }
@@ -1791,11 +2075,15 @@ fn mcp_tools(allow_write: bool) -> Value {
     let mut tools = json!([
         {
             "name": "list_prompts",
-            "description": "List the prompts in the user's PromptPro library: id, first line, category, favourite and the names of the blanks to fill.",
+            "description": "List the prompts in the user's PromptPro library: id, first line, category, context, favourite and the names of the blanks to fill.",
             "inputSchema": { "type": "object", "properties": {
                 "category": { "type": "string", "description": "Only this category" },
+                "context": { "type": "string", "description": "Only this context, by name" },
+                "library": { "type": "string", "description": "Only the prompts in this library, by name" },
                 "search": { "type": "string", "description": "Only prompts whose text contains this" },
-                "favorites": { "type": "boolean", "description": "Only favourites" }
+                "favorites": { "type": "boolean", "description": "Only favourites" },
+                "sort": { "type": "string", "enum": SORTS, "description": "The order; favourites first if left out" },
+                "limit": { "type": "integer", "minimum": 1, "description": "At most this many; matching in the answer says how many there are" }
             }, "additionalProperties": false }
         },
         {
@@ -1821,9 +2109,45 @@ fn mcp_tools(allow_write: bool) -> Value {
             "inputSchema": { "type": "object", "properties": {
                 "text": { "type": "string" }
             }, "required": ["text"], "additionalProperties": false }
+        },
+        {
+            "name": "prompt_history",
+            "description": "List the earlier versions kept of a prompt, newest first, each with its number, time, note and first line. With version, return that version's full text.",
+            "inputSchema": { "type": "object", "properties": {
+                "prompt": { "type": "string", "description": "The prompt's id, the start of its id, or words from its first line" },
+                "version": { "type": "integer", "minimum": 1, "description": "The number of the version to read" }
+            }, "required": ["prompt"], "additionalProperties": false }
+        },
+        {
+            "name": "wait_for_prompt",
+            "description": "Wait until a prompt is in a category or context, and return it as show_prompt does. One that is already there is returned at once. If none comes in time, found is false: call the tool again to go on waiting.",
+            "inputSchema": { "type": "object", "properties": {
+                "category": { "type": "string", "description": "The category to wait for" },
+                "context": { "type": "string", "description": "The context to wait for, by name" },
+                "seconds": { "type": "integer", "minimum": 1, "maximum": wait::TOOL_MAX_SECONDS, "description": format!("How long to wait; {} if left out, at most {}", wait::TOOL_SECONDS, wait::TOOL_MAX_SECONDS) }
+            }, "additionalProperties": false }
         }
     ]);
     if let (true, Some(list)) = (allow_write, tools.as_array_mut()) {
+        if let Some(wait) = list.iter_mut().find(|t| t["name"] == "wait_for_prompt") {
+            wait["inputSchema"]["properties"]["take"] = json!({ "type": "string", "description": "Move the prompt to this category at once, so that no other agent gets it too" });
+        }
+        list.push(json!({
+            "name": "restore_prompt",
+            "description": "Give a prompt the text of one of its earlier versions, by the number prompt_history shows. The text it replaces is kept as a version.",
+            "inputSchema": { "type": "object", "properties": {
+                "prompt": { "type": "string", "description": "The prompt's id, the start of its id, or words from its first line" },
+                "version": { "type": "integer", "minimum": 1, "description": "The version's number" }
+            }, "required": ["prompt", "version"], "additionalProperties": false }
+        }));
+        list.push(json!({
+            "name": "favorite_prompt",
+            "description": "Mark a prompt as a favourite, or unmark it.",
+            "inputSchema": { "type": "object", "properties": {
+                "prompt": { "type": "string", "description": "The prompt's id, the start of its id, or words from its first line" },
+                "favorite": { "type": "boolean", "description": "false unmarks it; true if left out" }
+            }, "required": ["prompt"], "additionalProperties": false }
+        }));
         list.push(json!({
             "name": "add_prompt",
             "description": "Save a new prompt in the user's PromptPro library. Returns its id.",
@@ -1834,15 +2158,24 @@ fn mcp_tools(allow_write: bool) -> Value {
         }));
         list.push(json!({
             "name": "edit_prompt",
-            "description": "Replace one prompt's text, its category, or both. The old text stays in the prompt's history, where the user can restore it.",
+            "description": "Replace one prompt's text, its category, or both, or add to its text with append. The old text stays in the prompt's history, where the user can restore it. When others may edit the same prompt, add with append, and pass if_category to take a prompt that only one may take.",
             "inputSchema": { "type": "object", "properties": {
                 "prompt": { "type": "string", "description": "The prompt's id, the start of its id, or words from its first line" },
                 "text": { "type": "string", "description": "The new full text; it replaces the old text" },
-                "category": { "type": "string", "description": "The new category" }
+                "append": { "type": "string", "description": "Text to add on a new line at the end, instead of text" },
+                "category": { "type": "string", "description": "The new category" },
+                "if_category": { "type": "string", "description": "Change the prompt only while it is in this category; otherwise nothing changes and the call fails" }
             }, "required": ["prompt"], "additionalProperties": false }
         }));
     }
     tools
+}
+
+fn version_arg(args: &Value) -> Result<Option<i32>, CliError> {
+    match args.get("version").and_then(Value::as_u64) {
+        None => Ok(None),
+        Some(n) => i32::try_from(n).ok().filter(|n| *n > 0).map(Some).ok_or_else(|| CliError(format!("{} is not a version number; prompt_history lists them", n))),
+    }
 }
 
 fn str_arg(args: &Value, key: &str) -> Option<String> {
@@ -1857,14 +2190,36 @@ fn mcp_call(name: &str, args: &Value, session: &mut Session) -> Result<Value, Cl
         }
         "edit_prompt" => {
             let reference = str_arg(args, "prompt").ok_or_else(|| CliError("prompt is required".into()))?;
-            session.edit(&open_library_to_write()?, &reference, str_arg(args, "text"), str_arg(args, "category").as_deref())
+            let (text, append) = (str_arg(args, "text"), str_arg(args, "append"));
+            if text.is_some() && append.is_some() {
+                return err("give text or append, not both");
+            }
+            let edit = Edit { append: append.is_some(), text: text.or(append), category: str_arg(args, "category"), context: None, if_category: str_arg(args, "if_category") };
+            session.edit(&open_library_to_write()?, &reference, edit)
+        }
+        "restore_prompt" => {
+            let reference = str_arg(args, "prompt").ok_or_else(|| CliError("prompt is required".into()))?;
+            let n = version_arg(args)?.ok_or_else(|| CliError("version is required".into()))?;
+            session.restore(&open_library_to_write()?, &reference, n)
+        }
+        "favorite_prompt" => {
+            let reference = str_arg(args, "prompt").ok_or_else(|| CliError("prompt is required".into()))?;
+            op_favorite(&open_library_to_write()?, &reference, args.get("favorite").and_then(Value::as_bool).unwrap_or(true))
+        }
+        "prompt_history" => {
+            let reference = str_arg(args, "prompt").ok_or_else(|| CliError("prompt is required".into()))?;
+            op_history(&open_library()?, &reference, version_arg(args)?)
         }
         "list_prompts" => op_list(
             &open_library()?,
             &ListFilter {
                 category: str_arg(args, "category"),
+                context: str_arg(args, "context"),
+                library: str_arg(args, "library"),
                 search: str_arg(args, "search"),
                 favorites: args.get("favorites").and_then(Value::as_bool).unwrap_or(false),
+                sort: str_arg(args, "sort"),
+                limit: args.get("limit").and_then(Value::as_u64).map(|n| n as usize),
             },
         ),
         "show_prompt" => op_show(&open_library()?, &str_arg(args, "prompt").ok_or_else(|| CliError("prompt is required".into()))?),
@@ -2011,8 +2366,8 @@ fn op_get_prompt(db: &Database, name: &str, args: &Value) -> Result<Value, CliEr
 
 /// Checks a tool call's arguments against the tool's own inputSchema, so a mistyped one is refused
 /// instead of ignored. An optional argument sent as null counts as not given.
-fn check_arguments(tool: &str, args: &Value) -> Result<(), String> {
-    let tools = mcp_tools(true);
+fn check_arguments(tool: &str, args: &Value, allow_write: bool) -> Result<(), String> {
+    let tools = mcp_tools(allow_write);
     let schema = tools.as_array().into_iter().flatten().find(|t| t["name"] == tool).map(|t| t["inputSchema"].clone()).unwrap_or_default();
     let given = args.as_object().ok_or("arguments must be an object")?;
     for name in schema["required"].as_array().into_iter().flatten().filter_map(Value::as_str) {
@@ -2024,6 +2379,7 @@ fn check_arguments(tool: &str, args: &Value) -> Result<(), String> {
         match schema["properties"][name]["type"].as_str() {
             None => return Err(format!("{tool} does not take {name}")),
             Some("string") if !value.is_string() => return Err(format!("{name} must be text")),
+            Some("integer") if !value.is_u64() => return Err(format!("{name} must be a whole number")),
             Some("boolean") if !value.is_boolean() => return Err(format!("{name} must be true or false")),
             Some("array") if !value.as_array().is_some_and(|a| a.iter().all(Value::is_string)) => return Err(format!("{name} must be a list of texts")),
             Some("object") => {
@@ -2038,7 +2394,35 @@ fn check_arguments(tool: &str, args: &Value) -> Result<(), String> {
     Ok(())
 }
 
-/// Answers one JSON-RPC message; None for a notification.
+fn found(mut v: Value) -> Value {
+    v["found"] = json!(true);
+    v
+}
+
+fn nothing_came(waiting: &wait::Waiting) -> Value {
+    json!({ "found": false, "waited_seconds": waiting.waited().as_secs() })
+}
+
+/// A tool's answer, or what went wrong, as the reply to a request.
+fn tool_reply(id: &Value, answer: Result<Value, CliError>) -> Value {
+    let result = match answer {
+        Ok(v) => json!({ "content": [{ "type": "text", "text": v.to_string() }], "structuredContent": v, "isError": false }),
+        Err(CliError(m)) => {
+            let m = m.replace(LIST_HINT, "Call list_prompts to see the prompts.");
+            json!({ "content": [{ "type": "text", "text": m }], "isError": true })
+        }
+    };
+    json!({"jsonrpc": "2.0", "id": id, "result": result})
+}
+
+/// Sends one message.
+fn say(message: &Value) -> io::Result<()> {
+    let mut out = io::stdout().lock();
+    writeln!(out, "{}", message)?;
+    out.flush()
+}
+
+/// Answers one JSON-RPC message; None for a notification, and for a wait that answers later.
 fn mcp_handle(line: &str, session: &mut Session) -> Option<Value> {
     let msg: Value = match serde_json::from_str(line) {
         Ok(v) => v,
@@ -2047,6 +2431,9 @@ fn mcp_handle(line: &str, session: &mut Session) -> Option<Value> {
     if !msg.is_object() || (msg.get("id").is_some() && ["method", "result", "error"].iter().all(|k| msg.get(k).is_none())) {
         let id = msg.get("id").cloned().unwrap_or(Value::Null);
         return Some(json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32600, "message": "not a JSON-RPC request"}}));
+    }
+    if msg["method"] == "notifications/cancelled" {
+        session.waits.retain(|(id, _)| *id != msg["params"]["requestId"]);
     }
     let id = msg.get("id").cloned()?; // no id: a notification, never answered
     msg.get("method")?; // a response to a request this server never makes
@@ -2061,7 +2448,7 @@ fn mcp_handle(line: &str, session: &mut Session) -> Option<Value> {
                 "capabilities": { "tools": {}, "prompts": {} },
                 "serverInfo": { "name": "promptpro", "version": env!("CARGO_PKG_VERSION") },
                 "instructions": if session.allow_write {
-                    "The user's PromptPro prompt library. You can read it, add prompts and edit them; you cannot delete any. Change a prompt only when the user asks for it. No file is read or written, and the clipboard is never read."
+                    "The user's PromptPro prompt library. You can read it, wait for a prompt, add prompts, edit them, restore an earlier version and mark favourites; you cannot delete any. Change a prompt only when the user asks for it. No file is read or written, and the clipboard is never read."
                 } else {
                     "Read-only access to the user's PromptPro prompt library. Nothing is written to the library, no file is read or written, and the clipboard is never read."
                 }
@@ -2094,68 +2481,103 @@ fn mcp_handle(line: &str, session: &mut Session) -> Option<Value> {
             if !mcp_tools(session.allow_write).as_array().into_iter().flatten().any(|t| t["name"] == name) {
                 return Some(json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32602, "message": format!("unknown tool: {}", name)}}));
             }
-            if let Err(m) = check_arguments(name, &args) {
+            if let Err(m) = check_arguments(name, &args, session.allow_write) {
                 return Some(json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32602, "message": m}}));
             }
-            match mcp_call(name, &args, session) {
-                Ok(v) => json!({ "content": [{ "type": "text", "text": v.to_string() }], "structuredContent": v, "isError": false }),
-                Err(CliError(m)) => {
-                    let m = m.replace(LIST_HINT, "Call list_prompts to see the prompts.");
-                    json!({ "content": [{ "type": "text", "text": m }], "isError": true })
-                }
-            }
+            let answer = if name == "wait_for_prompt" { session.wait(&id, &args).transpose()? } else { mcp_call(name, &args, session) };
+            return Some(tool_reply(&id, answer));
         }
         _ => return Some(json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": format!("method not found: {}", method)}})),
     };
     Some(json!({"jsonrpc": "2.0", "id": id, "result": result}))
 }
 
+/// Reads on to the end of the line without keeping any of it.
+fn skip_line(reader: &mut impl BufRead) -> io::Result<()> {
+    loop {
+        let part = reader.fill_buf()?;
+        let (n, end) = part.iter().position(|b| *b == b'\n').map_or((part.len(), part.is_empty()), |i| (i + 1, true));
+        reader.consume(n);
+        if end {
+            return Ok(());
+        }
+    }
+}
+
+/// Reads the client's messages, one a line, until it is gone. It never holds more than MAX_INPUT bytes of
+/// one; None stands for a longer one. This runs beside the server and does not touch the library.
+fn read_messages(send: std::sync::mpsc::SyncSender<io::Result<Option<Vec<u8>>>>) {
+    let mut reader = io::stdin().lock();
+    loop {
+        let mut line = Vec::new();
+        let message = match (&mut reader).take(MAX_INPUT as u64 + 1).read_until(b'\n', &mut line) {
+            Ok(0) => return,
+            Ok(_) if line.len() > MAX_INPUT && !line.ends_with(b"\n") => skip_line(&mut reader).map(|_| None),
+            Ok(_) => Ok(Some(line)),
+            Err(e) => Err(e),
+        };
+        let failed = message.is_err();
+        if send.send(message).is_err() || failed {
+            return;
+        }
+    }
+}
+
 fn cmd_mcp(args: &[String]) -> Result<i32, CliError> {
+    use std::sync::mpsc::{sync_channel, RecvTimeoutError};
     let allow_write = match args {
         [] => false,
         [a] if a == "--allow-write" => true,
         _ => return err("mcp takes only --allow-write"),
     };
     let mut session = Session { allow_write, ..Default::default() };
-    let stdin = io::stdin().lock();
-    let mut out = io::stdout().lock();
-    let mut reader = stdin.take(u64::MAX);
-    let mut line = Vec::new();
+    let (send, messages) = sync_channel(1);
+    std::thread::spawn(move || read_messages(send));
     loop {
-        line.clear();
-        // Read one line, but never hold more than MAX_INPUT bytes of it.
-        let n = (&mut reader).take(MAX_INPUT as u64 + 1).read_until(b'\n', &mut line)?;
-        if n == 0 {
-            return Ok(0);
-        }
-        let reply = if line.len() > MAX_INPUT && !line.ends_with(b"\n") {
-            // Skip the rest of the oversized message.
-            let mut sink = Vec::new();
-            reader.read_until(b'\n', &mut sink)?;
-            Some(json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32600, "message": format!("message larger than {}", size(MAX_INPUT))}}))
-        } else {
-            let text = String::from_utf8_lossy(&line);
-            if text.trim().is_empty() {
+        // Messages come before a look, so a wait that was cancelled takes nothing.
+        let message = match session.next_look() {
+            None => messages.recv().map_err(|_| RecvTimeoutError::Disconnected),
+            Some(due) => messages.recv_timeout(due.saturating_duration_since(std::time::Instant::now())),
+        };
+        let line = match message {
+            Ok(line) => line?,
+            Err(RecvTimeoutError::Timeout) => {
+                session.look()?;
                 continue;
             }
-            mcp_handle(text.trim(), &mut session)
+            // The client is gone or sends no more: nobody would get the prompt that a wait takes.
+            Err(RecvTimeoutError::Disconnected) => {
+                for (id, waiting) in &session.waits {
+                    say(&tool_reply(id, Ok(nothing_came(waiting))))?;
+                }
+                return Ok(0);
+            }
+        };
+        let reply = match line {
+            None => Some(json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32600, "message": format!("message larger than {}", size(MAX_INPUT))}})),
+            Some(line) => {
+                let text = String::from_utf8_lossy(&line);
+                if text.trim().is_empty() {
+                    continue;
+                }
+                mcp_handle(text.trim(), &mut session)
+            }
         };
         if let Some(r) = reply {
-            writeln!(out, "{}", r)?;
-            out.flush()?;
+            say(&r)?;
         }
     }
 }
 
 // ---------- main ----------
 
-const HELP_COMMANDS: [&str; 16] =
-    ["list", "show", "use", "inspect", "add", "edit", "favorite", "delete", "history", "restore", "export", "import", "compare", "key", "completion", "mcp"];
+const HELP_COMMANDS: [&str; 24] =
+    ["list", "show", "use", "inspect", "add", "edit", "wait", "favorite", "delete", "category", "context", "library", "checkpoint", "history", "restore", "pin", "inbox", "backup", "export", "import", "compare", "key", "completion", "mcp"];
 
 /// Whether -h or --help is one of the arguments, and not the value of an option such as --set.
 fn asks_for_help(rest: &[String]) -> bool {
     rest.iter().enumerate().any(|(i, a)| {
-        (a == "-h" || a == "--help") && !(i > 0 && ["--set", "--category", "--search"].contains(&rest[i - 1].as_str()))
+        (a == "-h" || a == "--help") && !(i > 0 && ["--set", "--category", "--if-category", "--context", "--library", "--take", "--note", "--description", "--search"].contains(&rest[i - 1].as_str()))
     })
 }
 
@@ -2211,8 +2633,16 @@ fn run(args: &[String]) -> Result<i32, CliError> {
         "inspect" => cmd_inspect(rest),
         "add" => cmd_add(rest),
         "edit" => cmd_edit(rest),
+        "wait" => wait::cmd_wait(rest),
+        "checkpoint" => keep::cmd_checkpoint(rest),
+        "pin" => keep::cmd_pin(rest),
+        "inbox" => keep::cmd_inbox(rest),
+        "backup" => keep::cmd_backup(rest),
         "favorite" | "favourite" => cmd_favorite(rest),
         "delete" => cmd_delete(rest),
+        "category" => organize::cmd_category(rest),
+        "context" => organize::cmd_context(rest),
+        "library" => organize::cmd_library(rest),
         "history" => cmd_history(rest),
         "restore" => cmd_restore(rest),
         "export" => cmd_export(rest),
@@ -2343,7 +2773,7 @@ mod tests {
         assert!(mcp_handle(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).is_none());
         let tools = mcp_handle(r#"{"jsonrpc":"2.0","id":3,"method":"tools/list"}"#).unwrap();
         let names: Vec<&str> = tools["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names, vec!["list_prompts", "show_prompt", "use_prompt", "inspect_text"]);
+        assert_eq!(names, vec!["list_prompts", "show_prompt", "use_prompt", "inspect_text", "prompt_history", "wait_for_prompt"]);
         let bad = mcp_handle("{not json").unwrap();
         assert_eq!(bad["error"]["code"], -32700);
         let missing = mcp_handle(r#"{"jsonrpc":"2.0","id":4,"method":"resources/list"}"#).unwrap();
@@ -2364,7 +2794,7 @@ mod tests {
     #[test]
     fn a_bad_date_format_fails_that_use_and_names_the_format() {
         let (_d, db) = library();
-        op_add(&db, r#"Report for [DATE FORMAT="%Q"]"#.into(), None, false).unwrap();
+        op_add(&db, r#"Report for [DATE FORMAT="%Q"]"#.into(), None, None, false).unwrap();
         let e = op_use(&db, "report", &HashMap::new(), None, &[]).unwrap_err().0;
         assert!(e.contains(r#"[DATE FORMAT="%Q"]"#), "{e}");
         let name = prompt_names(&db.get_prompts().unwrap()).remove(0);
@@ -2374,8 +2804,8 @@ mod tests {
     #[test]
     fn each_popclip_takes_the_next_clip_given() {
         let (_d, db) = library();
-        op_add(&db, "Weigh [POPCLIP] against {{popclip | trim}}".into(), None, false).unwrap();
-        op_add(&db, "Sort [POPCLIP] by [CLIPBOARD]".into(), None, false).unwrap();
+        op_add(&db, "Weigh [POPCLIP] against {{popclip | trim}}".into(), None, None, false).unwrap();
+        op_add(&db, "Sort [POPCLIP] by [CLIPBOARD]".into(), None, None, false).unwrap();
         let clips = |c: &[&str]| c.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         let use_it = |name: &str, clip: Option<&str>, c: &[&str]| {
             op_use(&db, name, &HashMap::new(), clip.map(String::from), &clips(c)).map(|v| v["text"].as_str().unwrap().to_string()).map_err(|e| e.0)
@@ -2386,7 +2816,7 @@ mod tests {
         assert!(use_it("Weigh", None, &["a", "b", "c"]).unwrap_err().starts_with("3 clips were given, and the prompt takes 2"));
         assert_eq!(use_it("Sort", Some("size"), &["a"]).unwrap(), "Sort a by size", "the clipboard stays its own text");
         assert!(use_it("Sort", None, &["a"]).unwrap_err().contains("uses the clipboard"));
-        op_add(&db, "Compare {{clip:2}} with [CLIPBOARD(1)]".into(), None, false).unwrap();
+        op_add(&db, "Compare {{clip:2}} with [CLIPBOARD(1)]".into(), None, None, false).unwrap();
         assert_eq!(use_it("Compare", None, &["a", "b"]).unwrap(), "Compare b with a", "a clip named by number needs no clipboard");
         assert_eq!(use_it("Compare", None, &["a"]).unwrap_err(), "this prompt uses clip 2, and 1 was given");
         assert!(use_it("Compare", None, &["a", "b", "c"]).unwrap_err().starts_with("3 clips were given, and the prompt takes 2"));
@@ -2420,8 +2850,8 @@ mod tests {
 
     #[test]
     fn an_optional_argument_sent_as_null_counts_as_not_given() {
-        assert_eq!(check_arguments("list_prompts", &json!({"category": null, "favorites": null})), Ok(()));
-        assert_eq!(check_arguments("use_prompt", &json!({"prompt": "x", "values": {"a": "b"}, "clipboard": ""})), Ok(()));
+        assert_eq!(check_arguments("list_prompts", &json!({"category": null, "favorites": null}), true), Ok(()));
+        assert_eq!(check_arguments("use_prompt", &json!({"prompt": "x", "values": {"a": "b"}, "clipboard": ""}), true), Ok(()));
     }
 
     #[test]
@@ -2451,8 +2881,8 @@ mod tests {
             "Usage: promptpro use <prompt> [--set NAME=VALUE]... [--clip FILE]... [--clipboard]\n\nFill a prompt's blanks and print the result.\nText piped in is used as the clipboard and selection.\nEach --clip FILE fills the next [POPCLIP], in order.\n\nAdd --json for one JSON object on stdout.\n"
         );
         assert_eq!(command_usage("show"), "Usage: promptpro show <prompt>\n\nPrint a prompt and its blanks\n\nAdd --json for one JSON object on stdout.\n");
-        assert!(command_usage("list").starts_with("Usage: promptpro list [--category NAME] [--search TEXT] [--favorites]\n\nList the prompts"));
-        assert!(command_usage("mcp").starts_with("Usage: promptpro mcp [--allow-write]\n\nOffer list, show, use and inspect") && !command_usage("mcp").contains("--json"));
+        assert!(command_usage("list").starts_with("Usage: promptpro list [--category NAME] [--context NAME] [--library NAME] [--search TEXT] [--favorites] [--sort updated|created|used|name|category] [--limit N]\n\nList the prompts"));
+        assert!(command_usage("mcp").starts_with("Usage: promptpro mcp [--allow-write]\n\nOffer list, show, use, inspect, history and wait") && !command_usage("mcp").contains("--json"));
         assert!(command_usage("inspect").contains("Exits 1 when something looks like a secret."));
     }
 
@@ -2497,48 +2927,48 @@ mod tests {
     #[test]
     fn a_prompt_is_added_as_typed_without_its_final_line_break() {
         let (_d, db) = library();
-        let v = op_add(&db, "Review {{topic}}\n\nin detail\n".into(), Some(" Coding "), true).unwrap();
+        let v = op_add(&db, "Review {{topic}}\n\nin detail\n".into(), Some(" Coding "), None, true).unwrap();
         let p = db.get_prompts().unwrap().remove(0);
         assert_eq!((v["id"].as_str().unwrap(), v["title"].as_str().unwrap()), (p.id.as_str(), "Review {{topic}}"));
         assert_eq!((p.text.as_str(), p.category.as_str(), p.is_favorite), ("Review {{topic}}\n\nin detail", "Coding", true));
-        assert_eq!(op_add(&db, "plain".into(), None, false).unwrap()["category"], "General");
+        assert_eq!(op_add(&db, "plain".into(), None, None, false).unwrap()["category"], "General");
     }
 
     #[test]
     fn blank_or_binary_text_and_bad_categories_change_nothing() {
         let (_d, db) = library();
         for bad in ["", "\n", "  \n ", "a\0b"] {
-            assert!(op_add(&db, bad.into(), None, false).unwrap_err().0.contains("nothing was changed"), "{bad:?}");
+            assert!(op_add(&db, bad.into(), None, None, false).unwrap_err().0.contains("nothing was changed"), "{bad:?}");
         }
-        assert!(op_add(&db, "ok".into(), Some("two\nlines"), false).is_err());
-        assert!(op_add(&db, "ok".into(), Some("  "), false).is_err());
+        assert!(op_add(&db, "ok".into(), Some("two\nlines"), None, false).is_err());
+        assert!(op_add(&db, "ok".into(), Some("  "), None, false).is_err());
         assert!(db.get_prompts().unwrap().is_empty());
-        op_add(&db, "keep me".into(), None, false).unwrap();
-        assert!(op_edit(&db, "keep me", Some("\n".into()), None).is_err());
+        op_add(&db, "keep me".into(), None, None, false).unwrap();
+        assert!(op_edit(&db, "keep me", Edit { text: Some("\n".into()), category: None, ..Default::default() }, |_, _| Ok(())).is_err());
         assert_eq!(db.get_prompts().unwrap()[0].text, "keep me");
     }
 
     #[test]
     fn an_edit_keeps_the_old_text_and_says_when_nothing_changed() {
         let (_d, db) = library();
-        let id = op_add(&db, "first".into(), Some("Writing"), true).unwrap()["id"].as_str().unwrap().to_string();
-        assert_eq!(op_edit(&db, "first", Some("second\n".into()), None).unwrap()["changed"], true);
+        let id = op_add(&db, "first".into(), Some("Writing"), None, true).unwrap()["id"].as_str().unwrap().to_string();
+        assert_eq!(op_edit(&db, "first", Edit { text: Some("second\n".into()), category: None, ..Default::default() }, |_, _| Ok(())).unwrap()["changed"], true);
         let p = db.get_prompts().unwrap().remove(0);
         assert_eq!((p.text.as_str(), p.category.as_str(), p.is_favorite), ("second", "Writing", true));
         assert_eq!(db.get_prompt_versions(&id).unwrap()[0].content, "first");
 
-        assert_eq!(op_edit(&db, "second", Some("second".into()), None).unwrap()["changed"], false);
+        assert_eq!(op_edit(&db, "second", Edit { text: Some("second".into()), category: None, ..Default::default() }, |_, _| Ok(())).unwrap()["changed"], false);
         assert_eq!(db.get_prompts().unwrap()[0].updated_at, p.updated_at, "an unchanged prompt is not touched");
-        op_edit(&db, "second", None, Some("Coding")).unwrap();
+        op_edit(&db, "second", Edit { text: None, category: Some("Coding".into()), ..Default::default() }, |_, _| Ok(())).unwrap();
         let p = db.get_prompts().unwrap().remove(0);
         assert_eq!((p.text.as_str(), p.category.as_str()), ("second", "Coding"));
-        assert!(op_edit(&db, "no such prompt", Some("x".into()), None).is_err());
+        assert!(op_edit(&db, "no such prompt", Edit { text: Some("x".into()), category: None, ..Default::default() }, |_, _| Ok(())).is_err());
     }
 
     #[test]
     fn favorite_sets_the_mark_and_repeating_it_changes_nothing() {
         let (_d, db) = library();
-        op_add(&db, "a prompt".into(), None, false).unwrap();
+        op_add(&db, "a prompt".into(), None, None, false).unwrap();
         assert_eq!(op_favorite(&db, "a prompt", true).unwrap()["changed"], true);
         assert_eq!(op_favorite(&db, "a prompt", true).unwrap()["changed"], false);
         assert!(db.get_prompts().unwrap()[0].is_favorite);
@@ -2549,8 +2979,8 @@ mod tests {
     #[test]
     fn delete_takes_one_clear_match_and_can_be_undone() {
         let (_d, db) = library();
-        op_add(&db, "Review a".into(), None, false).unwrap();
-        op_add(&db, "Review b".into(), None, false).unwrap();
+        op_add(&db, "Review a".into(), None, None, false).unwrap();
+        op_add(&db, "Review b".into(), None, None, false).unwrap();
         assert!(op_delete(&db, "review").unwrap_err().0.contains("matches 2 prompts"));
         assert_eq!(db.get_prompts().unwrap().len(), 2, "an unclear name deletes nothing");
         let id = op_delete(&db, "review a").unwrap()["id"].as_str().unwrap().to_string();
@@ -2562,21 +2992,21 @@ mod tests {
     #[test]
     fn stored_text_that_uses_files_or_presses_enter_still_asks() {
         let (_d, db) = library();
-        let v = op_add(&db, "send this [AUTOSUBMIT]".into(), None, false).unwrap();
+        let v = op_add(&db, "send this [AUTOSUBMIT]".into(), None, None, false).unwrap();
         assert_eq!(v["asks_before_use"], true);
         assert!(!permissions::is_allowed(&db, "send this [AUTOSUBMIT]"));
-        assert_eq!(op_edit(&db, "send this", Some("read {{file:/tmp/x}}".into()), None).unwrap()["asks_before_use"], true);
+        assert_eq!(op_edit(&db, "send this", Edit { text: Some("read {{file:/tmp/x}}".into()), category: None, ..Default::default() }, |_, _| Ok(())).unwrap()["asks_before_use"], true);
         let key = format!("ghp_{}", "a".repeat(36));
-        let v = op_add(&db, format!("use {key}"), None, false).unwrap();
+        let v = op_add(&db, format!("use {key}"), None, None, false).unwrap();
         assert_eq!(v["secret_kinds"].as_array().unwrap().len(), 1);
-        assert_eq!(op_add(&db, "plain".into(), None, false).unwrap()["asks_before_use"], false);
+        assert_eq!(op_add(&db, "plain".into(), None, None, false).unwrap()["asks_before_use"], false);
     }
 
     #[test]
     fn write_options_are_checked() {
         let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         let w = write_args("add", &args(&["-", "--category", "Coding", "--favorite"]), 1).unwrap();
-        assert_eq!(w, WriteArgs { names: vec!["-".into()], category: Some("Coding".into()), favorite: true });
+        assert_eq!(w, WriteArgs { names: vec!["-".into()], category: Some("Coding".into()), favorite: true, ..Default::default() });
         assert!(write_args("edit", &args(&["--favorite"]), 1).unwrap_err().0.contains("edit does not take --favorite"));
         assert!(write_args("add", &args(&["a.md", "b.md"]), 1).unwrap_err().0.contains("does not take b.md"));
         assert!(write_args("add", &args(&["--category"]), 1).unwrap_err().0.contains("needs a value"));

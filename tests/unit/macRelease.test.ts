@@ -69,6 +69,7 @@ describe('macOS release build (ci/macos/release.sh)', () => {
       'xcrun stapler validate "$dmg"',
       'accepted "$dmg" --type open',
       'notarize "$work/host.zip"',
+      'accepted "$work/unzipped/PromptPro.app" --type execute',
     ]) {
       expect(script.indexOf(check), check).toBeGreaterThan(script.indexOf('npm run build:macos'))
       expect(script.indexOf(check), check).toBeLessThan(sums)

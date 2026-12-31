@@ -104,7 +104,13 @@ ditto -c -k "$host" "$work/host.zip"
 notarize "$work/host.zip"
 
 cp "$dmg" "$out/"
-ditto -c -k --keepParent "$app" "$out/PromptPro_${v}_aarch64.app.zip"
+# Without extended attributes: unzip turns them into ._ files inside the app, and macOS then calls it damaged.
+zip="$out/PromptPro_${v}_aarch64.app.zip"
+ditto -c -k --norsrc --noextattr --keepParent "$app" "$zip"
+unzip -q "$zip" -d "$work/unzipped"
+codesign --verify --deep --strict "$work/unzipped/PromptPro.app" || fail "the app does not verify after unzip"
+xcrun stapler validate "$work/unzipped/PromptPro.app" >/dev/null || fail "the unzipped app carries no notarization ticket"
+accepted "$work/unzipped/PromptPro.app" --type execute
 echo "=== built from $commit, signed by $identity"
 (cd "$out" && shasum -a 256 "PromptPro_${v}_aarch64.dmg" "PromptPro_${v}_aarch64.app.zip" "promptpro-host-$v-macos-aarch64")
 echo "=== ALL PASSED"

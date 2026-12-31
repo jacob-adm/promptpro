@@ -358,7 +358,7 @@ pub fn filter_unescape_html(text: &str) -> String {
         .replace("&gt;", ">")
         .replace("&amp;", "&");
 
-    if let Ok(num_re) = Regex::new(r"&#(\d+);") {
+    if let Ok(num_re) = pattern(r"&#(\d+);") {
         let intermediate = num_re.replace_all(&unescaped, |caps: &regex::Captures| {
             if let Ok(code) = caps[1].parse::<u32>() {
                 if let Some(ch) = char::from_u32(code) {
@@ -367,7 +367,7 @@ pub fn filter_unescape_html(text: &str) -> String {
             }
             caps[0].to_string()
         });
-        if let Ok(hex_re) = Regex::new(r"(?i)&#x([0-9a-f]+);") {
+        if let Ok(hex_re) = pattern(r"(?i)&#x([0-9a-f]+);") {
             return hex_re.replace_all(&intermediate, |caps: &regex::Captures| {
                 if let Ok(code) = u32::from_str_radix(&caps[1], 16) {
                     if let Some(ch) = char::from_u32(code) {
@@ -406,11 +406,11 @@ pub fn filter_clean_spaces(text: &str) -> String {
 }
 
 pub fn filter_strip_html(text: &str) -> String {
-    let br_re = Regex::new(r"(?i)<br\s*/?>").unwrap();
+    let br_re = pattern(r"(?i)<br\s*/?>").unwrap();
     let with_br = br_re.replace_all(text, "\n");
-    let block_re = Regex::new(r"(?i)</(?:p|div|li|tr|h[1-6])>").unwrap();
+    let block_re = pattern(r"(?i)</(?:p|div|li|tr|h[1-6])>").unwrap();
     let with_blocks = block_re.replace_all(&with_br, "\n");
-    let tag_re = Regex::new(r"<[^>]+>").unwrap();
+    let tag_re = pattern(r"<[^>]+>").unwrap();
     let stripped = tag_re.replace_all(&with_blocks, "");
     let unescaped = filter_unescape_html(&stripped);
     filter_clean_spaces(&unescaped)
@@ -463,22 +463,22 @@ pub fn generate_random_range(min: i64, max: i64) -> i64 {
 }
 
 pub fn filter_html_table_to_markdown(html: &str) -> String {
-    let table_re = match Regex::new(r"(?is)<table[^>]*>(.*?)</table>") {
+    let table_re = match pattern(r"(?is)<table[^>]*>(.*?)</table>") {
         Ok(r) => r,
         Err(_) => return html.to_string(),
     };
     if !table_re.is_match(html) {
         return html.to_string();
     }
-    let tr_re = match Regex::new(r"(?is)<tr[^>]*>(.*?)</tr>") {
+    let tr_re = match pattern(r"(?is)<tr[^>]*>(.*?)</tr>") {
         Ok(r) => r,
         Err(_) => return html.to_string(),
     };
-    let cell_re = match Regex::new(r"(?is)<(?:th|td)[^>]*>(.*?)</(?:th|td)>") {
+    let cell_re = match pattern(r"(?is)<(?:th|td)[^>]*>(.*?)</(?:th|td)>") {
         Ok(r) => r,
         Err(_) => return html.to_string(),
     };
-    let tag_re = match Regex::new(r"<[^>]+>") {
+    let tag_re = match pattern(r"<[^>]+>") {
         Ok(r) => r,
         Err(_) => return html.to_string(),
     };
@@ -524,7 +524,7 @@ pub fn filter_html_table_to_markdown(html: &str) -> String {
 }
 
 pub fn filter_extract_urls(text: &str) -> String {
-    if let Ok(re) = Regex::new(r#"(?i)https?://[^\s"'<>\)]+"#) {
+    if let Ok(re) = pattern(r#"(?i)https?://[^\s"'<>\)]+"#) {
         let mut seen = std::collections::HashSet::new();
         let mut out = Vec::new();
         for cap in re.captures_iter(text) {
@@ -541,7 +541,7 @@ pub fn filter_extract_urls(text: &str) -> String {
 }
 
 pub fn filter_extract_emails(text: &str) -> String {
-    if let Ok(re) = Regex::new(r#"(?i)[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}"#) {
+    if let Ok(re) = pattern(r#"(?i)[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}"#) {
         let mut seen = std::collections::HashSet::new();
         let mut out = Vec::new();
         for cap in re.captures_iter(text) {
@@ -907,6 +907,18 @@ pub fn preview_with_clips(
     resolve_with(template, variables, selection, clipboard, db, None, None, None, Some(clips), FileAccess::None)
 }
 
+/// A pattern of this module, compiled once: resolving one text uses dozens, and an import resolves thousands.
+fn pattern(source: &'static str) -> Result<Regex, regex::Error> {
+    static COMPILED: std::sync::OnceLock<std::sync::Mutex<HashMap<&'static str, Regex>>> = std::sync::OnceLock::new();
+    let mut compiled = COMPILED.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(known) = compiled.get(source) {
+        return Ok(known.clone());
+    }
+    let new = Regex::new(source)?;
+    compiled.insert(source, new.clone());
+    Ok(new)
+}
+
 /// Keeps `text` aside and returns the mark that stands for it until everything else is filled in, so
 /// codes inside a file or a clip stay text and are never obeyed.
 fn hold(held: &mut Vec<String>, text: String) -> String {
@@ -1043,7 +1055,7 @@ fn resolve_with(
 
     let mut mimic = false;
     let mut mimic_delay_ms = None;
-    if let Ok(re_mimic) = Regex::new(r#"\[MIMIC(?:\s+DELAY="?(\d+)"?)?\]"#) {
+    if let Ok(re_mimic) = pattern(r#"\[MIMIC(?:\s+DELAY="?(\d+)"?)?\]"#) {
         if let Some(cap) = re_mimic.captures(&current_text.clone()) {
             mimic = true;
             if let Some(d) = cap.get(1) {
@@ -1055,7 +1067,7 @@ fn resolve_with(
 
     // ArsClip Special Keystroke Chords: [KEYS="Enter|Tab|Space"]
     // Repeated keystrokes: [TAB=N], [ENTER=N], [SPACE=N], [BACK=N] / [BACKSPACE=N], [DELETE=N], [LEFT=N], [RIGHT=N], [UP=N], [DOWN=N], [HOME=N], [END=N]
-    if let Ok(re_repeat) = Regex::new(r"(?i)\[(TAB|ENTER|SPACE|BACK|BACKSPACE|DELETE|LEFT|RIGHT|UP|DOWN|HOME|END)=(\d+)\]") {
+    if let Ok(re_repeat) = pattern(r"(?i)\[(TAB|ENTER|SPACE|BACK|BACKSPACE|DELETE|LEFT|RIGHT|UP|DOWN|HOME|END)=(\d+)\]") {
         current_text = re_repeat.replace_all(&current_text, |caps: &regex::Captures| {
             let key = caps[1].to_uppercase();
             let count = caps[2].parse::<usize>().unwrap_or(1);
@@ -1070,7 +1082,7 @@ fn resolve_with(
             ch.repeat(count)
         }).to_string();
     }
-    if let Ok(re_sel) = Regex::new(r"(?i)\[(SELECTLEFT|SELECTRIGHT)(?:[:=](\d+))?\]") {
+    if let Ok(re_sel) = pattern(r"(?i)\[(SELECTLEFT|SELECTRIGHT)(?:[:=](\d+))?\]") {
         current_text = re_sel.replace_all(&current_text, "").to_string();
     }
     current_text = current_text.replace("[SELECTLEFT]", "");
@@ -1089,7 +1101,7 @@ fn resolve_with(
     current_text = current_text.replace("[PASTEDEFAULT]", "");
     current_text = current_text.replace("[CANCELJAVASCRIPT]", "");
 
-    if let Ok(re_keys) = Regex::new(r#"\[KEYS="([^"]*)"\]"#) {
+    if let Ok(re_keys) = pattern(r#"\[KEYS="([^"]*)"\]"#) {
         current_text = re_keys.replace_all(&current_text, |caps: &regex::Captures| {
             let chord = &caps[1];
             chord.split('|')
@@ -1110,7 +1122,7 @@ fn resolve_with(
     current_text = current_text.replace("[SPACE]", " ");
     current_text = current_text.replace("[BACK]", "\x08");
     current_text = current_text.replace("[DEL]", "\x7f");
-    if let Ok(re_wait) = Regex::new(r"\[WAIT(?:=\d+)?\]") {
+    if let Ok(re_wait) = pattern(r"\[WAIT(?:=\d+)?\]") {
         current_text = re_wait.replace_all(&current_text, "").to_string();
     }
 
@@ -1144,6 +1156,10 @@ fn resolve_with(
     // 2. Recursive include resolution & ArsClip modular sub-prompts ([RUNCLIP] / [INLINECLIP])
     if let Some(database) = db {
         for _ in 0..5 {
+            // The library is read only for a prompt that includes another: an import checks thousands.
+            if !["{{include:", "[RUNCLIP", "[INLINECLIP"].iter().any(|code| current_text.contains(code)) {
+                break;
+            }
             let mut substituted = false;
             if let Ok(all_prompts) = database.get_prompts() {
                 // A. {{include:target}}
@@ -1191,7 +1207,7 @@ fn resolve_with(
 
                 // B. ArsClip [RUNCLIP NAME="..." (POSITION="before"|"after"|"inline")?]
                 if current_text.contains("[RUNCLIP") {
-                    if let Ok(re_runclip) = Regex::new(r#"\[RUNCLIP(?:\s+NAME="([^"]*)")?(?:\s+POSITION="([^"]*)")?(?:\s+NAME="([^"]*)")?\]"#) {
+                    if let Ok(re_runclip) = pattern(r#"\[RUNCLIP(?:\s+NAME="([^"]*)")?(?:\s+POSITION="([^"]*)")?(?:\s+NAME="([^"]*)")?\]"#) {
                         let mut prepended = String::new();
                         let mut appended = String::new();
                         let mut stripped = current_text.clone();
@@ -1238,7 +1254,7 @@ fn resolve_with(
 
                 // C. ArsClip [INLINECLIP NAME="..."] or [INLINECLIP="..."]
                 if current_text.contains("[INLINECLIP") {
-                    if let Ok(re_inline) = Regex::new(r#"\[INLINECLIP(?:\s+NAME="([^"]*)"|="([^"]*)")\]"#) {
+                    if let Ok(re_inline) = pattern(r#"\[INLINECLIP(?:\s+NAME="([^"]*)"|="([^"]*)")\]"#) {
                         current_text = re_inline.replace_all(&current_text, |cap: &regex::Captures| {
                             let name = cap.get(1).or_else(|| cap.get(2)).map(|m| m.as_str()).unwrap_or("");
                             let target_lower = name.to_lowercase();
@@ -1322,7 +1338,7 @@ fn resolve_with(
     let raw_selection = raw_selection.as_str();
 
     // ArsClip [NEWCLIP="..."] - inserts a new item into the queue
-    if let Ok(re_newclip) = Regex::new(r#"\[NEWCLIP="([^"]*)"\]"#) {
+    if let Ok(re_newclip) = pattern(r#"\[NEWCLIP="([^"]*)"\]"#) {
         for cap in re_newclip.captures_iter(&current_text.clone()) {
             let clip_text = &cap[1];
             queue.insert(first, clip_text.to_string());
@@ -1359,7 +1375,7 @@ fn resolve_with(
     }
 
     // ArsClip [MOVECLIP=from TO=to]
-    if let Ok(re_mv) = Regex::new(r#"(?i)\[MOVECLIP(?:[:=]|=")?(\d+)"?\s+TO(?:[:=]|=")?(\d+)"?\]"#) {
+    if let Ok(re_mv) = pattern(r#"(?i)\[MOVECLIP(?:[:=]|=")?(\d+)"?\s+TO(?:[:=]|=")?(\d+)"?\]"#) {
         for cap in re_mv.captures_iter(&current_text.clone()) {
             let from: usize = cap[1].parse().unwrap_or(0);
             let to: usize = cap[2].parse().unwrap_or(0);
@@ -1372,7 +1388,7 @@ fn resolve_with(
     }
 
     // ArsClip [TOCLIPBOARD=index] and [CLEAR]
-    if let Ok(re_tocb) = Regex::new(r"(?i)\[TOCLIPBOARD(?:=(\d+))?\]") {
+    if let Ok(re_tocb) = pattern(r"(?i)\[TOCLIPBOARD(?:=(\d+))?\]") {
         current_text = re_tocb.replace_all(&current_text, |caps: &regex::Captures| {
             let idx: usize = caps.get(1).and_then(|m| m.as_str().parse().ok()).unwrap_or(0);
             highest_clip = highest_clip.max(idx);
@@ -1393,7 +1409,7 @@ fn resolve_with(
     }
 
     // ArsClip [DELETECLIP=N] or [DELETECLIP:N]
-    if let Ok(re_delclip) = Regex::new(r"(?i)\[DELETECLIP(?:[:=](\d+))?\]") {
+    if let Ok(re_delclip) = pattern(r"(?i)\[DELETECLIP(?:[:=](\d+))?\]") {
         let mut to_delete = Vec::new();
         for cap in re_delclip.captures_iter(&current_text) {
             let idx: usize = cap.get(1).and_then(|m| m.as_str().parse().ok()).unwrap_or(0);
@@ -1420,13 +1436,13 @@ fn resolve_with(
     }
 
     // ArsClip [PREPENDCLIPBOARD="prefix"] and [APPENDCLIPBOARD="suffix"]
-    if let Ok(re_prepend) = Regex::new(r#"\[PREPENDCLIPBOARD="([^"]*)"\]"#) {
+    if let Ok(re_prepend) = pattern(r#"\[PREPENDCLIPBOARD="([^"]*)"\]"#) {
         for cap in re_prepend.captures_iter(&current_text.clone()) {
             raw_clipboard = format!("{}{}", &cap[1], raw_clipboard);
         }
         current_text = re_prepend.replace_all(&current_text, "").to_string();
     }
-    if let Ok(re_append) = Regex::new(r#"\[APPENDCLIPBOARD="([^"]*)"\]"#) {
+    if let Ok(re_append) = pattern(r#"\[APPENDCLIPBOARD="([^"]*)"\]"#) {
         for cap in re_append.captures_iter(&current_text.clone()) {
             raw_clipboard = format!("{}{}", raw_clipboard, &cap[1]);
         }
@@ -1434,7 +1450,7 @@ fn resolve_with(
     }
 
     // ArsClip [POPUPITEM=N] / [POPUPITEM:N]
-    if let Ok(re_popupitem) = Regex::new(r"(?i)\[POPUPITEM(?:[:=](\d+))?\]") {
+    if let Ok(re_popupitem) = pattern(r"(?i)\[POPUPITEM(?:[:=](\d+))?\]") {
         current_text = re_popupitem.replace_all(&current_text, |caps: &regex::Captures| {
             let idx: usize = caps.get(1).and_then(|m| m.as_str().parse().ok()).unwrap_or(0);
             highest_clip = highest_clip.max(idx);
@@ -1450,7 +1466,7 @@ fn resolve_with(
     }
 
     // ArsClip [PINNEDITEM=N] / [PINNEDITEM:N]
-    if let Ok(re_pinneditem) = Regex::new(r"(?i)\[PINNEDITEM(?:[:=](\d+))?\]") {
+    if let Ok(re_pinneditem) = pattern(r"(?i)\[PINNEDITEM(?:[:=](\d+))?\]") {
         // Pinned clips are in the library, numbered as the Pinned tab shows them.
         let pins = db.filter(|_| re_pinneditem.is_match(&current_text)).map(|db| db.get_pins().unwrap_or_default());
         current_text = re_pinneditem.replace_all(&current_text, |caps: &regex::Captures| {
@@ -1468,7 +1484,7 @@ fn resolve_with(
 
     // 4. File Directives: [CLIPBOARDFROMFILE], {{file:...}}, and [TOTEXTFILE]
     // A. Read external file into clipboard: [CLIPBOARDFROMFILE FILENAME="..."] or [CLIPBOARDFROMFILE="..."]
-    if let Ok(re_file_cb) = Regex::new(r#"\[CLIPBOARDFROMFILE(?:\s+FILENAME=|\s*=)?"([^"]*)"\]"#) {
+    if let Ok(re_file_cb) = pattern(r#"\[CLIPBOARDFROMFILE(?:\s+FILENAME=|\s*=)?"([^"]*)"\]"#) {
         for cap in re_file_cb.captures_iter(&current_text.clone()) {
             let path_str = &cap[1];
             file_reads.push(path_str.to_string());
@@ -1492,7 +1508,7 @@ fn resolve_with(
 
     // B. Inline file inclusion: {{file:path}}
     if current_text.contains("{{file:") {
-        if let Ok(re_inline_file) = Regex::new(r#"\{\{file:([^}]+)\}\}"#) {
+        if let Ok(re_inline_file) = pattern(r#"\{\{file:([^}]+)\}\}"#) {
             current_text = re_inline_file.replace_all(&current_text, |caps: &regex::Captures| {
                 let path_str = caps[1].trim();
                 file_reads.push(path_str.to_string());
@@ -1514,7 +1530,7 @@ fn resolve_with(
 
     // C. Extract output file writing targets: [TOTEXTFILE FILENAME="..."] or [TOTEXTFILE="..."]
     let mut to_text_files = Vec::new();
-    if let Ok(re_to_file) = Regex::new(r#"\[TOTEXTFILE(?:\s+FILENAME=|\s*=)?"([^"]*)"\]"#) {
+    if let Ok(re_to_file) = pattern(r#"\[TOTEXTFILE(?:\s+FILENAME=|\s*=)?"([^"]*)"\]"#) {
         for cap in re_to_file.captures_iter(&current_text.clone()) {
             to_text_files.push(cap[1].to_string());
         }
@@ -1523,7 +1539,7 @@ fn resolve_with(
 
     // 5. ArsClip Clipboard transforms: [CLIPBOARDFINDCASE="..." REPLACE="..."], [CLIPBOARDFIND="..." REPLACE="..."], [CLIPBOARDUPPER], etc.
     // Case-sensitive find & replace (supporting escaped sequences: \n, \t, \r, \\)
-    if let Ok(re_cb_findcase) = Regex::new(r#"\[(?:CLIPBOARDFINDCASE|CLIPBOARDCASEFIND)="([^"]*)"\s+REPLACE="([^"]*)"\]"#) {
+    if let Ok(re_cb_findcase) = pattern(r#"\[(?:CLIPBOARDFINDCASE|CLIPBOARDCASEFIND)="([^"]*)"\s+REPLACE="([^"]*)"\]"#) {
         for cap in re_cb_findcase.captures_iter(&current_text.clone()) {
             let find_str = unescape_filter_arg(&cap[1]);
             let replace_str = unescape_filter_arg(&cap[2]);
@@ -1538,7 +1554,7 @@ fn resolve_with(
     }
 
     // Case-insensitive find & replace (supporting escaped sequences: \n, \t, \r, \\)
-    if let Ok(re_cb_find) = Regex::new(r#"\[CLIPBOARDFIND="([^"]*)"\s+REPLACE="([^"]*)"\]"#) {
+    if let Ok(re_cb_find) = pattern(r#"\[CLIPBOARDFIND="([^"]*)"\s+REPLACE="([^"]*)"\]"#) {
         for cap in re_cb_find.captures_iter(&current_text.clone()) {
             let find_str = unescape_filter_arg(&cap[1]);
             let replace_str = unescape_filter_arg(&cap[2]);
@@ -1579,7 +1595,7 @@ fn resolve_with(
     }
 
     // 5. Clipboard Splitting & Loops
-    if let Ok(re_split_bracket) = Regex::new(r#"(?s)(?:\[CLIPBOARDSPLIT(?:\s+SEPARATOR="([^"]*)")?\]\s*)?\[SPLITLOOP\](.*?)\[/SPLITLOOP\]"#) {
+    if let Ok(re_split_bracket) = pattern(r#"(?s)(?:\[CLIPBOARDSPLIT(?:\s+SEPARATOR="([^"]*)")?\]\s*)?\[SPLITLOOP\](.*?)\[/SPLITLOOP\]"#) {
         current_text = re_split_bracket.replace_all(&current_text, |caps: &regex::Captures| {
             let sep_str = caps.get(1).map(|m| m.as_str()).unwrap_or("\n");
             let sep = match sep_str {
@@ -1609,7 +1625,7 @@ fn resolve_with(
         }).to_string();
     }
 
-    if let Ok(re_split_hbs) = Regex::new(r#"(?s)\{\{#split\s*(?:clipboard|clip:(\d+))?(?:\s+separator="([^"]*)")?\}\}(.*?)\{\{/split\}\}"#) {
+    if let Ok(re_split_hbs) = pattern(r#"(?s)\{\{#split\s*(?:clipboard|clip:(\d+))?(?:\s+separator="([^"]*)")?\}\}(.*?)\{\{/split\}\}"#) {
         current_text = re_split_hbs.replace_all(&current_text, |caps: &regex::Captures| {
             let clip_idx = caps.get(1).and_then(|m| m.as_str().parse::<usize>().ok()).unwrap_or(0);
             let text_to_split = queue.get(clip_idx).cloned().unwrap_or_else(|| raw_clipboard.clone());
@@ -1643,7 +1659,7 @@ fn resolve_with(
 
     // ArsClip [CLIPBOARDSPLIT SEPARATOR="..."] and [SPLITPIECE=N] (standalone pieces outside of loops)
     let mut split_pieces: Vec<String> = Vec::new();
-    if let Ok(re_split) = Regex::new(r#"\[CLIPBOARDSPLIT(?:\s+SEPARATOR=|\s*=)?"([^"]*)"\]"#) {
+    if let Ok(re_split) = pattern(r#"\[CLIPBOARDSPLIT(?:\s+SEPARATOR=|\s*=)?"([^"]*)"\]"#) {
         if let Some(cap) = re_split.captures(&current_text) {
             let sep_raw = cap.get(1).map(|m| m.as_str()).unwrap_or(",");
             let sep = match sep_raw {
@@ -1656,7 +1672,7 @@ fn resolve_with(
         }
         current_text = re_split.replace_all(&current_text, "").to_string();
     }
-    if let Ok(re_piece) = Regex::new(r"(?i)\[SPLITPIECE(?:[:=](\d+))?\]") {
+    if let Ok(re_piece) = pattern(r"(?i)\[SPLITPIECE(?:[:=](\d+))?\]") {
         current_text = re_piece.replace_all(&current_text, |caps: &regex::Captures| {
             let idx: usize = caps.get(1).and_then(|m| m.as_str().parse().ok()).unwrap_or(0);
             split_pieces.get(idx).cloned().unwrap_or_default()
@@ -1664,7 +1680,7 @@ fn resolve_with(
     }
 
     // 6. Dates & Times brackets
-    if let Ok(re_date) = Regex::new(r#"\[DATE(?:\s+FORMAT="([^"]*)"|="([^"]*)"|:([A-Za-z0-9_\-/: ]+))?\]"#) {
+    if let Ok(re_date) = pattern(r#"\[DATE(?:\s+FORMAT="([^"]*)"|="([^"]*)"|:([A-Za-z0-9_\-/: ]+))?\]"#) {
         current_text = re_date.replace_all(&current_text, |caps: &regex::Captures| {
             if let Some(fmt) = caps.get(1).or_else(|| caps.get(2)).or_else(|| caps.get(3)) {
                 date_text(now.format(&translate_date_spec(fmt.as_str()))).unwrap_or_else(|| {
@@ -1676,7 +1692,7 @@ fn resolve_with(
             }
         }).to_string();
     }
-    if let Ok(re_datetime) = Regex::new(r#"\[DATETIME(?:\s+FORMAT="([^"]*)")?\]"#) {
+    if let Ok(re_datetime) = pattern(r#"\[DATETIME(?:\s+FORMAT="([^"]*)")?\]"#) {
         current_text = re_datetime.replace_all(&current_text, |caps: &regex::Captures| {
             if let Some(fmt) = caps.get(1) {
                 date_text(now.format(&translate_date_spec(fmt.as_str()))).unwrap_or_else(|| {
@@ -1690,7 +1706,7 @@ fn resolve_with(
     }
 
     // 7. ArsClip [RANDOM:min:max]
-    if let Ok(re_rand) = Regex::new(r#"\[RANDOM:(\d+):(\d+)\]"#) {
+    if let Ok(re_rand) = pattern(r#"\[RANDOM:(\d+):(\d+)\]"#) {
         current_text = re_rand.replace_all(&current_text, |caps: &regex::Captures| {
             let min: i64 = caps[1].parse().unwrap_or(0);
             let max: i64 = caps[2].parse().unwrap_or(100);
@@ -1811,7 +1827,7 @@ fn resolve_with(
     }
 
     // 9. ArsClip legacy tokens and multi-clip bracket references
-    if let Ok(re_cb_idx) = Regex::new(r#"\[CLIPBOARD\((\d+)\)\]"#) {
+    if let Ok(re_cb_idx) = pattern(r#"\[CLIPBOARD\((\d+)\)\]"#) {
         current_text = re_cb_idx.replace_all(&current_text, |caps: &regex::Captures| {
             let idx: usize = caps[1].parse().unwrap_or(0);
             highest_clip = highest_clip.max(idx);

@@ -151,7 +151,7 @@ The Inbox shows "Capturing — pause" as one control. It reads as both what is h
 
 ### A-13 Un-starring a pin removes the pin (design note)
 
-`src-tauri/src/workspace.rs` defines a pin as a favourite prompt in the "Pinned" category, so pins show a filled star in the prompt list and the Deck, and un-starring one unpins it. Nothing on screen says so. Screen: `phone-prompts--filled--dark`.
+`src-tauri/src/db.rs` defines a pin as a favourite prompt in the "Pinned" category, so pins show a filled star in the prompt list and the Deck, and un-starring one unpins it. Nothing on screen says so. Screen: `phone-prompts--filled--dark`.
 
 **Fixed.** The star on a pinned prompt is labelled "Remove favorite and unpin".
 

@@ -16,7 +16,7 @@ use std::thread;
 use std::time::Duration;
 use tauri::{AppHandle, Manager};
 
-pub const SETTINGS_KEY: &str = "prompt_files";
+pub const SETTINGS_KEY: &str = promptpro_lib::backup::FILE_SYNC_KEY;
 const POLL: Duration = Duration::from_secs(2);
 const NEW_FILE_CATEGORY: &str = "Files";
 

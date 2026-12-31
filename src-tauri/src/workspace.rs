@@ -2,7 +2,7 @@
 //! A pin is a favorite prompt in the "Pinned" category: it shows up in the Command Deck and the
 //! menu-bar favorites, and can be given a hotkey like any other prompt.
 
-use promptpro_lib::db::{is_pin, Database, Prompt, PIN_CATEGORY};
+use promptpro_lib::db::Database;
 use tauri::AppHandle;
 
 pub const SCRATCHPAD_KEY: &str = "scratchpad";
@@ -12,40 +12,12 @@ pub fn pins(db: &Database) -> Result<Vec<String>, String> {
     db.get_pins().map_err(|e| e.to_string())
 }
 
-/// Pins `text` unless it is blank or already pinned. Returns whether a pin was added.
 pub fn pin(db: &Database, text: &str) -> Result<bool, String> {
-    if text.trim().is_empty() || pins(db)?.iter().any(|t| t == text) {
-        return Ok(false);
-    }
-    let now = chrono::Utc::now();
-    db.create_prompt(&Prompt {
-        id: uuid::Uuid::new_v4().to_string(),
-        user_id: "local".into(),
-        text: text.to_string(),
-        category: PIN_CATEGORY.into(),
-        context_id: "default".into(),
-        created_at: now,
-        updated_at: now,
-        is_favorite: true,
-        last_used: None,
-    })
-    .map_err(|e| e.to_string())?;
-    Ok(true)
+    db.pin(text).map_err(|e| e.to_string())
 }
 
-/// Removes every pin with exactly this text. Returns how many were removed.
 pub fn unpin(db: &Database, text: &str) -> Result<usize, String> {
-    let doomed: Vec<String> = db
-        .get_prompts()
-        .map_err(|e| e.to_string())?
-        .into_iter()
-        .filter(|p| is_pin(p) && p.text == text)
-        .map(|p| p.id)
-        .collect();
-    for id in &doomed {
-        db.remove_prompt(id).map_err(|e| e.to_string())?;
-    }
-    Ok(doomed.len())
+    db.unpin(text).map_err(|e| e.to_string())
 }
 
 fn open(app: &AppHandle) -> Result<Database, String> {
@@ -84,6 +56,7 @@ pub async fn unpin_text(app_handle: AppHandle, text: String) -> Result<usize, St
 #[cfg(test)]
 mod tests {
     use super::*;
+    use promptpro_lib::db::PIN_CATEGORY;
 
     fn db() -> (tempfile::TempDir, Database) {
         let dir = tempfile::tempdir().unwrap();

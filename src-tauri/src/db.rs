@@ -51,7 +51,7 @@ pub enum DiffLineType {
     Unchanged,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Context {
     pub id: String,
     pub name: String,
@@ -98,7 +98,7 @@ pub struct AppContext {
     pub method: String,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Library {
     pub id: String,
     pub name: String,
@@ -155,6 +155,22 @@ pub struct ExperimentLog {
 /// The category of a pinned clip, which is a favourite prompt.
 pub const PIN_CATEGORY: &str = "Pinned";
 
+/// A prompt made now, in Default Context.
+fn new_prompt(text: String, category: &str, is_favorite: bool) -> Prompt {
+    let now = Utc::now();
+    Prompt {
+        id: uuid::Uuid::new_v4().to_string(),
+        user_id: "local".into(),
+        text,
+        category: category.into(),
+        context_id: "default".into(),
+        created_at: now,
+        updated_at: now,
+        is_favorite,
+        last_used: None,
+    }
+}
+
 pub fn is_pin(p: &Prompt) -> bool {
     p.category == PIN_CATEGORY && p.is_favorite
 }
@@ -168,11 +184,20 @@ pub fn create_private_dir(dir: &std::path::Path) -> std::io::Result<()> {
 /// Creates `file` empty if it is missing, without truncating it; on macOS and Linux only its owner may read or
 /// write it (mode 0600). Done before SQLite opens the file, so it is never readable by others, not even briefly.
 fn create_private_file(file: &std::path::Path) -> std::io::Result<()> {
-    let mut options = std::fs::OpenOptions::new();
-    options.create(true).append(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    options.open(file)?;
+    match std::fs::metadata(file) {
+        // A file that is there is not opened: closing it again would drop the locks that SQLite holds on it
+        // for another connection of this process, and two processes could then write at once.
+        Ok(m) if m.permissions().readonly() => return Err(std::io::ErrorKind::PermissionDenied.into()),
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let mut options = std::fs::OpenOptions::new();
+            options.create(true).append(true);
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+            options.open(file)?;
+        }
+        Err(e) => return Err(e),
+    }
     restrict(file, 0o600)
 }
 
@@ -222,6 +247,11 @@ impl Database {
         let conn = Connection::open_with_flags(db_path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         Ok(Self { conn })
+    }
+
+    /// How long this connection waits for another program that has the library locked.
+    pub fn set_patience(&self, time: std::time::Duration) -> Result<()> {
+        Ok(self.conn.busy_timeout(time)?)
     }
 
     /// A number that moves when another connection, in this program or another, changes the library.
@@ -471,6 +501,16 @@ impl Database {
         Ok(items.into_iter().find(|i| i.id == id))
     }
 
+    /// Saves a text item as a new prompt, in the category Inbox if `category` is blank. The item stays where it is.
+    pub fn save_inbox_item(&self, id: &str, category: &str) -> Result<Prompt> {
+        let item = self.get_inbox_item(id)?.ok_or_else(|| anyhow::anyhow!("inbox item {id} not found"))?;
+        anyhow::ensure!(item.image.is_none(), "Pictures can't be saved as prompts yet; paste them from the Inbox or the Command Deck.");
+        let category = Some(category.trim()).filter(|c| !c.is_empty()).unwrap_or("Inbox");
+        let prompt = new_prompt(item.text, category, false);
+        self.create_prompt(&prompt)?;
+        Ok(prompt)
+    }
+
     /// Moves an item to the trash (`true`) or restores it (`false`). Errors if the id is unknown.
     pub fn set_inbox_deleted(&self, id: &str, deleted: bool) -> Result<()> {
         let at = deleted.then(|| chrono::Utc::now().to_rfc3339());
@@ -515,6 +555,11 @@ impl Database {
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             params![key, value],
         )?;
+        Ok(())
+    }
+
+    pub fn remove_setting(&self, key: &str) -> Result<()> {
+        self.conn.execute("DELETE FROM settings WHERE key = ?1", params![key])?;
         Ok(())
     }
 
@@ -585,8 +630,14 @@ impl Database {
 
     /// Opens (or creates) the database at `db_path`; on macOS and Linux only its owner may read or write the file.
     pub fn from_path(db_path: std::path::PathBuf) -> Result<Self> {
+        Self::from_path_within(db_path, std::time::Duration::from_secs(5))
+    }
+
+    /// Like `from_path`, for a caller that waits at most `patience` for a program that has the library locked.
+    pub fn from_path_within(db_path: std::path::PathBuf, patience: std::time::Duration) -> Result<Self> {
         create_private_file(&db_path)?;
         let conn = Connection::open(db_path)?;
+        conn.busy_timeout(patience)?;
         Self::init_tables(&conn)?;
         Ok(Self { conn })
     }
@@ -609,10 +660,11 @@ impl Database {
     }
 
     /// Writes a consistent copy of the whole database to `path`, which must not exist yet.
-    /// Like the database itself, the copy is readable only by its owner on macOS and Linux.
+    /// Like the database itself, the copy is readable only by its owner on macOS and Linux, from its first byte.
     pub fn vacuum_into(&self, path: &std::path::Path) -> Result<()> {
+        anyhow::ensure!(!path.exists(), "{} already exists", path.display());
+        create_private_file(path)?; // SQLite accepts an empty file
         self.conn.execute("VACUUM INTO ?1", params![path.to_string_lossy()])?;
-        restrict(path, 0o600)?;
         Ok(())
     }
 
@@ -660,6 +712,15 @@ impl Database {
         } else {
             tx.rollback()?;
         }
+        Ok(done)
+    }
+
+    /// Runs `work` while no other program can write, so what it reads is still true when it writes.
+    /// It waits up to five seconds for another writer. An error undoes everything `work` wrote.
+    pub fn write_alone<T, E: From<rusqlite::Error>>(&self, work: impl FnOnce() -> std::result::Result<T, E>) -> std::result::Result<T, E> {
+        let tx = rusqlite::Transaction::new_unchecked(&self.conn, rusqlite::TransactionBehavior::Immediate)?;
+        let done = work()?;
+        tx.commit()?;
         Ok(done)
     }
 
@@ -727,16 +788,19 @@ impl Database {
     /// Deletes a context. Its prompts and app rules move to the default context first, so nothing is
     /// lost. Returns how many prompts moved; the default context itself is never deleted.
     pub fn delete_context(&mut self, id: &str) -> Result<usize> {
+        self.write_alone(|| self.delete_context_rows(id))
+    }
+
+    /// `delete_context` for a caller that is in `write_alone` already.
+    pub fn delete_context_rows(&self, id: &str) -> Result<usize> {
         if id == "default" {
             return Err(anyhow::anyhow!("Default Context cannot be deleted"));
         }
-        let tx = self.conn.transaction()?;
-        let moved = tx.execute("UPDATE prompts SET context_id = 'default' WHERE context_id = ?1", params![id])?;
-        tx.execute("UPDATE app_contexts SET context_id = 'default' WHERE context_id = ?1", params![id])?;
-        if tx.execute("DELETE FROM contexts WHERE id = ?1", params![id])? == 0 {
+        let moved = self.conn.execute("UPDATE prompts SET context_id = 'default' WHERE context_id = ?1", params![id])?;
+        self.conn.execute("UPDATE app_contexts SET context_id = 'default' WHERE context_id = ?1", params![id])?;
+        if self.conn.execute("DELETE FROM contexts WHERE id = ?1", params![id])? == 0 {
             return Err(anyhow::anyhow!("no context with id {}", id));
         }
-        tx.commit()?;
         Ok(moved)
     }
 
@@ -770,6 +834,24 @@ impl Database {
         let mut pinned: Vec<Prompt> = self.get_prompts()?.into_iter().filter(is_pin).collect();
         pinned.sort_by(|a, b| b.created_at.cmp(&a.created_at));
         Ok(pinned.into_iter().map(|p| p.text).collect())
+    }
+
+    /// Pins `text` unless it is blank or already pinned. Returns whether a pin was added.
+    pub fn pin(&self, text: &str) -> Result<bool> {
+        if text.trim().is_empty() || self.get_pins()?.iter().any(|t| t == text) {
+            return Ok(false);
+        }
+        self.create_prompt(&new_prompt(text.to_string(), PIN_CATEGORY, true))?;
+        Ok(true)
+    }
+
+    /// Removes every pin with exactly this text, for good. Returns how many were removed.
+    pub fn unpin(&self, text: &str) -> Result<usize> {
+        let doomed: Vec<Prompt> = self.get_prompts()?.into_iter().filter(|p| is_pin(p) && p.text == text).collect();
+        for p in &doomed {
+            self.remove_prompt(&p.id)?;
+        }
+        Ok(doomed.len())
     }
 
     pub fn get_prompts(&self) -> Result<Vec<Prompt>> {
@@ -960,6 +1042,20 @@ impl Database {
         Ok(())
     }
 
+    /// Saves `content` as a version of the prompt that is never dropped, with an optional note.
+    pub fn checkpoint(&self, prompt_id: &str, content: &str, notes: Option<String>) -> Result<PromptVersion> {
+        let version = PromptVersion {
+            id: uuid::Uuid::new_v4().to_string(),
+            prompt_id: prompt_id.to_string(),
+            version_number: self.get_latest_version_number(prompt_id)? + 1,
+            content: content.to_string(),
+            notes,
+            timestamp: Utc::now(),
+        };
+        self.create_prompt_version(&version)?;
+        Ok(version)
+    }
+
     pub fn get_latest_version_number(&self, prompt_id: &str) -> Result<i32> {
         let mut stmt = self.conn.prepare(
             "SELECT MAX(version_number) FROM prompt_versions WHERE prompt_id = ?1",
@@ -1063,12 +1159,21 @@ impl Database {
         prompts.collect::<Result<Vec<_>, _>>().map_err(Into::into)
     }
 
-    pub fn add_prompt_to_library(&self, library_id: &str, prompt_id: &str) -> Result<()> {
-        self.conn.execute(
-            "INSERT INTO library_prompts (id, library_id, prompt_id) VALUES (?1, ?2, ?3)",
+    /// Puts a prompt in a library; false when it already was there.
+    pub fn add_prompt_to_library(&self, library_id: &str, prompt_id: &str) -> Result<bool> {
+        let added = self.conn.execute(
+            "INSERT INTO library_prompts (id, library_id, prompt_id) SELECT ?1, ?2, ?3
+             WHERE NOT EXISTS (SELECT 1 FROM library_prompts WHERE library_id = ?2 AND prompt_id = ?3)",
             params![Uuid::new_v4().to_string(), library_id, prompt_id],
         )?;
-        Ok(())
+        Ok(added > 0)
+    }
+
+    /// The ids of the prompts in a library.
+    pub fn library_prompt_ids(&self, library_id: &str) -> Result<std::collections::BTreeSet<String>> {
+        let mut stmt = self.conn.prepare("SELECT prompt_id FROM library_prompts WHERE library_id = ?1")?;
+        let ids = stmt.query_map(params![library_id], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+        Ok(ids)
     }
 
     pub fn remove_prompt_from_library(&self, library_id: &str, prompt_id: &str) -> Result<()> {
@@ -1612,6 +1717,22 @@ mod library_tests {
 
     fn library(name: &str) -> Library {
         Library { id: Uuid::new_v4().to_string(), name: name.into(), owner_id: "default".into(), description: Some("notes".into()) }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_read_only_library_stays_read_only_and_one_behind_a_link_is_created() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let dir = tempfile::tempdir().unwrap();
+        let (kept, link, target) = (dir.path().join("kept.db"), dir.path().join("link.db"), dir.path().join("target.db"));
+        std::fs::write(&kept, "").unwrap();
+        std::fs::set_permissions(&kept, std::fs::Permissions::from_mode(0o400)).unwrap();
+        assert!(Database::from_path(kept.clone()).is_err());
+        assert_eq!(mode(&kept), 0o400);
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        Database::from_path(link).unwrap();
+        assert_eq!(mode(&target), 0o600);
     }
 
     #[test]

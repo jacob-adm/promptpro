@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { invoke } from '@tauri-apps/api/tauri'
 import { LibraryPrompts } from '../LibraryPrompts'
+import { useLibraryStore } from '../../state/libraryStore'
 import { usePromptStore } from '../../state/promptStore'
 
 vi.mock('@tauri-apps/api/tauri', () => ({ invoke: vi.fn() }))
@@ -36,5 +37,13 @@ describe('LibraryPrompts', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Remove "Translate this" from this library' }))
     await screen.findByText('No prompts in this library yet.')
     expect(invoke).toHaveBeenCalledWith('remove_prompt_from_library', { libraryId: 'lib1', promptId: 'p2' })
+  })
+
+  it('shows a prompt that was put in the library outside the window', async () => {
+    render(<LibraryPrompts libraryId="lib1" />)
+    await screen.findByText('No prompts in this library yet.')
+    members = ['p1']
+    await act(() => useLibraryStore.getState().refreshLibraries())
+    await waitFor(() => expect(list()?.textContent).toContain('Summarise this'))
   })
 })

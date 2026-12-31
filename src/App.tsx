@@ -7,6 +7,8 @@ import { Tooltip } from './components/Tooltip';
 import { ClipQueuePage } from './pages/ClipQueuePage';
 import { SettingsPage, describeHidden } from './pages/SettingsPage';
 import { usePromptStore } from './state/promptStore';
+import { useContextStore } from './state/contextStore';
+import { useLibraryStore } from './state/libraryStore';
 import { inPasteOrder, useSecurityStore } from './state/securityStore';
 import { invoke } from '@tauri-apps/api/tauri';
 import { sound } from './utils/audioFeedback';
@@ -101,7 +103,12 @@ function AppContent() {
   // The command line, an agent or the browser extension changed the library while the app is open: show it.
   // Focus reloads too, in case a change was missed.
   useEffect(() => {
-    const refresh = () => usePromptStore.getState().refreshPrompts();
+    const refresh = () => {
+      usePromptStore.getState().refreshPrompts();
+      useContextStore.getState().refreshContexts();
+      useLibraryStore.getState().refreshLibraries();
+      useSecurityStore.getState().refreshPins();
+    };
     const outside = listen('library://changed', refresh);
     window.addEventListener('focus', refresh);
     return () => { outside.then(f => f()); window.removeEventListener('focus', refresh); };

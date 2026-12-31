@@ -1,8 +1,9 @@
-//! Your data, out and back in: daily rolling database backups, and the dialogs for export and import
-//! (the file itself is read and written in `promptpro_lib::transfer`).
+//! Your data, out and back in: when backups are made, and the dialogs for export and import. The files
+//! themselves are written and read in `promptpro_lib::backup` and `promptpro_lib::transfer`.
 
-use chrono::{Local, NaiveDate, Utc};
+use chrono::{Local, Utc};
 use promptpro_lib::db::Database;
+pub use promptpro_lib::backup::{backup_now_in, daily_backup, list_backup_files, KEEP_BACKUPS};
 pub use promptpro_lib::transfer::{export, hidden_label, import, ImportReport};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -10,7 +11,6 @@ use std::thread;
 use std::time::Duration;
 use tauri::AppHandle;
 
-const KEEP_BACKUPS: usize = 14;
 const BACKUP_CHECK: Duration = Duration::from_secs(60 * 60);
 
 pub fn data_dir(app: &AppHandle) -> Result<PathBuf, String> {
@@ -18,65 +18,6 @@ pub fn data_dir(app: &AppHandle) -> Result<PathBuf, String> {
         .app_data_dir()
         .or_else(|| Database::default_db_path().ok().and_then(|p| p.parent().map(Path::to_path_buf)))
         .ok_or_else(|| "no app data directory".to_string())
-}
-
-/// Backup files, newest first (names sort by date and time).
-pub fn list_backup_files(dir: &Path) -> Vec<PathBuf> {
-    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
-        .map(|it| it.filter_map(|e| e.ok().map(|e| e.path())).collect())
-        .unwrap_or_default();
-    files.retain(|p| {
-        p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("promptpro-") && n.ends_with(".db"))
-    });
-    files.sort();
-    files.reverse();
-    files
-}
-
-fn prune(dir: &Path, keep: usize) -> Result<(), String> {
-    for old in list_backup_files(dir).into_iter().skip(keep) {
-        std::fs::remove_file(&old).map_err(|e| format!("could not remove {}: {e}", old.display()))?;
-    }
-    Ok(())
-}
-
-/// Copies the database to `path` with file sync turned off in the copy. Sync state in a restored
-/// backup would name files deleted since, and the next pass would delete their prompts again.
-fn write_backup(db: &Database, path: &Path) -> Result<(), String> {
-    db.vacuum_into(path).map_err(|e| e.to_string())?;
-    let off = Database::from_path(path.to_path_buf())
-        .map_err(|e| e.to_string())
-        .and_then(|copy| crate::files::save_state(&copy, &Default::default()));
-    if off.is_err() {
-        let _ = std::fs::remove_file(path);
-    }
-    off
-}
-
-/// Writes today's backup if there is none yet, then keeps only the newest `keep`.
-/// Returns the new file, or None when today's backup already existed.
-pub fn daily_backup(db: &Database, dir: &Path, today: NaiveDate, keep: usize) -> Result<Option<PathBuf>, String> {
-    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    let stamp = today.format("%Y-%m-%d").to_string();
-    let already = list_backup_files(dir)
-        .iter()
-        .any(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(&format!("promptpro-{stamp}"))));
-    if already {
-        return Ok(None);
-    }
-    let path = dir.join(format!("promptpro-{stamp}.db"));
-    write_backup(db, &path)?;
-    prune(dir, keep)?;
-    Ok(Some(path))
-}
-
-/// Writes a backup now, named with the time so it never collides, then prunes.
-pub fn backup_now_in(db: &Database, dir: &Path, keep: usize) -> Result<PathBuf, String> {
-    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    let path = dir.join(format!("promptpro-{}.db", Local::now().format("%Y-%m-%d-%H%M%S")));
-    write_backup(db, &path)?;
-    prune(dir, keep)?;
-    Ok(path)
 }
 
 /// Checks hourly so a machine left running still gets one backup per day.
@@ -210,6 +151,7 @@ pub async fn save_text_file(default_name: String, text: String) -> Result<Option
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::NaiveDate;
     use promptpro_lib::db::{Context, Prompt};
     use promptpro_lib::transfer::{Export, EXPORT_FORMAT, EXPORT_VERSION};
 

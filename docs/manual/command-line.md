@@ -1,6 +1,6 @@
 # Command line
 
-`promptpro-cli` lists, shows and fills the prompts in your library from a terminal, a script or an AI agent, and checks text for secrets with the same rules as the [Text inspector](text-inspector.md). It can also add, edit, favourite and delete prompts, undo that, and export and import the library. Agents get the commands that read, as MCP tools; [adding and editing](#let-an-agent-add-and-edit-prompts) is off until you switch it on.
+`promptpro-cli` lists, shows and fills the prompts in your library from a terminal, a script or an AI agent, and checks text for secrets with the same rules as the [Text inspector](text-inspector.md). It can also add, edit, favourite and delete prompts, undo that, pin clips, work with the Inbox, and back up, export and import the library. Agents get the commands that read, as MCP tools; [adding and editing](#let-an-agent-add-and-edit-prompts) is off until you switch it on.
 
 The screenshots on this page are of the program running in Terminal on macOS, against a made-up library (the one its tests use).
 
@@ -44,7 +44,9 @@ Then, in a new terminal, `promptpro use rev` and Tab finds "Review this pull req
 
 ![promptpro list in Terminal](images/cli-list.png)
 
-- `--category NAME` shows one category, `--search TEXT` the prompts whose text contains `TEXT`, and `--favorites` only favourites.
+- `--category NAME` shows one category, `--context NAME` one context, `--library NAME` the prompts in one library, `--search TEXT` the prompts whose text contains `TEXT`, and `--favorites` only favourites. Capital letters make no difference in a name. Given together, a prompt must fit all of them.
+- `--sort` puts the list in another order, without favourites first: `updated`, `created` and `used` start with the most recent, `name` goes by the first line, and `category` by category and then first line.
+- `--limit N` shows the first N, and the last line says how many there are: `promptpro list --sort used --limit 10` shows the ten you used last.
 - To name a prompt in the other commands, use its id, the start of its id (4 characters or more), or words from its first line. A prompt whose first line starts with the words comes before one that only contains them. If the words still fit more than one prompt, the command lists them and stops.
 
 ## Show a prompt
@@ -83,17 +85,71 @@ promptpro add review.md --category Coding        # from a file; prints the new p
 pbpaste | promptpro add                          # from a pipe
 promptpro edit "review this" review.md           # replace the text
 promptpro edit "review this" --category Writing  # change only the category
+promptpro edit "review this" more.md --append   # add to the end of the text
 promptpro favorite "review this"                 # --off unmarks it
 promptpro delete "review this"
 ```
 
 - **Name the prompt** as in the other commands. If the words fit more than one prompt, nothing is changed.
 - **The text** comes from a file, or from what is piped in. One line break at its end is dropped. Empty text, and text that is not UTF-8, is refused and changes nothing.
-- **`add`** puts a prompt in the category `General` unless you give `--category`, and in **Default Context**. `--favorite` marks it as a favourite.
-- **`edit` with `--category` and no file** keeps the text. To change both from a pipe, write `-` for the file: `promptpro edit "review this" - --category Writing`.
+- **`add`** puts a prompt in the category `General` unless you give `--category`, and in **Default Context** unless you give `--context`. `--favorite` marks it as a favourite.
+- **`edit` with `--category` or `--context` and no file** keeps the text. `--context NAME` moves the prompt to that context. To change the text too from a pipe, write `-` for the file: `promptpro edit "review this" - --category Writing`.
+- **`edit --append`** puts the text on a new line at the end and keeps what is there. A prompt can grow to 1 MiB this way.
+- **`edit --if-category NAME`** changes the prompt only while it is in that category. Otherwise nothing changes, the command says where the prompt is, and it exits with status 3. Capital letters make no difference.
 - **Undo:** see [Look back and undo](#look-back-and-undo).
 - **Permission:** a prompt that reads or writes files, or presses Enter by itself, still asks in the app before it does so. The command says so when you save one.
 - Text that looks like it holds a secret is saved, with a warning on the error output, because the library is not encrypted.
+
+### Several agents or scripts at once
+
+Commands that run at the same moment do not undo each other: if one changes the text and another the category, both changes are saved (W-158). Two rules keep it that way for your own scripts:
+
+- **Add with `--append`.** A script that reads a prompt, adds a line and saves the whole text again loses what another one added in between.
+- **Take a prompt with `--if-category`.** If each agent looks for prompts in `To fix`, this command gives the prompt to one of them. The others get status 3 and look for the next one:
+
+```sh
+promptpro edit 3f2a9c1e --if-category "To fix" --category Fixing && echo "It is mine"
+```
+
+Two commands that each replace the whole text still leave the text of the later one. The other text is in the prompt's history.
+
+### Wait for the next prompt
+
+Agents can hand work to each other by moving a prompt from one category to the next. `promptpro wait` is for the one whose turn comes next: it waits until a prompt is there, prints it as `show` does, and ends (W-160). It notices a prompt within about a second, whether you moved it in the app or an agent did from a terminal.
+
+```sh
+promptpro wait --category "To fix"                              # wait, then print the prompt
+promptpro wait --category "To fix" --take Fixing --timeout 600  # take it, or give up after 10 minutes
+```
+
+- **A prompt that is already there** is printed at once. Of several, the one that was not changed for longest comes first.
+- **`--take CATEGORY`** moves the prompt to that category before printing it. When several agents wait, only one of them gets it, and the others go on waiting. Without `--take` nothing is changed, so the next `wait` prints the same prompt until someone moves it.
+- **`--timeout SECONDS`** ends the wait with status 4 when no prompt came. Without it, the command waits until you stop it with Ctrl+C. In a script or an agent's command, give one: a wait that is left behind would still take a prompt.
+- **`--context NAME`** waits for a prompt in one context, with or without a category.
+- Add `--json` to get the prompt as one JSON object.
+
+## Organize with categories, contexts and libraries
+
+These commands do what the app does on its **Prompts** and **Libraries** pages, and an open app shows the change within a second or two (W-159). See [contexts](prompts.md#contexts) and [libraries](libraries-and-ab-testing.md#libraries) for what each is for.
+
+```sh
+promptpro category                              # every category, and how many prompts it holds
+promptpro category rename Coding Development    # Coding/Rust becomes Development/Rust
+promptpro context create "Client work"
+promptpro edit "review this" --context "Client work"
+promptpro context rename "Client work" Customers
+promptpro context delete Customers --yes        # its prompts move to Default Context
+promptpro library create "Review kit" --description "For code review"
+promptpro library add "Review kit" "review this"
+promptpro library remove "Review kit" "review this"   # the prompt itself is kept
+```
+
+`promptpro context` and `promptpro library` without anything else list what you have, as `promptpro category` does. Put names with spaces in quotes.
+
+- **There is no undo for these**, so two of them ask first. Deleting a context that holds prompts needs `--yes`. Renaming a category to one that already holds prompts puts the two together, which needs `--merge`. Without the option nothing changes, and the command says why.
+- **Names are used once.** Two contexts cannot share a name, and `library create` refuses a name that is in use, whatever the capitals. **Default Context** cannot be renamed or deleted.
+- **Pinned** holds your pinned clips, so `category rename` refuses it, both as the old name and as the new one.
+- A library cannot be renamed or deleted, neither here nor in the app.
 
 ## Look back and undo
 
@@ -109,9 +165,36 @@ promptpro restore --deleted "review this"  # bring one back with its history
 - These are the versions the app shows under [History](prompts.md#version-history), and the prompts under [Recently deleted](prompts.md#restore-a-deleted-prompt) (W-135).
 - **A restore can be undone too:** the text it replaces is kept as a version.
 - In a comparison, `-` marks a line only the old version has and `+` a line only the present text has.
+- **Keep a version yourself** with `checkpoint`, for example before a rewrite. Like **Checkpoint Version** in the app, it is never dropped, and `--note` says what it was for (W-161):
+
+```sh
+promptpro checkpoint "review this" --note "before the rewrite"
+```
+
 - Versions keep their numbers. When the oldest automatic ones are dropped, the numbers start higher than 1.
 
+## Pinned clips and the Inbox
+
+```sh
+promptpro pin                          # the pinned clips, numbered as in [PINNEDITEM=0]
+echo "Kind regards, Sam" | promptpro pin add
+promptpro pin remove 0                 # unpin the newest one, for good
+promptpro inbox --limit 10             # the ten things copied last
+promptpro inbox save "meeting notes" --category Work
+promptpro inbox delete "meeting notes" # to the Inbox trash; restore brings it back
+```
+
+- These are the clips under **Pinned** on the [Clip queue](clip-queue.md) page. An open app shows a change at once (W-161).
+- An item in the [Inbox](capture.md) is named by the start of its id or by words from its first line. `inbox show` prints it, and `inbox save` makes a prompt of it and prints the prompt's id. Pictures are listed, but cannot be saved as prompts.
+- If the app's Inbox page is open, it shows an item you delete or restore here after you open the page again.
+- **Emptying the trash and choosing what is captured** are done in the app only.
+- **No [agent tool](#use-it-from-an-agent) reads the Inbox**, because it holds whatever you copied. An agent that can run commands on your computer can run `promptpro inbox`, as it can any other program.
+
 ## Move or back up your library
+
+`promptpro backup` copies the library, with history, libraries, the text in the Inbox and settings, to the `backups` folder the app uses, and prints the file's path. Pictures in the Inbox are not part of a backup. A library chosen with `PROMPTPRO_DB_PATH` gets a folder of its own next to it, such as `team.db-backups` for `team.db`. `promptpro backup --list` lists the backups. As in the app, the newest 14 are kept. To go back to one, see [Restore a backup](settings.md#restore-a-backup).
+
+An export file holds the prompts and contexts only, and can be read into another library:
 
 ```sh
 promptpro export prompts.json            # every prompt and context, in the app's export file
@@ -184,7 +267,7 @@ promptpro compare "review this" "check this change" --model openai:NAME --input 
 
 ## Use it from an agent
 
-`promptpro-cli mcp` runs an MCP server on standard input and output, with four tools: `list_prompts`, `show_prompt`, `use_prompt` and `inspect_text` (W-128). For Claude Code on macOS:
+`promptpro-cli mcp` runs an MCP server on standard input and output, with six tools: `list_prompts`, `show_prompt`, `use_prompt`, `inspect_text`, `prompt_history` and `wait_for_prompt` (W-128). For Claude Code on macOS:
 
 ```sh
 claude mcp add -s user promptpro -- /Applications/PromptPro.app/Contents/MacOS/promptpro-cli mcp
@@ -210,7 +293,7 @@ An agent connected this way can read every prompt in your library. It cannot cha
 
 ## Let an agent add and edit prompts
 
-Start the server with `--allow-write` and it offers two more tools, `add_prompt` and `edit_prompt` (W-134). In Claude Code, replace the connection you have:
+Start the server with `--allow-write` and it offers four more tools: `add_prompt`, `edit_prompt`, `restore_prompt` and `favorite_prompt` (W-134). In Claude Code, replace the connection you have:
 
 ```sh
 claude mcp remove -s user promptpro
@@ -219,8 +302,11 @@ claude mcp add -s user promptpro -- /Applications/PromptPro.app/Contents/MacOS/p
 
 In a settings file, use `"args": ["mcp", "--allow-write"]`. To switch it off, connect again without it.
 
-- **No tool deletes a prompt**, and none changes favourites.
-- **Your text is kept.** Before the server replaces a text it did not write itself, it saves that text in the prompt's [history](prompts.md#version-history) as "Before an agent changed it". The app does not clear these versions away, however often the agent edits.
+- **Several agents can share a library.** `edit_prompt` takes `append`, which adds to the end of the text, and `if_category`, which changes the prompt only while it is in that category (see [Several agents or scripts at once](#several-agents-or-scripts-at-once)).
+- **An agent can wait for work.** `wait_for_prompt` does what [`promptpro wait`](#wait-for-the-next-prompt) does, for 25 seconds unless the agent asks for another time, up to 50. Then it answers that none came, and the agent can call it again. Its other calls are answered meanwhile, and a wait that is cancelled or whose agent is gone takes nothing. Taking a prompt, with `take`, needs `--allow-write`.
+- **An agent can undo its own edits.** `prompt_history` lists a prompt's earlier versions, and `restore_prompt` brings one back.
+- **No tool deletes a prompt**, or brings back one that you deleted.
+- **Your text is kept.** Before the server replaces a text it did not write itself, it saves that text in the prompt's [history](prompts.md#version-history) as "Before an agent changed it". Text that is only added to stays in the prompt, so it is saved when an agent later replaces it. The app does not clear these versions away, however often the agent edits.
 - **Files and Enter still ask.** If an agent writes a prompt that reads or writes files, or presses Enter by itself, the app asks you before it does so.
 - An agent can be misled by a web page or file it reads. Switch this on for agents you would trust to edit your prompts, and look through a changed prompt before you use it.
 
@@ -275,10 +361,12 @@ Add `--help` to any command, such as `promptpro use --help`, to see that command
 | 0 | Done. |
 | 1 | `inspect` found something that looks like a secret. |
 | 2 | An error: an unknown command or option, no matching prompt, a missing or wrong value, no library, or input over the size limit. The message is on the error output. |
+| 3 | `edit --if-category` found the prompt in another category and changed nothing. |
+| 4 | `wait` was given a `--timeout`, and no prompt came in that time. |
 
 ## Limits and security
 
-- `list`, `show`, `use`, `inspect` and `mcp` open the library read-only: SQLite refuses every write, and no file is added next to it. Only `add`, `edit`, `favorite`, `delete`, `restore`, `import`, `compare --save` and `mcp --allow-write` can change it, and none of them creates a library. While another program is writing, a command waits up to five seconds.
+- `list`, `show`, `use`, `inspect`, `wait`, `backup` and `mcp` open the library read-only: SQLite refuses every write, and no file is added next to it except the backups. Only `add`, `edit`, `favorite`, `delete`, `checkpoint`, `restore`, `import`, `compare --save`, `wait --take`, `mcp --allow-write` and the `category`, `context`, `library`, `pin` and `inbox` commands that create, rename, add, save, remove, delete or restore can change it, and none of them creates the library file. While another program is writing, a command waits up to five seconds.
 - Only `compare` opens a network connection, and only to this computer unless you name a paid service or add `--allow-remote` (see [Compare two prompts](#compare-two-prompts-on-a-model)).
 - Text piped in, a file given to `add`, `edit` or `inspect`, and each MCP message may be up to 1 MiB. A value given with `--set` may be up to 64 KiB.
 - A prompt that holds terminal control codes, such as one that clears the screen, renames the window or writes the clipboard, cannot use them on yours: `list`, `show` and every other command that prints a prompt's text, name or id show each such character spelled out, as `\x1b` for example. Line breaks, also Windows ones, and tabs stay as they are. `--json` escapes these characters too. `use` prints the prompt exactly as it is stored, because its output is meant for a pipe or another program.

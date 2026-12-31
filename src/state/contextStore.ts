@@ -14,6 +14,8 @@ interface ContextStore {
   isLoading: boolean;
   error: string | null;
   fetchContexts: () => Promise<void>;
+  /** Reads the contexts again after a change made outside the window, without a loading state. */
+  refreshContexts: () => Promise<void>;
   selectContext: (contextId: string) => void;
   createContext: (name: string) => Promise<Context>;
   renameContext: (id: string, name: string) => Promise<void>;
@@ -35,6 +37,18 @@ export const useContextStore = create<ContextStore>((set) => ({
     } catch (error) {
       set({ error: 'Failed to fetch contexts', isLoading: false });
       toast.error('Failed to fetch contexts');
+    }
+  },
+
+  refreshContexts: async () => {
+    try {
+      const contexts = await invoke<Context[]>('get_contexts');
+      set((state) => ({
+        contexts,
+        selectedContextId: contexts.some(c => c.id === state.selectedContextId) ? state.selectedContextId : state.selectedContextId && 'default',
+      }));
+    } catch {
+      // Best effort: the list stays as it was, and the next focus tries again.
     }
   },
 

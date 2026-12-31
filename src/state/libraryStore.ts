@@ -16,6 +16,8 @@ interface LibraryStore {
   isLoading: boolean;
   error: string | null;
   fetchLibraries: () => Promise<Library[]>;
+  /** Reads the libraries again after a change made outside the window, without a loading state. */
+  refreshLibraries: () => Promise<void>;
   selectLibrary: (libraryId: string) => void;
   createLibrary: (name: string, description?: string) => Promise<Library>;
   addPromptToLibrary: (libraryId: string, promptId: string) => Promise<void>;
@@ -32,6 +34,14 @@ interface RawLibraryResponse {
   created_at?: string;
 }
 
+const fromBackend = (lib: RawLibraryResponse): Library => ({
+  id: lib.id,
+  name: lib.name,
+  ownerId: lib.owner_id,
+  description: lib.description,
+  createdAt: lib.created_at,
+});
+
 export const useLibraryStore = create<LibraryStore>((set) => ({
   libraries: [],
   selectedLibraryId: undefined,
@@ -42,19 +52,21 @@ export const useLibraryStore = create<LibraryStore>((set) => ({
     set({ isLoading: true, error: null });
     try {
       const libraries = await invoke<RawLibraryResponse[]>('get_libraries');
-      const mapped = libraries.map(lib => ({
-        id: lib.id,
-        name: lib.name,
-        ownerId: lib.owner_id,
-        description: lib.description,
-        createdAt: lib.created_at,
-      }));
+      const mapped = libraries.map(fromBackend);
       set({ libraries: mapped, isLoading: false });
       return mapped;
     } catch (error) {
       set({ error: 'Failed to fetch libraries', isLoading: false });
       toast.error('Failed to fetch libraries');
       throw error;
+    }
+  },
+
+  refreshLibraries: async () => {
+    try {
+      set({ libraries: (await invoke<RawLibraryResponse[]>('get_libraries')).map(fromBackend) });
+    } catch {
+      // Best effort: the list stays as it was, and the next focus tries again.
     }
   },
 

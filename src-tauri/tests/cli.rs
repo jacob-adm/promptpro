@@ -358,7 +358,8 @@ fn use_with_clipboard_does_not_wait_on_a_stdin_that_stays_open() {
     let _open = child.stdin.take();
     let start = std::time::Instant::now();
     while child.try_wait().unwrap().is_none() {
-        if start.elapsed() > std::time::Duration::from_secs(10) {
+        // Reading the clipboard under Wine can start Wine's desktop, which was seen to take 10.7 s.
+        if start.elapsed() > std::time::Duration::from_secs(30) {
             child.kill().unwrap();
             panic!("use --clipboard waited on stdin");
         }
@@ -564,7 +565,7 @@ fn mcp_runs_a_whole_session_over_stdio() {
     ]);
     assert_eq!(replies.len(), 9, "the notification was answered: {replies:?}");
     assert_eq!(replies[0]["result"]["protocolVersion"], "2025-06-18");
-    assert_eq!(replies[1]["result"]["tools"].as_array().unwrap().len(), 4);
+    assert_eq!(replies[1]["result"]["tools"].as_array().unwrap().len(), 6);
     assert_eq!(replies[2]["result"]["structuredContent"]["count"], 3);
     assert_eq!(replies[3]["result"]["structuredContent"]["id"], "2b9a5c07-email");
     assert_eq!(replies[4]["result"]["structuredContent"]["text"], "Reply to Ana about tests in a friendly tone.");
@@ -860,8 +861,14 @@ fn completion_offers_what_fits_at_the_cursor() {
     assert_eq!(offers(&lib, &["use", review, "--set", "focus="]), ["focus=correctness", "focus=security", "focus=style"]);
     assert_eq!(offers(&lib, &["use", review, "--set", "focus=style", "--set", ""]), ["words="]);
     assert_eq!(offers(&lib, &["list", "--category", ""]), ["Code", "Snippets", "Writing"]);
-    assert_eq!(offers(&lib, &["list", "--"]), ["--category", "--search", "--favorites", "--json"]);
-    assert_eq!(offers(&lib, &["list", "--favorites", "--"]), ["--category", "--search", "--json"]);
+    let list = ["--category", "--context", "--library", "--search", "--favorites", "--sort", "--limit", "--json"];
+    assert_eq!(offers(&lib, &["list", "--"]), list);
+    assert_eq!(offers(&lib, &["list", "--favorites", "--"]), list.into_iter().filter(|f| *f != "--favorites").collect::<Vec<_>>());
+    assert_eq!(offers(&lib, &["list", "--context", ""]), ["Default Context"]);
+    assert_eq!(offers(&lib, &["list", "--sort", ""]), ["updated", "created", "used", "name", "category"]);
+    assert_eq!(offers(&lib, &["library", ""]), ["list", "create", "add", "remove"]);
+    assert_eq!(offers(&lib, &["category", "rename", ""]), ["Code", "Snippets", "Writing"]);
+    assert_eq!(offers(&lib, &["context", "delete", ""]), ["Default Context"]);
     assert_eq!(offers(&lib, &["restore", "--"]), ["--deleted", "--json"]);
     assert_eq!(offers(&lib, &["mcp", ""]), ["--allow-write"]);
     assert_eq!(offers(&lib, &["completion", ""]), ["zsh", "bash", "fish"]);
@@ -1190,7 +1197,7 @@ fn mcp_offers_no_write_tool_unless_started_with_allow_write() {
         call(2, "add_prompt", json!({"text": "Sneaked in"})),
         call(3, "edit_prompt", json!({"prompt": "reply to", "text": "Changed"})),
     ]);
-    assert_eq!(tool_names(&replies[0]), ["list_prompts", "show_prompt", "use_prompt", "inspect_text"]);
+    assert_eq!(tool_names(&replies[0]), ["list_prompts", "show_prompt", "use_prompt", "inspect_text", "prompt_history", "wait_for_prompt"]);
     assert_eq!((&replies[1]["error"]["code"], &replies[2]["error"]["code"]), (&json!(-32602), &json!(-32602)));
     assert_eq!(lib.run(&["list", "--json"], None).stdout, before, "the library changed");
     assert_eq!(code(&lib.run(&["mcp", "--write"], Some(""))), 2);
@@ -1209,7 +1216,7 @@ fn mcp_with_allow_write_adds_and_edits_and_has_no_delete_tool() {
         call(7, "add_prompt", json!({"text": "  "})),
         call(8, "add_prompt", json!({"text": 5})),
     ]);
-    assert_eq!(tool_names(&replies[0]), ["list_prompts", "show_prompt", "use_prompt", "inspect_text", "add_prompt", "edit_prompt"]);
+    assert_eq!(tool_names(&replies[0]), ["list_prompts", "show_prompt", "use_prompt", "inspect_text", "prompt_history", "wait_for_prompt", "restore_prompt", "favorite_prompt", "add_prompt", "edit_prompt"]);
     let id = &replies[1]["result"]["structuredContent"]["id"];
     assert_eq!(&replies[2]["result"]["structuredContent"]["id"], id);
     assert_eq!(replies[3]["result"]["structuredContent"]["text"], "Plan the month");
@@ -1235,6 +1242,139 @@ fn a_text_the_agent_did_not_write_stays_in_history_however_often_it_edits() {
     assert!(versions.len() <= 52, "{} versions", versions.len());
 }
 
+/// Runs each command at the same moment as the others, as separate programs.
+fn at_once(lib: &Lib, commands: &[(&[&str], Option<&str>)]) -> Vec<Output> {
+    let start = std::sync::Barrier::new(commands.len());
+    std::thread::scope(|s| {
+        let running: Vec<_> = commands
+            .iter()
+            .map(|(args, stdin)| {
+                s.spawn(|| {
+                    start.wait();
+                    lib.run(args, *stdin)
+                })
+            })
+            .collect();
+        running.into_iter().map(|r| r.join().unwrap()).collect()
+    })
+}
+
+fn shown(lib: &Lib, id: &str) -> Value {
+    json_out(&lib.run(&["show", id, "--json"], None))
+}
+
+const NOTE: &str = "c7e01f3d-signoff";
+
+#[test]
+fn edits_at_the_same_moment_never_undo_each_other() {
+    let lib = Lib::to_write();
+    for i in 0..60 {
+        let (text, category) = (format!("Text {i}"), format!("Category {i}"));
+        let done = at_once(&lib, &[(&["edit", NOTE, "-"], Some(&text)), (&["edit", NOTE, "--category", &category], None)]);
+        assert!(done.iter().all(|o| code(o) == 0), "{} {}", errs(&done[0]), errs(&done[1]));
+        let now = shown(&lib, NOTE);
+        assert_eq!((&now["text"], &now["category"]), (&json!(text), &json!(category)), "round {i}");
+    }
+}
+
+#[test]
+fn append_adds_a_line_and_keeps_every_line_added_at_the_same_moment() {
+    let lib = Lib::to_write();
+    let before = shown(&lib, NOTE)["text"].as_str().unwrap().to_string();
+    let lines: Vec<String> = (0..8).map(|i| format!("Line {i}")).collect();
+    let commands: Vec<[&str; 4]> = lines.iter().map(|_| ["edit", NOTE, "-", "--append"]).collect();
+    let runs: Vec<(&[&str], Option<&str>)> = commands.iter().zip(&lines).map(|(c, l)| (c.as_slice(), Some(l.as_str()))).collect();
+    assert!(at_once(&lib, &runs).iter().all(|o| code(o) == 0));
+    let now = shown(&lib, NOTE);
+    let text = now["text"].as_str().unwrap();
+    let mut added: Vec<&str> = text.strip_prefix(&format!("{before}\n")).expect("the old text is still first").lines().collect();
+    added.sort_unstable();
+    assert_eq!(added, lines);
+    assert_eq!(now["category"], "Snippets");
+    // Text is read even next to --category, and empty text changes nothing.
+    assert_eq!(code(&lib.run(&["edit", NOTE, "--append", "--category", "Done"], Some("Last\n"))), 0);
+    let now = shown(&lib, NOTE);
+    assert!(now["text"].as_str().unwrap().ends_with("\nLast") && now["category"] == "Done", "{now}");
+    assert_eq!(code(&lib.run(&["edit", NOTE, "--append"], Some("\n"))), 2);
+    assert_eq!(shown(&lib, NOTE), now);
+    // What is read for one prompt is also the most a prompt can grow to.
+    let o = lib.run(&["edit", NOTE, "--append"], Some(&"x".repeat(1024 * 1024)));
+    assert!(code(&o) == 2 && errs(&o).contains("larger than 1 MiB"), "{}", errs(&o));
+    assert_eq!(shown(&lib, NOTE), now);
+    assert_eq!(code(&lib.run(&["add", "--append"], Some("x"))), 2);
+}
+
+#[test]
+fn only_one_of_several_takes_a_prompt_with_if_category() {
+    let lib = Lib::to_write();
+    for i in 0..30 {
+        assert_eq!(code(&lib.run(&["edit", NOTE, "--category", "To fix"], None)), 0);
+        let mine: Vec<String> = (0..3).map(|n| format!("Taken {i} by {n}")).collect();
+        let commands: Vec<[&str; 6]> = mine.iter().map(|m| ["edit", NOTE, "--if-category", "to FIX", "--category", m]).collect();
+        let runs: Vec<(&[&str], Option<&str>)> = commands.iter().map(|c| (c.as_slice(), None)).collect();
+        let done = at_once(&lib, &runs);
+        let mut codes: Vec<i32> = done.iter().map(code).collect();
+        let winner = codes.iter().position(|c| *c == 0).expect("nobody took it");
+        assert_eq!(shown(&lib, NOTE)["category"], mine[winner]);
+        codes.sort_unstable();
+        assert_eq!(codes, [0, 3, 3], "round {i}");
+        let lost = done.iter().find(|o| code(o) == 3).unwrap();
+        assert!(out(lost).is_empty() && errs(lost).contains(&format!("the prompt is in {}, not in to FIX", mine[winner])), "{}", errs(lost));
+    }
+    let before = shown(&lib, NOTE);
+    let o = lib.run(&["edit", NOTE, "-", "--if-category", "To fix", "--json"], Some("Other text"));
+    let v = json_out(&o);
+    assert_eq!((code(&o), &v["changed"], &v["elsewhere"], &v["category"]), (3, &json!(false), &json!(true), &before["category"]));
+    assert_eq!(shown(&lib, NOTE), before);
+    assert_eq!(code(&lib.run(&["edit", NOTE, "--category", "x", "--if-category", " "], None)), 2);
+    // Capital letters make no difference, with an accent too.
+    assert_eq!(code(&lib.run(&["edit", NOTE, "--category", "À corriger"], None)), 0);
+    assert_eq!(code(&lib.run(&["edit", NOTE, "--if-category", "à CORRIGER", "--category", "Mine"], None)), 0);
+    assert_eq!(shown(&lib, NOTE)["category"], "Mine");
+}
+
+#[test]
+fn an_agent_can_append_and_take_a_prompt_only_where_it_is() {
+    let lib = Lib::to_write();
+    let original = shown(&lib, NOTE)["text"].as_str().unwrap().to_string();
+    let edit = |id: u32, more: Value| {
+        let mut args = json!({ "prompt": NOTE });
+        args.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        call(id, "edit_prompt", args)
+    };
+    let replies = mcp_with(&lib, &["mcp", "--allow-write"], &[
+        edit(1, json!({"append": "Agent: done", "if_category": "Snippets", "category": "Checked"})),
+        edit(2, json!({"append": "Too late", "if_category": "Snippets"})),
+        edit(3, json!({"append": "a", "text": "b"})),
+        edit(4, json!({"if_category": "Checked"})),
+        call(5, "show_prompt", json!({"prompt": NOTE})),
+        edit(6, json!({"text": "All new"})),
+    ]);
+    let error = |i: usize| { assert_eq!(replies[i]["result"]["isError"], true); replies[i]["result"]["content"][0]["text"].as_str().unwrap() };
+    assert_eq!(replies[0]["result"]["structuredContent"]["changed"], true, "{}", replies[0]);
+    assert!(error(1).contains("the prompt is in Checked, not in Snippets"));
+    assert!(error(2).contains("not both"));
+    assert!(error(3).contains("give the new text"));
+    let appended = format!("{original}\nAgent: done");
+    assert_eq!((&replies[4]["result"]["structuredContent"]["text"], &replies[4]["result"]["structuredContent"]["category"]), (&json!(appended), &json!("Checked")));
+    assert_eq!(replies[5]["result"]["isError"], false);
+    // The person's text, with what the agent added, is kept once an agent replaces it.
+    let versions = Database::from_path(lib.path.clone()).unwrap().get_prompt_versions(NOTE).unwrap();
+    assert!(versions.iter().any(|v| v.content == appended && !v.id.starts_with("auto-")), "{versions:?}");
+}
+
+#[test]
+fn moving_a_prompt_does_not_make_its_text_the_agents() {
+    let lib = Lib::to_write();
+    let original = shown(&lib, NOTE)["text"].as_str().unwrap().to_string();
+    mcp_with(&lib, &["mcp", "--allow-write"], &[
+        call(1, "edit_prompt", json!({"prompt": NOTE, "category": "Checked"})),
+        call(2, "edit_prompt", json!({"prompt": NOTE, "text": "All new"})),
+    ]);
+    let versions = Database::from_path(lib.path.clone()).unwrap().get_prompt_versions(NOTE).unwrap();
+    assert!(versions.iter().any(|v| v.content == original && !v.id.starts_with("auto-")), "{versions:?}");
+}
+
 #[test]
 fn an_empty_library_says_so_rather_than_no_match() {
     let dir = tempfile::tempdir().unwrap();
@@ -1244,6 +1384,573 @@ fn an_empty_library_says_so_rather_than_no_match() {
     assert_eq!((code(&o), out(&o).trim()), (0, "The library has no prompts yet."));
     let o = run_with(Some(&path), &["list", "--favorites"], None);
     assert_eq!(out(&o).trim(), "No prompts match.");
+}
+
+fn ok(lib: &Lib, args: &[&str]) -> String {
+    let o = lib.run(args, None);
+    assert_eq!(code(&o), 0, "{args:?}: {}", errs(&o));
+    out(&o).trim().to_string()
+}
+
+fn refused(lib: &Lib, args: &[&str], why: &str) {
+    let before = hash(&lib.path);
+    let o = lib.run(args, None);
+    assert_eq!(code(&o), 2, "{args:?}: {}", out(&o));
+    assert!(errs(&o).contains(why), "{args:?}: {}", errs(&o));
+    assert_eq!(hash(&lib.path), before, "{args:?} changed the library");
+}
+
+/// The first word of each listed prompt.
+fn listed(lib: &Lib, args: &[&str]) -> Vec<String> {
+    let all: Vec<&str> = ["list", "--json"].into_iter().chain(args.iter().copied()).collect();
+    let v = json_out(&lib.run(&all, None));
+    v["prompts"].as_array().unwrap().iter().map(|p| p["title"].as_str().unwrap().split(' ').next().unwrap().to_string()).collect()
+}
+
+#[test]
+fn contexts_are_created_renamed_filled_and_deleted_without_losing_a_prompt() {
+    let lib = Lib::to_write();
+    assert_eq!(ok(&lib, &["context"]), "PROMPTS  NAME\n      6  Default Context");
+    ok(&lib, &["context", "create", " Client work "]);
+    refused(&lib, &["context", "create", "CLIENT WORK"], "already exists");
+    refused(&lib, &["context", "create", "two\nlines"], "one line");
+    ok(&lib, &["edit", NOTE, "--context", "client work"]);
+    let o = lib.run(&["add", "--context", "Client work"], Some("Invoice text"));
+    assert_eq!(code(&o), 0, "{}", errs(&o));
+    assert_eq!(shown(&lib, NOTE)["text"], "Thanks,\nThe Demo Team", "moving to a context keeps the text");
+    let mut there = listed(&lib, &["--context", "Client work"]);
+    there.sort();
+    assert_eq!(there, ["Invoice", "Thanks,"]);
+    assert_eq!(shown(&lib, NOTE)["context"], "Client work");
+    refused(&lib, &["list", "--context", "Nowhere"], "no context is named 'Nowhere'; there are: Client work, Default Context");
+    refused(&lib, &["edit", NOTE, "--context", "Nowhere"], "no context is named");
+
+    ok(&lib, &["context", "rename", "Client work", "Customers"]);
+    refused(&lib, &["context", "rename", "Customers", "default context"], "already exists");
+    refused(&lib, &["context", "rename", "Default Context", "Other"], "cannot be renamed");
+    refused(&lib, &["context", "delete", "Default Context", "--yes"], "cannot be deleted");
+    refused(&lib, &["context", "delete", "customers"], "holds 2 prompts");
+    let v = json_out(&lib.run(&["context", "delete", "customers", "--yes", "--json"], None));
+    assert_eq!((&v["deleted"], &v["moved"]), (&json!(true), &json!(2)));
+    assert_eq!(ok(&lib, &["context", "list"]), "PROMPTS  NAME\n      7  Default Context");
+    ok(&lib, &["context", "create", "Empty"]);
+    ok(&lib, &["context", "delete", "Empty"]); // nothing moves, so nothing to confirm
+    refused(&lib, &["context", "frob"], "context takes list, create, rename or delete");
+    refused(&lib, &["context", "create", "New", "name"], "in quotes");
+}
+
+#[test]
+fn libraries_hold_a_prompt_once_and_removing_it_does_not_delete_it() {
+    let lib = Lib::to_write();
+    assert_eq!(ok(&lib, &["library"]), "There are no libraries yet.");
+    ok(&lib, &["library", "create", "Review kit", "--description", "For Mondays"]);
+    refused(&lib, &["library", "create", "review KIT"], "already exists");
+    assert!(ok(&lib, &["library", "add", "Review kit", "review this"]).starts_with("Added to Review kit"));
+    assert!(ok(&lib, &["library", "add", "review kit", "review this"]).starts_with("Already in Review kit"));
+    ok(&lib, &["library", "add", "Review kit", NOTE]);
+    let v = json_out(&lib.run(&["library", "list", "--json"], None));
+    assert_eq!((&v["libraries"][0]["prompts"], &v["libraries"][0]["description"]), (&json!(2), &json!("For Mondays")));
+    assert_eq!(listed(&lib, &["--library", "Review kit"]), ["Review", "Thanks,"]);
+    refused(&lib, &["library", "remove", "Review kit", "Draft a short"], "no prompt matches");
+    ok(&lib, &["library", "remove", "Review kit", "thanks"]);
+    assert_eq!(listed(&lib, &["--library", "Review kit"]), ["Review"]);
+    assert_eq!(listed(&lib, &[]).len(), 6);
+    refused(&lib, &["library", "add", "Nothing", NOTE], "no library is named 'Nothing'; there are: Review kit");
+}
+
+#[test]
+fn a_category_is_renamed_with_its_subcategories_and_never_merged_by_accident() {
+    let lib = Lib::to_write();
+    ok(&lib, &["edit", NOTE, "--category", "Code/Rust"]);
+    ok(&lib, &["edit", "2b9a5c07-email", "--category", "Code tips"]);
+    assert_eq!(ok(&lib, &["category"]), "PROMPTS  NAME\n      3  Code\n      1  Code tips\n      1  Code/Rust\n      1  Writing");
+    refused(&lib, &["category", "rename", "Code", "writing"], "Writing already holds prompts");
+    refused(&lib, &["category", "rename", "Nothing", "Dev"], "no prompt is in the category 'Nothing'");
+    let order = listed(&lib, &["--sort", "updated", "--category", "Code"]);
+    assert_eq!(ok(&lib, &["category", "rename", "code", "Dev"]), "Renamed Code to Dev: 4 prompts moved");
+    assert_eq!(listed(&lib, &["--sort", "updated", "--category", "Dev"]), order, "the order of the prompts changed");
+    assert_eq!(ok(&lib, &["category", "list"]), "PROMPTS  NAME\n      1  Code tips\n      3  Dev\n      1  Dev/Rust\n      1  Writing");
+    ok(&lib, &["category", "rename", "Dev", "dev"]);
+    ok(&lib, &["category", "rename", "Writing", "DEV", "--merge"]);
+    assert_eq!(ok(&lib, &["category"]), "PROMPTS  NAME\n      1  Code tips\n      4  dev\n      1  dev/Rust", "merged under the name it had");
+    refused(&lib, &["category", "rename", "dev", "Pinned"], "no category can become it");
+    ok(&lib, &["edit", NOTE, "--category", "Pinned"]);
+    refused(&lib, &["category", "rename", "Pinned", "Clips"], "pinned clips");
+    refused(&lib, &["category", "rename", "dev", "pinned", "--merge"], "pinned clips");
+}
+
+#[test]
+fn list_sorts_limits_and_says_how_many_match() {
+    let lib = Lib::to_write();
+    ok(&lib, &["edit", NOTE, "--category", "À corriger"]);
+    assert_eq!(listed(&lib, &["--category", "à corriger"]), ["Thanks,"]);
+    assert_eq!(listed(&lib, &["--sort", "updated"])[0], "Thanks,");
+    assert_eq!(listed(&lib, &["--sort", "name"]), ["Draft", "Reply", "Review", "Summarise", "Thanks,", "Write"]);
+    assert_eq!(listed(&lib, &["--sort", "category"]), ["Review", "Summarise", "Write", "Draft", "Reply", "Thanks,"]);
+    let newest = out(&lib.run(&["add", "--json"], Some("Newest prompt")));
+    ok(&lib, &["edit", NOTE, "--category", "Other"]); // the last changed, but not the last created
+    assert_eq!(listed(&lib, &["--sort", "created", "--limit", "1"]), ["Newest"]);
+    ok(&lib, &["delete", serde_json::from_str::<Value>(&newest).unwrap()["id"].as_str().unwrap()]);
+    let db = Database::from_path(lib.path.clone()).unwrap();
+    db.update_last_used("8d43e7b1-commit").unwrap();
+    drop(db);
+    assert_eq!(listed(&lib, &["--sort", "used"])[0], "Write");
+    let v = json_out(&lib.run(&["list", "--limit", "2", "--json"], None));
+    assert_eq!((&v["count"], &v["matching"], &v["prompts"][0]["context"]), (&json!(2), &json!(6), &json!("Default Context")));
+    assert!(ok(&lib, &["list", "--limit", "2"]).contains("\n2 of 6 prompts."));
+    assert!(ok(&lib, &["list", "--limit", "9"]).contains("\n6 prompts."));
+    for (bad, why) in [(["--limit", "0"], "1 or more"), (["--limit", "few"], "needs a number"), (["--sort", "size"], "use one of: updated, created")] {
+        refused(&lib, &["list", bad[0], bad[1]], why);
+    }
+    // An agent gets the same list.
+    let replies = mcp(&lib, &[
+        call(1, "list_prompts", json!({"sort": "name", "limit": 2, "context": "default context"})),
+        call(2, "list_prompts", json!({"limit": "2"})),
+        call(3, "list_prompts", json!({"library": "None"})),
+    ]);
+    let v = &replies[0]["result"]["structuredContent"];
+    assert_eq!((&v["count"], &v["matching"]), (&json!(2), &json!(6)));
+    assert!(v["prompts"][0]["title"].as_str().unwrap().starts_with("Draft"));
+    assert_eq!(replies[1]["error"]["code"], -32602);
+    assert_eq!(replies[2]["result"]["isError"], true);
+}
+
+/// Starts a command that goes on running.
+fn start(lib: &Lib, args: &[&str]) -> std::process::Child {
+    Command::new(BIN).args(args).env("PROMPTPRO_DB_PATH", &lib.path).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap()
+}
+
+#[test]
+fn wait_prints_a_prompt_soon_after_it_arrives_and_gives_up_when_told_to() {
+    let lib = Lib::to_write();
+    let mut waiting = start(&lib, &["wait", "--category", "to FIX", "--timeout", "30"]);
+    std::thread::sleep(std::time::Duration::from_millis(1200));
+    assert!(waiting.try_wait().unwrap().is_none(), "it did not wait");
+    ok(&lib, &["edit", "2b9a5c07-email", "--category", "Elsewhere"]);
+    let moved = std::time::Instant::now();
+    ok(&lib, &["edit", NOTE, "--category", "To fix"]);
+    let o = waiting.wait_with_output().unwrap();
+    assert!(moved.elapsed().as_secs_f64() < 3.0, "{:?}", moved.elapsed());
+    assert_eq!((code(&o), out(&o)), (0, out(&lib.run(&["show", NOTE], None))));
+
+    // One that is there is printed at once, the longest unchanged first, and is not moved.
+    ok(&lib, &["edit", "2b9a5c07-email", "--category", "To fix"]);
+    let v = json_out(&lib.run(&["wait", "--category", "To fix", "--context", "default context", "--json"], None));
+    assert_eq!((&v["id"], &v["category"]), (&json!(NOTE), &json!("To fix")));
+
+    let before = hash(&lib.path);
+    let begun = std::time::Instant::now();
+    let o = lib.run(&["wait", "--category", "Nothing", "--timeout", "1"], None);
+    assert_eq!((code(&o), out(&o).as_str()), (4, ""));
+    assert!(errs(&o).contains("no prompt came in 1 second\n") && (1.0..3.0).contains(&begun.elapsed().as_secs_f64()), "{}", errs(&o));
+    assert_eq!(code(&lib.run(&["wait", "--category", "Nothing", "--timeout", "0"], None)), 4);
+    assert_eq!(hash(&lib.path), before, "waiting changed the library");
+    refused(&lib, &["wait"], "name the category or the context");
+    refused(&lib, &["wait", "--context", "Nowhere", "--timeout", "1"], "no context is named");
+    refused(&lib, &["wait", "--take", "Fixing", "--timeout", "1"], "name the category it is taken from");
+    refused(&lib, &["wait", "--category", "To fix", "--take", "to fix"], "is the one it is taken from");
+    refused(&lib, &["wait", "--category", "To fix", "--timeout", "soon"], "whole number of seconds");
+}
+
+#[test]
+fn each_prompt_goes_to_one_of_those_that_wait_to_take_it() {
+    let lib = Lib::to_write();
+    let waiting: Vec<_> = (0..4).map(|_| start(&lib, &["wait", "--category", "To fix", "--take", "Fixing", "--timeout", "30", "--json"])).collect();
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let cards: Vec<String> = (0..4).map(|i| format!("Card {i}")).collect();
+    for c in &cards {
+        assert_eq!(code(&lib.run(&["add", "--category", "To fix"], Some(c))), 0);
+    }
+    let mut got: Vec<String> = waiting
+        .into_iter()
+        .map(|w| {
+            let o = w.wait_with_output().unwrap();
+            assert_eq!(code(&o), 0, "{}", errs(&o));
+            let v = json_out(&o);
+            assert_eq!(v["category"], "Fixing");
+            v["title"].as_str().unwrap().to_string()
+        })
+        .collect();
+    got.sort();
+    assert_eq!(got, cards, "each card goes to one of them");
+}
+
+/// An MCP server that a test talks to message by message.
+struct Agent {
+    server: std::process::Child,
+    replies: std::sync::mpsc::Receiver<Value>,
+}
+
+impl Agent {
+    fn new(lib: &Lib) -> Self {
+        let mut server = Command::new(BIN)
+            .args(["mcp", "--allow-write"])
+            .env("PROMPTPRO_DB_PATH", &lib.path)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let (send, replies) = std::sync::mpsc::channel();
+        let out = std::io::BufReader::new(server.stdout.take().unwrap());
+        std::thread::spawn(move || {
+            use std::io::BufRead;
+            out.lines().map_while(Result::ok).for_each(|l| drop(send.send(serde_json::from_str(&l).unwrap())));
+        });
+        Agent { server, replies }
+    }
+
+    fn say(&mut self, message: Value) {
+        writeln!(self.server.stdin.as_mut().unwrap(), "{message}").unwrap();
+    }
+
+    fn hear(&self, seconds: u64) -> Option<Value> {
+        self.replies.recv_timeout(std::time::Duration::from_secs(seconds)).ok()
+    }
+}
+
+#[test]
+fn a_waiting_agent_keeps_nobody_waiting_and_takes_nothing_once_it_is_gone() {
+    let lib = Lib::to_write();
+    let category = |of: &Value| shown(&lib, of["result"]["structuredContent"]["id"].as_str().unwrap())["category"].clone();
+    let mut agent = Agent::new(&lib);
+    let wait = |id| call(id, "wait_for_prompt", json!({"category": "To fix", "take": "Fixing", "seconds": 40}));
+
+    // On one connection, a call made during a wait is answered at once, and can be what ends the wait.
+    agent.say(wait(1));
+    agent.say(json!({"jsonrpc": "2.0", "id": 2, "method": "ping"}));
+    assert_eq!(agent.hear(5).unwrap()["id"], 2);
+    agent.say(call(3, "add_prompt", json!({"text": "First card", "category": "To fix"})));
+    let (a, b) = (agent.hear(5).unwrap(), agent.hear(5).unwrap());
+    let waited = if a["id"] == 1 { a } else { b };
+    assert_eq!((&waited["id"], &waited["result"]["structuredContent"]["title"]), (&json!(1), &json!("First card")));
+    assert_eq!(category(&waited), "Fixing");
+
+    // A cancelled wait takes nothing and answers nothing; one that goes on still gets the card.
+    agent.say(wait(4));
+    agent.say(json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 4}}));
+    agent.say(call(5, "add_prompt", json!({"text": "Second card", "category": "To fix"})));
+    let added = agent.hear(5).unwrap();
+    assert_eq!(added["id"], 5);
+    assert_eq!(agent.hear(2), None, "the cancelled wait answered");
+    assert_eq!(category(&added), "To fix");
+    agent.say(wait(6));
+    assert_eq!(agent.hear(5).unwrap()["result"]["structuredContent"]["title"], "Second card");
+
+    // A client that goes away leaves no wait behind.
+    agent.say(wait(7));
+    agent.say(json!({"jsonrpc": "2.0", "id": 8, "method": "ping"}));
+    assert_eq!(agent.hear(5).unwrap()["id"], 8);
+    let gone = std::time::Instant::now();
+    drop(agent.server.stdin.take());
+    assert!(agent.server.wait().unwrap().success());
+    assert!(gone.elapsed().as_secs_f64() < 3.0, "the server went on for {:?}", gone.elapsed());
+}
+
+#[test]
+fn waits_outlast_a_locked_library_and_a_cancelled_one_takes_nothing_from_it() {
+    let lib = Lib::to_write();
+    let mut agent = Agent::new(&lib);
+    for id in 1..=2 {
+        agent.say(call(id, "wait_for_prompt", json!({"category": "To fix", "take": "Fixing", "seconds": 40})));
+    }
+    agent.say(json!({"jsonrpc": "2.0", "id": 3, "method": "ping"}));
+    assert_eq!(agent.hear(5).unwrap()["id"], 3);
+    let db = Database::from_path(lib.path.clone()).unwrap();
+    // The card is there and the library locked. A wait that looks between the two gets it: then try again.
+    let held = (0..5).any(|_| {
+        let id = json_out(&lib.run(&["add", "--category", "To fix", "--json"], Some("Card")))["id"].as_str().unwrap().to_string();
+        let held = db.write_alone(|| -> anyhow::Result<bool> {
+            if !db.get_prompts()?.iter().any(|p| p.id == id && p.category == "To fix") {
+                return Ok(false);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1200));
+            agent.say(json!({"jsonrpc": "2.0", "id": 4, "method": "ping"}));
+            assert_eq!(agent.hear(1).expect("a ping is answered while the library is locked")["id"], 4);
+            agent.say(json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 1}}));
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            Ok(true)
+        });
+        if !held.as_ref().unwrap() {
+            let taken = agent.hear(5).unwrap()["id"].as_u64().unwrap();
+            agent.say(call(taken as u32, "wait_for_prompt", json!({"category": "To fix", "take": "Fixing", "seconds": 40})));
+        }
+        held.unwrap()
+    });
+    assert!(held);
+    let got = agent.hear(5).unwrap();
+    assert_eq!((&got["id"], &got["result"]["structuredContent"]["category"]), (&json!(2), &json!("Fixing")), "{got}");
+    assert_eq!(agent.hear(1), None, "the cancelled wait answered");
+}
+
+#[test]
+fn a_locked_library_is_never_taken_for_one_without_a_prompt() {
+    let lib = Lib::to_write();
+    ok(&lib, &["edit", NOTE, "--category", "To fix"]);
+    let locked = rusqlite::Connection::open(&lib.path).unwrap();
+    let mut agent = Agent::new(&lib);
+    locked.execute_batch("BEGIN EXCLUSIVE").unwrap();
+    let begun = std::time::Instant::now();
+    // Both start while the library is locked: one has no time to look twice, the other is a tool call.
+    let once = start(&lib, &["wait", "--category", "To fix", "--timeout", "0", "--json"]);
+    agent.say(call(1, "wait_for_prompt", json!({"category": "To fix", "take": "Fixing", "seconds": 1})));
+    agent.say(json!({"jsonrpc": "2.0", "id": 2, "method": "ping"}));
+    assert_eq!(agent.hear(1).expect("a ping is answered while the library is locked")["id"], 2);
+    let gave_up = agent.hear(5).unwrap();
+    assert_eq!((&gave_up["id"], &gave_up["result"]["isError"]), (&json!(1), &json!(true)), "{gave_up}");
+    agent.say(call(3, "wait_for_prompt", json!({"category": "To fix", "take": "Fixing", "seconds": 40})));
+    assert_eq!(agent.hear(1), None);
+    assert!(begun.elapsed().as_secs_f64() < 4.0, "the lock was held too long for this test: {:?}", begun.elapsed());
+    locked.execute_batch("COMMIT").unwrap();
+    let o = once.wait_with_output().unwrap();
+    assert_eq!((code(&o), json_out(&o)["id"].clone()), (0, json!(NOTE)));
+    assert_eq!(agent.hear(5).unwrap()["result"]["structuredContent"]["id"], NOTE);
+}
+
+/// Opening the library a second time in a process once dropped the lock that its first connection held.
+#[test]
+fn opening_the_library_again_keeps_the_lock_of_a_write_under_way() {
+    let lib = Lib::to_write();
+    let db = Database::from_path(lib.path.clone()).unwrap();
+    db.write_alone(|| -> anyhow::Result<()> {
+        let _ = Database::from_path(lib.path.clone());
+        let o = lib.run(&["add"], Some("Written in between"));
+        assert_ne!(code(&o), 0, "another process wrote during the transaction");
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn an_agent_can_wait_look_back_restore_and_mark_a_favourite() {
+    let lib = Lib::to_write();
+    let original = shown(&lib, NOTE)["text"].clone();
+    let content = |r: &Value| r["result"]["structuredContent"].clone();
+    let mut replies = mcp_with(&lib, &["mcp", "--allow-write"], &[
+        call(1, "wait_for_prompt", json!({"category": "Snippets", "take": "Mine"})),
+        call(2, "edit_prompt", json!({"prompt": NOTE, "text": "Agent one"})),
+        call(3, "edit_prompt", json!({"prompt": NOTE, "text": "Agent two"})),
+        call(4, "prompt_history", json!({"prompt": NOTE})),
+        call(5, "prompt_history", json!({"prompt": NOTE, "version": 1})),
+        call(6, "restore_prompt", json!({"prompt": NOTE, "version": 1})),
+        call(7, "favorite_prompt", json!({"prompt": NOTE})),
+        call(8, "show_prompt", json!({"prompt": NOTE})),
+        call(9, "favorite_prompt", json!({"prompt": NOTE, "favorite": false})),
+        call(10, "wait_for_prompt", json!({"category": "Snippets", "seconds": 1})),
+        call(11, "wait_for_prompt", json!({"category": "Snippets", "seconds": 600})),
+        call(12, "restore_prompt", json!({"prompt": NOTE, "version": 99})),
+        call(13, "restore_prompt", json!({"prompt": NOTE})),
+        call(14, "edit_prompt", json!({"prompt": NOTE, "text": "Agent three"})),
+    ]);
+    replies.sort_by_key(|r| r["id"].as_u64()); // a wait answers when it ends
+    let v = content(&replies[0]);
+    assert_eq!((&v["found"], &v["id"], &v["category"]), (&json!(true), &json!(NOTE), &json!("Mine")));
+    let versions = content(&replies[3])["versions"].clone();
+    assert_eq!((&versions[0]["first_line"], &versions[1]["first_line"], &versions[1]["note"]), (&json!("Agent one"), &json!("Thanks,"), &json!("Before an agent changed it")));
+    assert!(versions[0]["text"].is_null(), "the list holds no full texts");
+    assert_eq!(content(&replies[4])["text"], original);
+    assert_eq!(content(&replies[5])["changed"], true);
+    assert_eq!((&content(&replies[7])["text"], &content(&replies[7])["favorite"]), (&original, &json!(true)));
+    assert_eq!(content(&replies[8])["favorite"], false);
+    assert_eq!(content(&replies[9])["found"], false);
+    assert_eq!(replies[10]["result"]["isError"], true);
+    assert_eq!(replies[11]["result"]["isError"], true);
+    assert_eq!(replies[12]["error"]["code"], -32602);
+    let kept = Database::from_path(lib.path.clone()).unwrap().get_prompt_versions(NOTE).unwrap();
+    assert!(kept.iter().any(|v| json!(v.content) == original && !v.id.starts_with("auto-")), "{kept:?}");
+
+    // Without --allow-write it can look back and wait, and nothing more.
+    let lib = Lib::new();
+    let replies = mcp(&lib, &[
+        call(1, "wait_for_prompt", json!({"category": "Snippets"})),
+        call(2, "prompt_history", json!({"prompt": NOTE})),
+        call(3, "wait_for_prompt", json!({"category": "Snippets", "take": "Mine"})),
+        call(4, "restore_prompt", json!({"prompt": NOTE, "version": 1})),
+        call(5, "favorite_prompt", json!({"prompt": NOTE})),
+    ]);
+    assert_eq!((content(&replies[0])["found"].clone(), content(&replies[1])["versions"].clone()), (json!(true), json!([])));
+    for r in &replies[2..] {
+        assert_eq!(r["error"]["code"], -32602, "{r}");
+    }
+}
+
+#[test]
+fn a_backup_is_a_whole_library_next_to_the_one_it_copies() {
+    let lib = Lib::to_write();
+    Database::from_path(lib.path.clone()).unwrap().set_setting("prompt_files", r#"{"folder":"/somewhere","indexed_folder":null,"index":{}}"#).unwrap();
+    let before = hash(&lib.path);
+    assert!(ok(&lib, &["backup", "--list"]).contains("no backups yet"));
+    let file = PathBuf::from(ok(&lib, &["backup"]).trim());
+    assert_eq!(file.parent(), lib.path.parent().map(|p| p.join("backups")).as_deref());
+    let second = json_out(&lib.run(&["backup", "--json"], None))["file"].as_str().unwrap().to_string();
+    assert_ne!(Path::new(&second), file, "two in one second");
+    let v = json_out(&lib.run(&["backup", "--list", "--json"], None));
+    assert_eq!((&v["count"], &v["backups"][0]["file"]), (&json!(2), &json!(second)));
+    assert_eq!(hash(&lib.path), before, "a backup changed the library");
+    let list = |path: &Path| out(&run_with(Some(path), &["list", "--json"], None));
+    assert_eq!(list(&file), list(&lib.path));
+    assert_eq!(Database::from_path(file).unwrap().get_setting("prompt_files").unwrap(), None, "a restored backup must not sync at once");
+    for n in 10..30 {
+        std::fs::write(lib.path.with_file_name("backups").join(format!("promptpro-2020-01-{n}.db")), "").unwrap();
+    }
+    ok(&lib, &["backup"]);
+    let kept = json_out(&lib.run(&["backup", "--list", "--json"], None));
+    assert_eq!(kept["count"], 14);
+    refused(&lib, &["backup", "somewhere.db"], "backup does not take somewhere.db");
+}
+
+#[test]
+fn a_backup_never_costs_another_and_what_is_left_of_one_is_not_taken_for_one() {
+    let lib = Lib::to_write();
+    let dir = lib.path.with_file_name("backups");
+    let count = |lib: &Lib| json_out(&lib.run(&["backup", "--list", "--json"], None))["count"].as_u64().unwrap();
+    std::fs::create_dir(&dir).unwrap();
+    // Files of the person's own, a backup that was cut off, and more recent dates than today's.
+    for n in 0..20 {
+        std::fs::write(dir.join(format!("promptpro-work{n}.db")), "mine").unwrap();
+        std::fs::write(dir.join(format!("promptpro-2999-01-{}.db", n + 10)), "").unwrap();
+    }
+    std::fs::write(dir.join("unfinished-promptpro-1"), "half").unwrap();
+    let made: Vec<_> = (0..3).map(|_| start(&lib, &["backup"])).collect();
+    for m in made {
+        let o = m.wait_with_output().unwrap();
+        assert_eq!(code(&o), 0, "{}", errs(&o));
+        let file = PathBuf::from(out(&o).trim());
+        #[cfg(unix)]
+        if file.exists() {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+    }
+    let last = PathBuf::from(ok(&lib, &["backup"]));
+    assert!(last.exists(), "the new backup was removed for old ones");
+    assert_eq!(count(&lib), 15);
+    assert!((0..20).all(|n| dir.join(format!("promptpro-work{n}.db")).exists()));
+    let unfinished = std::fs::read_dir(&dir).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().starts_with("unfinished")).count();
+    assert_eq!(unfinished, 1, "only the one from before");
+
+    // Another library in the same folder has backups of its own.
+    let other = lib.path.with_file_name("team.db");
+    std::fs::copy(&lib.path, &other).unwrap();
+    let file = PathBuf::from(out(&run_with(Some(&other), &["backup"], None)).trim());
+    assert_eq!(file.parent(), Some(lib.path.with_file_name("team.db-backups").as_path()));
+    assert_eq!(count(&lib), 15);
+}
+
+#[test]
+fn a_checkpoint_is_kept_with_its_note_through_later_edits() {
+    let lib = Lib::to_write();
+    let text = shown(&lib, NOTE)["text"].clone();
+    assert_eq!(ok(&lib, &["checkpoint", NOTE, "--note", "  Before the rewrite "]), "Saved version 1: Thanks,");
+    let db = Database::from_path(lib.path.clone()).unwrap();
+    let prompt = db.get_prompts().unwrap().into_iter().find(|p| p.id == NOTE).unwrap();
+    for n in 0..60 {
+        db.update_prompt(&Prompt { text: format!("Edit {n}"), ..prompt.clone() }).unwrap();
+    }
+    let history = json_out(&lib.run(&["history", NOTE, "--json"], None));
+    let versions = history["versions"].as_array().unwrap();
+    let kept = versions.iter().find(|v| v["note"] == "Before the rewrite").expect("the checkpoint is kept");
+    assert_eq!(kept["version"], 1);
+    ok(&lib, &["restore", NOTE, "1"]);
+    assert_eq!(shown(&lib, NOTE)["text"], text);
+    let v = json_out(&lib.run(&["checkpoint", NOTE, "--json"], None));
+    assert_eq!((&v["id"], &v["note"]), (&json!(NOTE), &Value::Null));
+    refused(&lib, &["checkpoint"], "needs a prompt");
+    refused(&lib, &["checkpoint", NOTE, "--note"], "needs a value");
+    refused(&lib, &["checkpoint", NOTE, "a", "note"], "does not take a");
+}
+
+#[test]
+fn clips_are_pinned_listed_and_unpinned_as_the_app_does() {
+    let lib = Lib::to_write();
+    let before = Database::from_path(lib.path.clone()).unwrap().get_pins().unwrap().len();
+    assert_eq!(code(&lib.run(&["pin", "add"], Some("First clip\nmore\n"))), 0);
+    assert_eq!(out(&lib.run(&["pin", "add", "-"], Some("Second clip\n"))), "Pinned: Second clip\n");
+    assert_eq!(out(&lib.run(&["pin", "add"], Some("Second clip"))), "Pinned already: Second clip\n");
+    let v = json_out(&lib.run(&["pin", "--json"], None));
+    assert_eq!((&v["count"], &v["pins"][0], &v["pins"][1]), (&json!(before + 2), &json!("Second clip"), &json!("First clip\nmore")));
+    assert_eq!(ok(&lib, &["pin", "list"]).lines().next(), Some("0  Second clip"));
+    let o = lib.run(&["pin", "add"], Some("key AKIAIOSFODNN7EXAMPLE"));
+    assert!(code(&o) == 0 && errs(&o).contains("secret"), "{}", errs(&o));
+    ok(&lib, &["pin", "remove", "0"]);
+    assert_eq!(ok(&lib, &["pin", "remove", "0"]), "Unpinned: Second clip");
+    assert_eq!(json_out(&lib.run(&["pin", "--json"], None))["pins"][0], "First clip\nmore");
+    refused(&lib, &["pin", "remove", "99"], "no pinned clip 99");
+    refused(&lib, &["pin", "remove", "First"], "no pinned clip First");
+    refused(&lib, &["pin", "remove"], "takes one number");
+    refused(&lib, &["pin", "all"], "pin takes list, add or remove");
+    let o = lib.run(&["pin", "add"], Some("  \n"));
+    assert_eq!(code(&o), 2);
+}
+
+#[test]
+fn the_inbox_is_listed_saved_trashed_and_restored_and_no_agent_tool_offers_it() {
+    let lib = Lib::to_write();
+    assert_eq!(ok(&lib, &["inbox"]), "The Inbox is empty.");
+    let db = Database::from_path(lib.path.clone()).unwrap();
+    db.capture_inbox("Meeting notes\nBring the plan", Some("Notes")).unwrap();
+    db.capture_inbox("Shipping \u{1b}[2Jaddress", None).unwrap();
+    db.capture_inbox_image("Image 40×30", "a.png", Some("Preview")).unwrap();
+    let ids: Vec<String> = db.list_inbox(false, 9).unwrap().into_iter().map(|i| i.id).collect();
+    drop(db);
+    let listed = ok(&lib, &["inbox"]);
+    assert!(listed.lines().count() == 3 && listed.contains("Image 40×30") && !listed.contains('\u{1b}'), "{listed}");
+    assert!(ok(&lib, &["inbox", "list", "--limit", "1"]).ends_with("1 of 3 shown"));
+    assert_eq!(ok(&lib, &["inbox", "show", "meeting"]), "Meeting notes\nBring the plan");
+    assert_eq!(json_out(&lib.run(&["inbox", "show", &ids[0], "--json"], None))["picture"], true);
+
+    let id = ok(&lib, &["inbox", "save", "meeting", "--category", "Work"]);
+    let p = shown(&lib, id.trim());
+    assert_eq!((&p["text"], &p["category"]), (&json!("Meeting notes\nBring the plan"), &json!("Work")));
+    let id = ok(&lib, &["inbox", "save", &ids[2][..8]]);
+    assert_eq!(shown(&lib, id.trim())["category"], "Inbox");
+    refused(&lib, &["inbox", "save", "image"], "Pictures can't be saved");
+
+    ok(&lib, &["inbox", "delete", "meeting"]);
+    assert_eq!(json_out(&lib.run(&["inbox", "--json"], None))["count"], 2);
+    let trash = json_out(&lib.run(&["inbox", "--trash", "--json"], None));
+    assert_eq!((&trash["count"], &trash["items"][0]["in_trash"]), (&json!(1), &json!(true)));
+    refused(&lib, &["inbox", "delete", "meeting"], "no Inbox item matches");
+    ok(&lib, &["inbox", "restore", "meeting"]);
+    assert_eq!(json_out(&lib.run(&["inbox", "--json"], None))["count"], 3);
+    refused(&lib, &["inbox", "delete", "e"], "matches 3 Inbox items");
+    refused(&lib, &["inbox", "empty"], "not empty");
+    refused(&lib, &["inbox", "show", "meeting", "--category", "x"], "does not take --category");
+    refused(&lib, &["inbox", "--limit", "0"], "above 0");
+
+    let replies = mcp_with(&lib, &["mcp", "--allow-write"], &[json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})]);
+    let names = tool_names(&replies[0]);
+    assert!(!names.iter().any(|n| n.contains("inbox")), "{names:?}");
+
+    // A library from before pictures, and one from before the Inbox.
+    let old = rusqlite::Connection::open(&lib.path).unwrap();
+    old.execute_batch("ALTER TABLE inbox DROP COLUMN image").unwrap();
+    refused(&lib, &["inbox"], "any command that changes it");
+    assert_eq!(code(&lib.run(&["add"], Some("Brings it up to date"))), 0);
+    assert_eq!(json_out(&lib.run(&["inbox", "--json"], None))["count"], 3);
+    old.execute_batch("DROP TABLE inbox").unwrap();
+    assert_eq!(ok(&lib, &["inbox"]), "The Inbox is empty.");
+}
+
+#[test]
+fn importing_a_large_library_does_not_read_it_again_for_each_prompt() {
+    let lib = Lib::to_write();
+    let export = |n: usize| {
+        let prompts: Vec<Value> = (0..n)
+            .map(|i| json!({"id": format!("made-up-{i}"), "user_id": "local", "text": format!("Prompt {i} about {{{{topic}}}}"), "category": "Bulk", "context_id": "default",
+                "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z", "is_favorite": false, "last_used": null}))
+            .chain([json!({"id": "zz-includes", "user_id": "local", "text": "{{include:made-up-0}} [AUTOSUBMIT]", "category": "Bulk", "context_id": "default",
+                "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z", "is_favorite": false, "last_used": null})])
+            .collect();
+        json!({"format": "promptpro-export", "version": 1, "exported_at": "2026-01-01T00:00:00Z", "contexts": [], "prompts": prompts}).to_string()
+    };
+    let time = |n: usize| {
+        let begun = std::time::Instant::now();
+        let v = json_out(&lib.run(&["import", "--dry-run", "--json"], Some(&export(n))));
+        assert_eq!((&v["added"], &v["needs_permission"]), (&json!(n + 1), &json!(1)));
+        begun.elapsed().as_secs_f64()
+    };
+    let (small, large) = (time(100), time(600));
+    assert!(large < small * 12.0, "six times the prompts took {:.1} times as long ({small:.2} s, {large:.2} s)", large / small);
 }
 
 /// Writes the made-up library to $PROMPTPRO_DEMO_DIR/promptpro.db, for the manual's screenshots:

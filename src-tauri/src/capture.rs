@@ -438,25 +438,7 @@ pub async fn get_inbox_image(app_handle: AppHandle, id: String) -> Result<String
 /// Saves an Inbox item as a new prompt. The Inbox item stays where it is.
 #[tauri::command]
 pub async fn promote_inbox_item(app_handle: AppHandle, id: String, category: String) -> Result<Prompt, String> {
-    let db = open(&app_handle)?;
-    let item = db.get_inbox_item(&id).map_err(|e| e.to_string())?.ok_or_else(|| format!("inbox item {id} not found"))?;
-    if item.image.is_some() {
-        return Err("Pictures can't be saved as prompts yet; paste them from the Inbox or the Command Deck.".into());
-    }
-    let now = chrono::Utc::now();
-    let prompt = Prompt {
-        id: uuid::Uuid::new_v4().to_string(),
-        user_id: "local".into(),
-        text: item.text,
-        category: Some(category.trim()).filter(|c| !c.is_empty()).unwrap_or("Inbox").to_string(),
-        context_id: "default".into(),
-        created_at: now,
-        updated_at: now,
-        is_favorite: false,
-        last_used: None,
-    };
-    db.create_prompt(&prompt).map_err(|e| e.to_string())?;
-    Ok(prompt)
+    open(&app_handle)?.save_inbox_item(&id, &category).map_err(|e| e.to_string())
 }
 
 /// The theme the app shares with the browser extension; none until one is chosen.

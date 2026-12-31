@@ -53,6 +53,8 @@ interface SecurityState {
   addFromHotkey: (clip: string) => Promise<{ added: boolean; message: string }>;
   clearClipQueue: () => void;
   removeClipAt: (index: number) => void;
+  /** Reads the pinned clips again, after something outside the window changed the library. */
+  refreshPins: () => Promise<void>;
   pinClip: (clip: string) => Promise<void>;
   unpinClip: (clip: string) => Promise<void>;
   isClipPinned: (clip: string) => boolean;
@@ -258,6 +260,11 @@ export const useSecurityStore = create<SecurityState>((set, get) => {
         clipQueue: newQueue,
         removedQueue: updatedRemoved
       });
+    },
+
+    refreshPins: async () => {
+      const pinnedClips = await invoke<string[]>('get_pins').catch(() => get().pinnedClips);
+      set({ pinnedClips });
     },
 
     pinClip: async (clip: string) => {

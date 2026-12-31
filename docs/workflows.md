@@ -137,6 +137,10 @@ Both runs also check the Privacy page's two facts on the running app (`privacy.e
 | W-148 | App | In Terminal, iTerm2 or another Mac app, save selected text with **PromptPro: Save Selection as Prompt** in the Services menu: it is saved under Saved and the open list shows it; a secret or an empty selection is not saved | verified | tests/macos/services.macos.mjs |
 | W-149 | App | In Terminator on Linux, save selected text with **PromptPro: Save Selection as Prompt** in the terminal's right-click menu: PromptPro installs the plugin, the text is saved under Saved, a secret is not saved, and the item is missing when nothing is selected | verified | tests/e2e-app/terminator.e2e.mjs |
 | W-157 | Command line | While the app is open, a prompt added, moved, edited or deleted from a terminal shows without a click, and unsaved text is kept | verified | tests/e2e-app/cli.e2e.mjs |
+| W-158 | Command line | While the app is open, several commands change one prompt at the same moment: one takes it, every added line is kept, and the app shows the result | verified | tests/e2e-app/cli.e2e.mjs |
+| W-159 | Command line | While the app is open, create and rename a context, a library and a category from a terminal and put a prompt in them: the app shows each without a click | verified | tests/e2e-app/cli.e2e.mjs |
+| W-160 | Command line | From a terminal, wait for the next prompt in a category and take it: a prompt saved in the open app ends the wait, and the app shows it moved | verified | tests/e2e-app/cli.e2e.mjs |
+| W-161 | Command line | From a terminal, pin a clip, keep a version with a note, save an Inbox item and back up; the open app shows all four | verified | tests/e2e-app/cli.e2e.mjs |
 
 W-64: the real-app test sets the folder through the same command the folder dialog calls. Picking the folder in GTK's Select Folder dialog is checked by hand, because that dialog takes no input under Xvfb.
 
