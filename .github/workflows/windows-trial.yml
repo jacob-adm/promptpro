@@ -1,5 +1,5 @@
 # A trial, not a release: does PromptPro install, start and insert text on a real Windows desktop, and does its
-# browser extension work with it in Chrome and Edge?
+# browser extension work with it in Chrome, Edge and Firefox?
 # It runs only on the branch windows-trial and keeps screenshots and a result list, never the installer.
 name: Windows trial
 

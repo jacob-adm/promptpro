@@ -1,5 +1,5 @@
-// The browser extension with the PromptPro installed on this Windows machine, in the Google Chrome and Microsoft Edge
-// people use: the same workflows as on Linux and macOS (tests/e2e-app/extensionFlows.mjs). The browsers find the
+// The browser extension with the PromptPro installed on this Windows machine, in the Google Chrome, Microsoft Edge
+// and Firefox people use: the same workflows as on Linux and macOS (tests/e2e-app/extensionFlows.mjs). The browsers find the
 // helper as they do for a person, through the registry entries PromptPro wrote when it started.
 // Run by .github/workflows/windows-trial.yml after tests/windows/trial.ps1, on a throwaway machine: it saves into the
 // installed app's own library.
@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openExtension, sleep, withPage } from '../e2e-app/chromium.mjs'
 import { blockedSite, clipStream, commandBar, copyAndInsertFromCard, ownBlockedSites, panelFollowsSaves, pickerAlwaysStrip, pickerBlanks, pickerByKeyboard, pickerHiddenChars, withoutTheApp } from '../e2e-app/extensionFlows.mjs'
+import { insertAndSaveInFirefox, startFirefox, stopFirefox } from '../e2e-app/firefox.mjs'
 import { parts } from '../devtools/parts.mjs'
 
 const { LOCALAPPDATA, ProgramFiles } = process.env
@@ -135,6 +136,26 @@ for (const [name, title] of [['chrome', 'Google Chrome'], ['edge', 'Microsoft Ed
 
 test('Google Chrome: the PromptPro tab in the developer tools names the causes and keeps secrets out', async () => {
   const all = await parts('chrome', { E2E_CHROME: BROWSERS.chrome.exe }, 5)
+  assert.equal(all.length, 13)
+  for (const { code, out } of all) assert.equal(code, 0, out)
+})
+
+// The machine has Firefox and geckodriver installed; Firefox finds the helper through its own registry entry.
+const FIREFOX = find('Mozilla Firefox/firefox.exe')
+const GECKODRIVER = join(process.env.GECKOWEBDRIVER ?? '', 'geckodriver.exe')
+
+test('Firefox: the extension reaches the app, inserts its prompt with the picker and saves a selection into it', async () => {
+  assert.ok(FIREFOX && existsSync(GECKODRIVER), `Firefox: ${FIREFOX}, geckodriver: ${GECKODRIVER}`)
+  try {
+    await startFirefox({ firefox: FIREFOX, geckodriver: GECKODRIVER })
+    await insertAndSaveInFirefox(askHelper)
+  } finally {
+    await stopFirefox()
+  }
+})
+
+test('Firefox: the PromptPro tab in the developer tools names the causes and keeps secrets out', async () => {
+  const all = await parts('firefox', { E2E_FIREFOX: FIREFOX, E2E_GECKODRIVER: GECKODRIVER }, 4)
   assert.equal(all.length, 13)
   for (const { code, out } of all) assert.equal(code, 0, out)
 })
