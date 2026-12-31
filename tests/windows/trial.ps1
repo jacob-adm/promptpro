@@ -159,7 +159,7 @@ function NotepadText($h) {
 }
 
 Step 'Install' {
-  $setup = (Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe | Sort-Object LastWriteTime | Select-Object -Last 1).FullName
+  $setup = (Get-ChildItem ../installer/nsis/*-setup.exe | Sort-Object LastWriteTime | Select-Object -Last 1).FullName
   $p = Start-Process $setup -ArgumentList '/S' -Wait -PassThru
   if ($p.ExitCode -ne 0) { throw "the installer ended with $($p.ExitCode)" }
   $script:app = (Get-ChildItem "$env:LOCALAPPDATA\PromptPro", "$env:ProgramFiles\PromptPro" -Filter 'PromptPro.exe' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1).FullName

@@ -113,7 +113,20 @@ describe('what the docs say about Windows', () => {
   it('the release checklist names the gate, says it runs under Wine, and still ships no Windows files', () => {
     expect(row).toContain('`ci/windows/run.sh . <commit>`')
     expect(row).toContain('Wine')
-    expect(checklist).toMatch(/app has never been started on Windows/)
+    expect(checklist).toMatch(/Wine is not Windows, and the gate never starts the app\./)
     expect(checklist).toMatch(/Ship no Windows files/)
+  })
+
+  it('the trial on a Windows machine is named, runs only on its own branch, keeps no installer and is not called a release test', () => {
+    const workflow = readFileSync('.github/workflows/windows-trial.yml', 'utf8')
+    expect(checklist).toContain('`.github/workflows/windows-trial.yml`')
+    expect(checklist).toMatch(/no release test: Windows 10 and 11, the browser extension and pictures have not been tried/)
+    expect(workflow).toMatch(/on:\n {2}push:\n {4}branches: \[windows-trial\]\n\npermissions:\n {2}contents: read\n/)
+    expect(workflow.match(/^ +path: (?!\|).*$/gm)).toEqual(['          path: windows-trial/'])
+    // The build folder is cached, so the installer has to leave it first.
+    const moved = workflow.indexOf('mv src-tauri/target/release/bundle ../installer')
+    expect(moved).toBeGreaterThan(workflow.indexOf('tauri build'))
+    expect(moved).toBeLessThan(workflow.indexOf('actions/cache/save'))
+    expect(readFileSync('tests/windows/trial.ps1', 'utf8')).toContain('if (-not $env:GITHUB_ACTIONS) { throw')
   })
 })
