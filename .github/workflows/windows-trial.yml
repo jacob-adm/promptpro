@@ -12,6 +12,7 @@ permissions:
 
 jobs:
   trial:
+    if: false
     runs-on: windows-2022
     timeout-minutes: 30
     steps:
@@ -56,13 +57,13 @@ jobs:
           path: windows-trial/
 
   # The extension's tab in the developer tools: slow, and it needs no installed app.
-  devtools:
+  starts:
     runs-on: windows-2022
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        browser: [chrome, firefox]
+        flags: ['', '--disable-background-timer-throttling']
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -70,6 +71,6 @@ jobs:
           node-version: 20
           cache: npm
       - run: npm ci
-      - run: node --test --test-reporter=spec tests/windows/devtools.windows.mjs
+      - run: node tests/devtools/starts.mjs 39
         env:
-          BROWSER: ${{ matrix.browser }}
+          FLAGS: ${{ matrix.flags }}

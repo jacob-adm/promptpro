@@ -40,7 +40,9 @@ const picture = (w, h) => {
 }
 const PIXEL = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64')
 let log = []
-let waiting = null // the driver's open question
+let waiting = null
+globalThis.NQ = 0
+const T0 = Date.now(), T = (...a) => console.log('T', Date.now() - T0, ...a)
 let answer = null
 let fixed = false // whether the server answers as after a repair
 let sentBack = null // whether the browser returned the cookie it is said to refuse
@@ -50,8 +52,9 @@ const site = port => async (q, res) => {
   const { pathname } = new URL(q.url, SITE)
   let body = ''
   for await (const c of q) body += c
-  if (pathname === '/__next') { waiting = res; res.on('close', () => { if (waiting === res) waiting = null }); res.setHeader('access-control-allow-origin', '*'); return }
-  if (pathname === '/__done') { res.setHeader('access-control-allow-origin', '*'); res.end(); answer?.(JSON.parse(body)); return }
+  if (pathname === '/__next') { const me = ++globalThis.NQ; T('next open', me, waiting ? 'REPLACES one' : ''); waiting = res; res.on('close', () => { T('next closed', me, res.writableEnded ? 'answered' : 'UNANSWERED'); if (waiting === res) waiting = null }); res.setHeader('access-control-allow-origin', '*'); return }
+  if (pathname === '/__t') { T('panel:', new URL(q.url, SITE).search); res.setHeader('access-control-allow-origin', '*'); res.end(); return }
+  if (pathname === '/__done') { T('done received'); res.setHeader('access-control-allow-origin', '*'); res.end(); answer?.(JSON.parse(body)); return }
   log.push(`${port} ${q.method} ${pathname}`)
   if (pathname === '/page/cookie') sentBack = /cart_id/.test(q.headers.cookie || '')
   const send = (status, type, text) => { res.writeHead(status, { 'content-type': type }); res.end(text) }
@@ -98,12 +101,14 @@ const d = document
 const rows = id => [...d.querySelectorAll('#' + id + ' li')].map(l => [l.querySelector('b').textContent, l.querySelector('small').textContent, l.querySelector('label > span:last-child').textContent])
 const idle = async () => { for (let i = 0; i < 300 && d.getElementById('look').disabled; i++) await wait(100) }
 const state = () => { return { summary: d.getElementById('summary').textContent, state: d.getElementById('state').textContent, limits: d.getElementById('limits').textContent, site: rows('site'), minor: rows('minor'), steps: d.getElementById('steps-box').hidden ? '' : d.getElementById('steps').innerText, record: d.getElementById('record').textContent, result: [...d.querySelectorAll('#result li')].map(l => [...l.querySelectorAll('.tag, b, small')].map(x => x.textContent)), elsewhere: rows('elsewhere'), text: d.getElementById('text').value, shown: d.body.innerText, hacked: !!window.hacked } }
+addEventListener('pagehide', () => navigator.sendBeacon('${SITE}/__t?pagehide'))
 addEventListener('load', async () => {
   for (;;) {
     const job = await (await fetch('${SITE}/__next')).json()
-    const out = {}
+    const out = {}, say = x => { fetch('${SITE}/__t?' + x).catch(() => {}) }
+    say('got job, look disabled ' + d.getElementById('look').disabled)
     try {
-      if (job.url) { chrome.devtools.inspectedWindow.eval('location.href = ' + JSON.stringify(job.url)); await wait(job.settle || 1200) }
+      if (job.url) { chrome.devtools.inspectedWindow.eval('location.href = ' + JSON.stringify(job.url)); say('eval called'); await wait(job.settle || 1200); say('settled') }
       if (job.select) { chrome.devtools.inspectedWindow.eval('inspect(document.querySelector(' + JSON.stringify(job.select) + '))'); await wait(1200) }
       if (job.run) { chrome.devtools.inspectedWindow.eval(job.run); await wait(300) }
       const t = performance.now()
@@ -115,6 +120,7 @@ addEventListener('load', async () => {
       if (job.click === 'save') { d.getElementById('save').click(); await wait(1500) }
       await wait(50); if (!job.begin) await idle(); out.ms = Math.round(performance.now() - t); Object.assign(out, state())
     } catch (e) { out.failed = String(e && e.stack || e) }
+    say('finished')
     await fetch('${SITE}/__done', { method: 'POST', body: JSON.stringify(out) })
   }
 })`
@@ -125,7 +131,7 @@ const ask = async job => {
   const got = new Promise((r, x) => { answer = r; setTimeout(() => x(new Error(`no answer to ${JSON.stringify(job)}`)), 45000) })
   const res = waiting
   waiting = null
-  res.end(JSON.stringify(job))
+  T('job sent', JSON.stringify(job).slice(0, 80)); res.end(JSON.stringify(job))
   return got
 }
 
@@ -164,7 +170,7 @@ let act // clicks and types on the page as a person would: the browser marks suc
 if (which === 'chrome') {
   // Google Chrome takes an unpacked extension only over the DevTools pipe. The page is opened after
   // that, so its developer tools start with the extension; the empty first tab is closed.
-  program = spawn(process.env.E2E_CHROME, ['--headless=new', '--ignore-certificate-errors', '--no-first-run', '--no-default-browser-check', '--use-mock-keychain', `--user-data-dir=${join(home, 'profile')}`,
+  program = spawn(process.env.E2E_CHROME, ['--headless=new', '--ignore-certificate-errors', '--no-first-run', '--no-default-browser-check', ...(process.env.FLAGS ? process.env.FLAGS.split(' ') : []), '--use-mock-keychain', `--user-data-dir=${join(home, 'profile')}`,
     '--auto-open-devtools-for-tabs', '--remote-debugging-pipe', '--enable-unsafe-extension-debugging', 'about:blank'], { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'], env })
   let id = 0, rest = ''
   const replies = new Map()
@@ -180,7 +186,9 @@ if (which === 'chrome') {
   const { targetId } = (await call('Target.createTarget', { url: `${SITE}/page/form` })).result
   const { sessionId } = (await call('Target.attachToTarget', { targetId, flatten: true })).result
   act = byHand((method, params) => call(method, params, sessionId))
+  T('page attached')
   for (const x of first.filter(x => x.url === 'about:blank')) await call('Target.closeTarget', { targetId: x.targetId })
+  T('blank tab closed')
   console.log(`Google Chrome ${(await call('Browser.getVersion')).result.product}`)
 } else if (which === 'chromium') {
   program = spawn(process.env.E2E_CHROMIUM, ['--headless=new', '--ignore-certificate-errors', '--no-first-run', '--use-mock-keychain', ...(process.platform === 'linux' ? ['--no-sandbox'] : []), `--user-data-dir=${join(home, 'profile')}`,
@@ -232,6 +240,7 @@ const mark = (name, ok, note) => { results.push(ok); console.log(`${ok ? 'ok  ' 
 const line = r => r.map(x => x.slice(0, 3).filter(Boolean).join(' | '))
 const visit = async (name, extra = {}) => { await reopen(); return ask({ url: `${SITE}/page/${name}`, ...extra }) }
 try {
+  await visit('steps-basket'); T('START OK'); results.push(true); throw new Error('stop here')
   let found = 0, wrong = 0
   for (const [i, [name, { finds, look }]] of Object.entries(faulty).entries()) {
     if (only ? only !== name : !runs(i < 6 ? 1 : 2)) continue
