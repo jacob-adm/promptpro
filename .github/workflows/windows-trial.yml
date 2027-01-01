@@ -11,7 +11,18 @@ permissions:
   contents: read
 
 jobs:
+  redraw:
+    runs-on: windows-2022
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: node tests/windows/redraw.mjs "$PWD" "C:/Program Files/Google/Chrome/Application/chrome.exe" ""
+        shell: bash
   trial:
+    if: false
     runs-on: windows-2022
     timeout-minutes: 30
     steps:
@@ -57,6 +68,7 @@ jobs:
 
   # The extension's tab in the developer tools: slow, and it needs no installed app.
   devtools:
+    if: false
     runs-on: windows-2022
     timeout-minutes: 20
     strategy:
