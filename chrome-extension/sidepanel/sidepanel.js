@@ -428,7 +428,9 @@
 
   // Load prompts
   async function loadPrompts() {
-    showPrompts(await askForPrompts());
+    const resp = await askForPrompts();
+    if (pressed) await pressed;
+    showPrompts(resp);
   }
 
   /** Looks for prompts saved elsewhere, while the person may already be using the panel. */

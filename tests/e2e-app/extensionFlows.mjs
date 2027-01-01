@@ -378,7 +378,9 @@ export async function withoutTheApp(open, url) {
     // Insert into a page, resolved without the helper.
     const page = await browser.openTab(url)
     await focusBox(page)
-    await ui.clickWithin(cardWith(edited), '.btn-inject')
+    // The list loads again after a star while the button is held down: the click counts.
+    await ui.value(`(star => addEventListener('pointerdown', () => setTimeout(() => { star.click(); star.click() }, 200), { once: true }))(${cardWith(edited)}.querySelector('.star-btn'))`)
+    await ui.clickWithin(cardWith(edited), '.btn-inject', 1500)
     await boxHolds(page, edited)
 
     // Grab reads the browser's clipboard, and still never keeps a secret.
