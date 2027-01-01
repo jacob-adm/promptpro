@@ -557,21 +557,27 @@ export async function panelFollowsSaves(browser, url, seed) {
     await ui.enter()
     await ui.until(`!!${cardWith(fromTerminal)}`, "the terminal's prompt in the side panel, without pressing refresh")
 
-    // A star counts as an edit in the library, which lists the last edited first: the card goes to its place at once, so
-    // the next look for changes moves nothing. The command bar lists the prompts in the order of the cards.
-    const cards = () => ui.value(`[...document.querySelectorAll('.prompt-card')].map(c => c.dataset.id)`)
+    // A star counts as an edit in the library, which lists the last edited first: the card goes to its place at once
+    // and not in a second move. So every order the list takes with the new star in it is the same one.
     const starred = async (text, on) => {
       await sleep(1100) // the library's time of an edit counts whole seconds
       await ui.clickWithin(cardWith(text), '.star-btn')
       await ui.until(`${cardWith(text)}?.classList.contains('is-favorite') === ${on}`, 'the star')
     }
     await starred(fromTerminal, true)
+    await ui.value(`{ window.orders = []; window.watchOrder = new MutationObserver(() => { if (${cardWith(picked)}?.classList.contains('is-favorite')) orders.push([...document.querySelectorAll('.prompt-card')].map(c => c.dataset.id).join()) }); watchOrder.observe(document.querySelector('#prompts-list'), { childList: true }) }`)
     await starred(picked, true)
-    const placed = await cards()
     await ui.leave()
     await ui.enter()
     await sleep(700)
-    assert.deepEqual(await cards(), placed, 'the cards moved when the pointer came back after a star')
+    const orders = await ui.value('watchOrder.disconnect(), [...new Set(orders)].length')
+    assert.equal(orders, 1, 'the cards moved again after the star')
+    // The command bar lists favourites first too, before a prompt edited later.
+    await sleep(1100)
+    const later = `Edited after the favourites ${Date.now()}`
+    await seed(browser, later)
+    await ui.click('#btn-sync')
+    await ui.until(`!!${cardWith(later)}`, 'the prompt saved last')
     await ui.click('#btn-omnibar')
     const top = await ui.value(`[...document.querySelectorAll('.omnibar-item')].filter(r => !r.querySelector('.chord-num')).slice(0, 2).map(r => r.innerText)`)
     assert.ok(top[0].includes(picked) && top[1].includes(fromTerminal), `the favourites are not first in the command bar: ${JSON.stringify(top)}`)
