@@ -407,7 +407,7 @@
   let pressed = null;
   let release = () => {};
   document.addEventListener('pointerdown', () => { release(); pressed = new Promise(done => { release = done; }); }, true);
-  for (const end of ['pointerup', 'pointercancel']) {
+  for (const end of ['pointerup', 'pointercancel', 'contextmenu']) { // after a right click the release may never come
     window.addEventListener(end, () => setTimeout(() => { release(); pressed = null; }), true); // the click comes first
   }
 
@@ -429,7 +429,7 @@
   // Load prompts
   async function loadPrompts() {
     const resp = await askForPrompts();
-    if (pressed) await pressed;
+    while (pressed) await pressed;
     showPrompts(resp);
   }
 
@@ -438,7 +438,7 @@
     const state = () => JSON.stringify([prompts, currentCategory, searchQuery]);
     const before = state();
     const resp = await askForPrompts();
-    if (pressed) await pressed;
+    while (pressed) await pressed;
     if (state() !== before) return lookForChanges(); // changed here meanwhile: this answer is older
     if (resp?.success && JSON.stringify(resp.prompts || []) !== JSON.stringify(prompts)) showPrompts(resp);
   }

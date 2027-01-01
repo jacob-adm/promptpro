@@ -378,6 +378,16 @@ export async function withoutTheApp(open, url) {
     // Insert into a page, resolved without the helper.
     const page = await browser.openTab(url)
     await focusBox(page)
+    // A right click opens the browser's menu, and the page may never hear of the release: the list still loads.
+    const star = `${cardWith(edited)}.querySelector('.star-btn').click()`
+    const press = `document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))`
+    await ui.value(`${press}, document.body.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true })), ${star}`)
+    await ui.until(`!${cardWith(edited)}.classList.contains('is-favorite')`, 'the list after a right click')
+    await ui.value(star)
+    await ui.until(`${cardWith(edited)}.classList.contains('is-favorite')`, 'the star again')
+    // A list that waited for a lost release waits for the next press too.
+    await ui.value(`${press}, ${star}, ${star}`)
+    await sleep(300)
     // The list loads again after a star while the button is held down: the click counts.
     await ui.value(`(star => addEventListener('pointerdown', () => setTimeout(() => { star.click(); star.click() }, 200), { once: true }))(${cardWith(edited)}.querySelector('.star-btn'))`)
     await ui.clickWithin(cardWith(edited), '.btn-inject', 1500)
