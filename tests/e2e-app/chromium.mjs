@@ -135,10 +135,10 @@ export async function openExtension(profile, { port = 9333, args = ['--no-sandbo
   }
   assert.ok(panel, 'Chromium did not load the PromptPro extension')
   const evaluate = panel.evaluate
-  // The new tab starts on about:blank; wait for the side panel page and its extension APIs.
+  // The new tab starts on about:blank; wait for the whole side panel page and its extension APIs.
   let ready = false
   for (let i = 0; i < 40 && !ready; i++) {
-    ready = (await evaluate(`location.href.startsWith('chrome-extension://') && !!globalThis.chrome?.runtime?.sendMessage`)).result?.result?.value === true
+    ready = (await evaluate(`location.href.startsWith('chrome-extension://') && document.readyState === 'complete' && !!globalThis.chrome?.runtime?.sendMessage`)).result?.result?.value === true
     if (!ready) await sleep(250)
   }
   assert.ok(ready, `the side panel page did not load at ${page}`)

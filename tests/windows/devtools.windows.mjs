@@ -16,7 +16,8 @@ const PROGRAMS = {
 test(`${BROWSER}: the PromptPro tab in the developer tools names the causes and keeps secrets out`, async () => {
   assert.ok(PROGRAMS, 'BROWSER must be chrome or firefox')
   for (const [name, program] of Object.entries(PROGRAMS)) assert.ok(program && existsSync(program), `${name}: ${program}`)
-  const all = await parts(BROWSER, PROGRAMS, 4)
+  // Two at a time: with four, the machine is so busy that a page really stops for a moment, which the tab then reports.
+  const all = await parts(BROWSER, PROGRAMS, 2)
   assert.equal(all.length, 13)
   for (const { code, out } of all) assert.equal(code, 0, out)
 })

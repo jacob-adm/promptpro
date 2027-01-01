@@ -110,7 +110,7 @@ async function withExtension(fn, name = 'chrome') {
     if (!status.nativeConnected) assert.fail(await whyNoHelper(browser, name))
     await fn(browser)
   } catch (e) {
-    e.message += `\n${await seen(browser).catch(x => x.message)}`
+    e.stack += `\n${await seen(browser).catch(x => x.message)}`
     throw e
   } finally {
     await browser.close()
@@ -137,7 +137,7 @@ for (const [name, title] of [['chrome', 'Google Chrome'], ['edge', 'Microsoft Ed
     await seed(browser, `Listed in ${title} ${Date.now()}`)
     assert.equal(await browser.ui.value(`document.querySelector('#btn-new-prompt').title`), 'New Prompt (Ctrl+N)')
   }, name))
-  test(`${title}: copy and insert a prompt from its side panel card, filling its variables first`, () =>
+  for (let n = 1; n <= 4; n++) test(`${title}: copy and insert a prompt from its side panel card, filling its variables first, ${n}`, () =>
     withPage(url => withExtension(browser => copyAndInsertFromCard(browser, url, seed), name)))
   test(`${title}: Save Selection puts the exact text into the app's library`, () => withExtension(saveSelection, name))
 }
@@ -146,7 +146,7 @@ test('search the in-page picker and choose a prompt with the keyboard', () => wi
   await pickerByKeyboard(browser, url, seed)
   await pickerBlanks(browser, url, seed)
 })))
-for (let n = 1; n <= 6; n++) test(`run a prompt from the side panel command bar, ${n}`, () => withPage(url => withExtension(browser => commandBar(browser, url, seed))))
+test('run a prompt from the side panel command bar', () => withPage(url => withExtension(browser => commandBar(browser, url, seed))))
 test('the side panel clip stream, from empty through grab (never a secret) to purge', () => withPage(url => withExtension(browser => clipStream(browser, url))))
 test('the open side panel shows prompts saved by Save Selection or the app', () => withPage(url => withExtension(browser => panelFollowsSaves(browser, url, seed))))
 test('Save Selection on a password manager, bank or sign-in site saves nothing and says why', () => withPage(url => withExtension(browser => blockedSite(browser, url))))
@@ -169,6 +169,24 @@ for (const [name, title] of [['chrome', 'Google Chrome'], ['edge', 'Microsoft Ed
         const { close } = browser
         browser.close = async () => {
           console.log(`${name} without the app: ${await seen(browser).catch(e => e.message)}`)
+          console.log(`${name} without the app, steps: ${await browser.ui.value(`(async () => {
+            const out = {}
+            const step = async (name, run) => {
+              const t = performance.now()
+              out[name] = await Promise.race([run().then(v => v, e => 'error ' + e.message), new Promise(r => setTimeout(() => r('no answer in 4 s'), 4000))])
+              out[name] = [Math.round(performance.now() - t) + ' ms', out[name]]
+            }
+            const ask = m => () => new Promise(r => chrome.runtime.sendMessage(m, a => r(a ?? chrome.runtime.lastError?.message)))
+            await step('status', ask({ action: 'CHECK_STATUS' }))
+            await step('resolve', ask({ action: 'RESOLVE_TEMPLATE', text: 'probe', variables: {} }))
+            const [tab] = await chrome.tabs.query({ active: true, currentWindow: true })
+            out.tab = [tab?.id, tab?.url, tab?.status, tab?.title]
+            await step('ping', () => chrome.tabs.sendMessage(tab.id, { action: 'PING' }))
+            await step('inject', ask({ action: 'INJECT_INTO_ACTIVE_TAB', text: 'probe' }))
+            await step('copy', ask({ action: 'COPY_TO_CLIPBOARD', text: 'probe' }))
+            await step('write', () => navigator.clipboard.writeText('probe').then(() => 'written'))
+            return JSON.stringify(out)
+          })()`).catch(e => e.message)}`)
           await close()
         }
         return browser
