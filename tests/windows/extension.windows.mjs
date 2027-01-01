@@ -20,6 +20,7 @@ const find = path => PROGRAMS.map(p => join(p ?? '', path)).find(existsSync)
 const BROWSERS = {
   chrome: { exe: find('Google/Chrome/Application/chrome.exe'), key: 'HKCU\\Software\\Google\\Chrome\\NativeMessagingHosts\\com.promptpro.host' },
   edge: { exe: find('Microsoft/Edge/Application/msedge.exe'), key: 'HKCU\\Software\\Microsoft\\Edge\\NativeMessagingHosts\\com.promptpro.host' },
+  chromium: { key: 'HKCU\\Software\\Chromium\\NativeMessagingHosts\\com.promptpro.host' },
 }
 let app
 
@@ -159,7 +160,7 @@ test('a prompt with hidden characters asks before the picker inserts it, and Alw
 for (const [name, title] of [['chrome', 'Google Chrome'], ['edge', 'Microsoft Edge']]) {
   test(`${title}: without the desktop app the extension works from its own storage`, async () => {
     const { exe } = BROWSERS[name]
-    // Edge also reads Chrome's entry, so both go.
+    // Edge also reads the entries for Chrome and Chromium, so all of them go.
     const entries = Object.keys(BROWSERS).map(b => [BROWSERS[b].key, manifestOf(b)])
     const profile = mkdtempSync(join(tmpdir(), 'ppn-'))
     // As on a computer where PromptPro was never installed: the browser finds no helper.

@@ -207,6 +207,10 @@ export async function openExtension(profile, { port = 9333, args = ['--no-sandbo
           const el = [...document.querySelectorAll(${JSON.stringify(css)})].find(e => e.offsetParent !== null
             && (${JSON.stringify(text ?? null)} === null || e.textContent.includes(${JSON.stringify(text ?? '')})))
           if (!el) return null
+          // A tab that is not in front barely runs its animations, so an opening dialog could stand still twice and then move.
+          for (const a of document.getAnimations()) {
+            if (a.effect?.target?.contains(el) && a.effect.getComputedTiming().endTime !== Infinity) a.finish()
+          }
           el.scrollIntoView({ block: 'center' })
           const r = el.getBoundingClientRect()
           const x = r.x + r.width / 2, y = r.y + r.height / 2
