@@ -120,7 +120,7 @@ describe('what the docs say about Windows', () => {
   it('the trial on a Windows machine is named, runs only on its own branch, keeps no installer and is not called a release test', () => {
     const workflow = readFileSync('.github/workflows/windows-trial.yml', 'utf8')
     expect(checklist).toContain('`.github/workflows/windows-trial.yml`')
-    expect(checklist).toMatch(/no release test: Windows 10 and 11, the browser extension and pictures have not been tried/)
+    expect(checklist).toMatch(/no release test: Windows 10 and 11 and pictures have not been tried/)
     expect(workflow).toMatch(/on:\n {2}push:\n {4}branches: \[windows-trial\]\n\npermissions:\n {2}contents: read\n/)
     expect(workflow.match(/^ +path: (?!\|).*$/gm)).toEqual(['          path: windows-trial/'])
     // The build folder is cached, so the installer has to leave it first.

@@ -1355,8 +1355,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           sendResponse(await inTurn(async () => {
             const { prompts = [] } = await chrome.storage.local.get(['prompts']);
             const is_favorite = !prompts.find(p => p.id === message.id)?.is_favorite;
-            return changePrompt({ type: 'toggle_favorite', id: message.id, is_favorite }, kept =>
+            const done = await changePrompt({ type: 'toggle_favorite', id: message.id, is_favorite }, kept =>
               kept.map(p => (p.id === message.id ? { ...p, is_favorite } : p)));
+            return { ...done, is_favorite };
           }));
           break;
         }

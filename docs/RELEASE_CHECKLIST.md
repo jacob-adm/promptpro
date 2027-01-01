@@ -17,7 +17,7 @@ Build the macOS files with `ci/macos/release.sh <out-dir> . <commit>` on a Mac t
 
 The Windows gate compiles the app and the extension helper for Windows in Docker and runs the Rust tests of that build under Wine. Wine is not Windows, and the gate never starts the app.
 
-The app itself runs in a trial on GitHub's Windows Server 2022: `.github/workflows/windows-trial.yml` builds an unsigned installer, installs it, and inserts a prompt into Notepad, Edge and a terminal through the Command Deck. It runs when the branch `windows-trial` is pushed, and keeps screenshots and a result list but not the installer. It is no release test: Windows 10 and 11, the browser extension and pictures have not been tried. Ship no Windows files, and say so in the release notes.
+The app itself runs in a trial on GitHub's Windows Server 2022: `.github/workflows/windows-trial.yml` builds an unsigned installer, installs it, and inserts a prompt into Notepad, Edge and a terminal through the Command Deck. Then it runs the browser extension's workflows with the installed app in Chrome, Edge and Firefox, and without the app in Chrome and Edge. It runs when the branch `windows-trial` is pushed, and keeps screenshots and a result list but not the installer. It is no release test: Windows 10 and 11 and pictures have not been tried. Ship no Windows files, and say so in the release notes.
 
 ## 2. By hand on macOS
 

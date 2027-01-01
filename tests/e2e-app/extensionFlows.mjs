@@ -370,6 +370,10 @@ export async function withoutTheApp(open, url) {
     await ui.click('#btn-sync')
     await ui.until(`document.querySelector('#toast-container').innerText.includes('Synchronized')`, 'the message of Sync')
     assert.equal(await ui.value(place), starred, 'the starred card moved when the list was loaded again')
+    // Two quick clicks undo each other, and the card shows what is stored.
+    await ui.value(`(star => { star.click(); star.click() })(${cardWith(edited)}.querySelector('.star-btn'))`)
+    await sleep(500)
+    assert.deepEqual([(await localList()).find(p => p.text === edited).is_favorite, await ui.value(`${cardWith(edited)}.classList.contains('is-favorite')`)], [true, true], 'the stored star and the one shown after two quick clicks')
 
     // Insert into a page, resolved without the helper.
     const page = await browser.openTab(url)

@@ -1401,13 +1401,12 @@
 
   // Toggle Favorite
   async function toggleFavorite(id) {
-    const wanted = !prompts.find(x => x.id === id)?.is_favorite;
     try {
       const resp = await sendMessageAsync({ action: 'TOGGLE_FAVORITE', id });
       if (!resp?.success) throw new Error(resp?.error);
       // Set, not flipped: the list may have been loaded again meanwhile, with the star already changed.
       const p = prompts.find(x => x.id === id);
-      if (p) p.is_favorite = wanted;
+      if (p) p.is_favorite = resp.is_favorite;
       renderCategories();
       renderPrompts();
     } catch {
