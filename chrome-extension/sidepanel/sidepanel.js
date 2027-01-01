@@ -663,11 +663,15 @@
     });
   }
 
+  /** A copy in the order shown: prompts for this site first, then favourites. `prompts` keeps the library's order, or every look for changes finds one. */
+  const inOrder = list => [...list].sort((a, b) =>
+    matchesActiveDomain(b) - matchesActiveDomain(a) || !!b.is_favorite - !!a.is_favorite);
+
   // Render Prompts List
   function renderPrompts() {
     promptsList.innerHTML = '';
 
-    let filtered = [...prompts]; // sorted below: `prompts` keeps the library's order, or every look for changes finds one
+    let filtered = inOrder(prompts);
     if (currentCategory === 'Favorites') {
       filtered = filtered.filter(p => p.is_favorite);
     } else if (currentCategory !== 'All') {
@@ -681,15 +685,6 @@
         (p.category && p.category.toLowerCase().includes(q))
       );
     }
-
-    // Sort: domain-matched prompts float to the top, then favorites
-    filtered.sort((a, b) => {
-      const aMatch = matchesActiveDomain(a) ? 1 : 0;
-      const bMatch = matchesActiveDomain(b) ? 1 : 0;
-      if (aMatch !== bMatch) return bMatch - aMatch;
-      if (a.is_favorite !== b.is_favorite) return a.is_favorite ? -1 : 1;
-      return 0;
-    });
 
     if (promptsBadge) promptsBadge.textContent = prompts.length;
     footerCount.textContent = `${filtered.length} ${filtered.length === 1 ? 'prompt' : 'prompts'}`;
@@ -1407,8 +1402,7 @@
       // Set, not flipped: the list may have been loaded again meanwhile, with the star already changed.
       const p = prompts.find(x => x.id === id);
       if (p) p.is_favorite = resp.is_favorite;
-      renderCategories();
-      renderPrompts();
+      await loadPrompts(); // the app counts a star as an edit, which changes the order
     } catch {
       showToast('Failed to change the favourite', 'error');
     }
@@ -1892,7 +1886,7 @@
     });
 
     // 2. Prompts
-    prompts.forEach(p => {
+    inOrder(prompts).forEach(p => {
       if (!q || p.text.toLowerCase().includes(q) || (p.category && p.category.toLowerCase().includes(q))) {
         omnibarItems.push({
           type: 'prompt',

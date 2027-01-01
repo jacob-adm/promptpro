@@ -555,6 +555,28 @@ export async function panelFollowsSaves(browser, url, seed) {
     await ui.enter()
     await ui.until(`!!${cardWith(fromTerminal)}`, "the terminal's prompt in the side panel, without pressing refresh")
 
+    // A star counts as an edit in the library, which lists the last edited first: the card goes to its place at once, so
+    // the next look for changes moves nothing. The command bar lists the prompts in the order of the cards.
+    const cards = () => ui.value(`[...document.querySelectorAll('.prompt-card')].map(c => c.dataset.id)`)
+    const starred = async (text, on) => {
+      await sleep(1100) // the library's time of an edit counts whole seconds
+      await ui.clickWithin(cardWith(text), '.star-btn')
+      await ui.until(`${cardWith(text)}?.classList.contains('is-favorite') === ${on}`, 'the star')
+    }
+    await starred(fromTerminal, true)
+    await starred(picked, true)
+    const placed = await cards()
+    await ui.leave()
+    await ui.enter()
+    await sleep(700)
+    assert.deepEqual(await cards(), placed, 'the cards moved when the pointer came back after a star')
+    await ui.click('#btn-omnibar')
+    const top = await ui.value(`[...document.querySelectorAll('.omnibar-item')].filter(r => !r.querySelector('.chord-num')).slice(0, 2).map(r => r.innerText)`)
+    assert.ok(top[0].includes(picked) && top[1].includes(fromTerminal), `the favourites are not first in the command bar: ${JSON.stringify(top)}`)
+    await ui.click('#omnibar-esc-btn')
+    await starred(fromTerminal, false)
+    await starred(picked, false)
+
     // A category or a search narrows what is shown, not what the panel knows: the list reloads with each save.
     const total = await ui.value(`+document.getElementById('count-all').textContent`)
     const pick = name => ui.value(`document.querySelector('.cat-pill[data-category="${name}"]').click()`)
