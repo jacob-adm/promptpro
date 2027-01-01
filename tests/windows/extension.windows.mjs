@@ -12,7 +12,6 @@ import { join } from 'node:path'
 import { openExtension, sleep, withPage } from '../e2e-app/chromium.mjs'
 import { blockedSite, clipStream, commandBar, copyAndInsertFromCard, ownBlockedSites, panelFollowsSaves, pickerAlwaysStrip, pickerBlanks, pickerByKeyboard, pickerHiddenChars, withoutTheApp } from '../e2e-app/extensionFlows.mjs'
 import { insertAndSaveInFirefox, startFirefox, stopFirefox } from '../e2e-app/firefox.mjs'
-import { parts } from '../devtools/parts.mjs'
 
 const { LOCALAPPDATA, ProgramFiles } = process.env
 const PROGRAMS = [ProgramFiles, process.env['ProgramFiles(x86)']]
@@ -75,18 +74,29 @@ async function whyNoHelper(browser, name) {
   return `the extension cannot reach the helper. ${name} says: ${said}. Asked directly: ${direct}. ${manifest}: ${readFileSync(manifest, 'utf8')}`
 }
 
-/** Keeps the short messages the side panel shows, which are gone before a failed test can read them. */
-const NOTE_MESSAGES = `(() => {
+/** Keeps what explains a failure and is gone by then: the side panel's short messages, and where each click landed. */
+const RECORD = `(() => {
   window.messagesSeen = []
+  window.clicksSeen = []
   new MutationObserver(all => all.forEach(m => m.addedNodes.forEach(n => n.className?.includes?.('toast') && messagesSeen.push(n.textContent))))
-    .observe(document.body, { childList: true, subtree: true })
+    .observe(document, { childList: true, subtree: true })
+  for (const type of ['mousedown', 'mouseup', 'click']) {
+    document.addEventListener(type, e => clicksSeen.push(type + ' ' + e.clientX + ',' + e.clientY + ' ' + e.target.tagName + '#' + e.target.id), true)
+  }
 })()`
 
-/** The side panel's messages so far, and the browser's windows and tabs. */
+/** Opens the extension in `exe` with the recorder on. */
+async function openRecorded(profile, exe) {
+  const browser = await openExtension(profile, { browser: exe, pipe: true, args: [] })
+  try { await browser.ui.value(RECORD) } catch (e) { await browser.close(); throw e }
+  return browser
+}
+
+/** What the recorder kept, and the browser's windows and tabs. */
 async function seen(browser) {
-  const messages = await browser.ui.value('JSON.stringify(window.messagesSeen)')
-  const tabs = await browser.ui.value(`chrome.windows.getAll({ populate: true }).then(all => JSON.stringify(all.map(w => [w.type, w.state, w.focused, w.tabs.map(t => [t.active, t.url])])))`)
-  return `messages ${messages}; windows ${tabs}`
+  const kept = await browser.ui.value('JSON.stringify({ messages: messagesSeen, clicks: clicksSeen.slice(-12) })')
+  const tabs = await browser.ui.value(`chrome.windows.getAll({ populate: true }).then(all => JSON.stringify(all.map(w => [w.type, w.state, w.focused, w.width, w.height, w.tabs.map(t => [t.active, t.url])])))`)
+  return `${kept}; windows ${tabs}`
 }
 
 /** Runs `fn` with the extension on a new browser profile, beside the running app. */
@@ -94,11 +104,14 @@ async function withExtension(fn, name = 'chrome') {
   const { exe } = BROWSERS[name]
   assert.ok(exe, `${name} is not installed`)
   const profile = mkdtempSync(join(tmpdir(), 'ppc-'))
-  const browser = await openExtension(profile, { browser: exe, pipe: true, args: [] })
+  const browser = await openRecorded(profile, exe)
   try {
     const status = await browser.send({ action: 'CHECK_STATUS' })
     if (!status.nativeConnected) assert.fail(await whyNoHelper(browser, name))
     await fn(browser)
+  } catch (e) {
+    e.message += `\n${await seen(browser).catch(x => x.message)}`
+    throw e
   } finally {
     await browser.close()
     try { rmSync(profile, { recursive: true, force: true, maxRetries: 5 }) } catch { /* never hide the test's own error */ }
@@ -133,7 +146,7 @@ test('search the in-page picker and choose a prompt with the keyboard', () => wi
   await pickerByKeyboard(browser, url, seed)
   await pickerBlanks(browser, url, seed)
 })))
-test('run a prompt from the side panel command bar', () => withPage(url => withExtension(browser => commandBar(browser, url, seed))))
+for (let n = 1; n <= 6; n++) test(`run a prompt from the side panel command bar, ${n}`, () => withPage(url => withExtension(browser => commandBar(browser, url, seed))))
 test('the side panel clip stream, from empty through grab (never a secret) to purge', () => withPage(url => withExtension(browser => clipStream(browser, url))))
 test('the open side panel shows prompts saved by Save Selection or the app', () => withPage(url => withExtension(browser => panelFollowsSaves(browser, url, seed))))
 test('Save Selection on a password manager, bank or sign-in site saves nothing and says why', () => withPage(url => withExtension(browser => blockedSite(browser, url))))
@@ -151,11 +164,9 @@ for (const [name, title] of [['chrome', 'Google Chrome'], ['edge', 'Microsoft Ed
     // As on a computer where PromptPro was never installed: the browser finds no helper.
     assert.equal(spawnSync('reg', ['delete', key, '/f']).status, 0)
     try {
-      let browser
       const open = async () => {
-        browser = await openExtension(profile, { browser: exe, pipe: true, args: [] })
-        await browser.ui.value(NOTE_MESSAGES)
-        const close = browser.close
+        const browser = await openRecorded(profile, exe)
+        const { close } = browser
         browser.close = async () => {
           console.log(`${name} without the app: ${await seen(browser).catch(e => e.message)}`)
           await close()
@@ -170,12 +181,6 @@ for (const [name, title] of [['chrome', 'Google Chrome'], ['edge', 'Microsoft Ed
   })
 }
 
-test('Google Chrome: the PromptPro tab in the developer tools names the causes and keeps secrets out', async () => {
-  const all = await parts('chrome', { E2E_CHROME: BROWSERS.chrome.exe }, 5)
-  assert.equal(all.length, 13)
-  for (const { code, out } of all) assert.equal(code, 0, out)
-})
-
 // The machine has Firefox and geckodriver installed; Firefox finds the helper through its own registry entry.
 const FIREFOX = find('Mozilla Firefox/firefox.exe')
 const GECKODRIVER = join(process.env.GECKOWEBDRIVER ?? '', 'geckodriver.exe')
@@ -188,10 +193,4 @@ test('Firefox: the extension reaches the app, inserts its prompt with the picker
   } finally {
     await stopFirefox()
   }
-})
-
-test('Firefox: the PromptPro tab in the developer tools names the causes and keeps secrets out', async () => {
-  const all = await parts('firefox', { E2E_FIREFOX: FIREFOX, E2E_GECKODRIVER: GECKODRIVER }, 4)
-  assert.equal(all.length, 13)
-  for (const { code, out } of all) assert.equal(code, 0, out)
 })

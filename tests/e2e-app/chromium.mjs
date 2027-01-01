@@ -13,7 +13,8 @@ const windows = process.platform === 'win32'
 const powershell = (script, input) => spawnSync('powershell.exe', ['-NoProfile', '-Command', script], { encoding: 'utf8', input }).stdout
 
 export function readClipboard() {
-  if (windows) return powershell('[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); [Console]::Out.Write((Get-Clipboard -Raw))')
+  // Windows keeps line ends as CR LF on the clipboard, whatever a program wrote.
+  if (windows) return powershell('[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); [Console]::Out.Write((Get-Clipboard -Raw))').replace(/\r\n/g, '\n')
   return mac ? spawnSync('pbpaste', { encoding: 'utf8' }).stdout
     : spawnSync('xclip', ['-o', '-selection', 'clipboard'], { encoding: 'utf8' }).stdout
 }
