@@ -137,7 +137,7 @@ for (const [name, title] of [['chrome', 'Google Chrome'], ['edge', 'Microsoft Ed
     await seed(browser, `Listed in ${title} ${Date.now()}`)
     assert.equal(await browser.ui.value(`document.querySelector('#btn-new-prompt').title`), 'New Prompt (Ctrl+N)')
   }, name))
-  for (let n = 1; n <= 4; n++) test(`${title}: copy and insert a prompt from its side panel card, filling its variables first, ${n}`, () =>
+  test(`${title}: copy and insert a prompt from its side panel card, filling its variables first`, () =>
     withPage(url => withExtension(browser => copyAndInsertFromCard(browser, url, seed), name)))
   test(`${title}: Save Selection puts the exact text into the app's library`, () => withExtension(saveSelection, name))
 }
@@ -158,42 +158,25 @@ test('a prompt with hidden characters asks before the picker inserts it, and Alw
 
 for (const [name, title] of [['chrome', 'Google Chrome'], ['edge', 'Microsoft Edge']]) {
   test(`${title}: without the desktop app the extension works from its own storage`, async () => {
-    const { exe, key } = BROWSERS[name]
-    const manifest = manifestOf(name)
+    const { exe } = BROWSERS[name]
+    // Edge also reads Chrome's entry, so both go.
+    const entries = Object.keys(BROWSERS).map(b => [BROWSERS[b].key, manifestOf(b)])
     const profile = mkdtempSync(join(tmpdir(), 'ppn-'))
     // As on a computer where PromptPro was never installed: the browser finds no helper.
-    assert.equal(spawnSync('reg', ['delete', key, '/f']).status, 0)
     try {
+      for (const [key] of entries) assert.equal(spawnSync('reg', ['delete', key, '/f']).status, 0)
       const open = async () => {
         const browser = await openRecorded(profile, exe)
         const { close } = browser
         browser.close = async () => {
           console.log(`${name} without the app: ${await seen(browser).catch(e => e.message)}`)
-          console.log(`${name} without the app, steps: ${await browser.ui.value(`(async () => {
-            const out = {}
-            const step = async (name, run) => {
-              const t = performance.now()
-              out[name] = await Promise.race([run().then(v => v, e => 'error ' + e.message), new Promise(r => setTimeout(() => r('no answer in 4 s'), 4000))])
-              out[name] = [Math.round(performance.now() - t) + ' ms', out[name]]
-            }
-            const ask = m => () => new Promise(r => chrome.runtime.sendMessage(m, a => r(a ?? chrome.runtime.lastError?.message)))
-            await step('status', ask({ action: 'CHECK_STATUS' }))
-            await step('resolve', ask({ action: 'RESOLVE_TEMPLATE', text: 'probe', variables: {} }))
-            const [tab] = await chrome.tabs.query({ active: true, currentWindow: true })
-            out.tab = [tab?.id, tab?.url, tab?.status, tab?.title]
-            await step('ping', () => chrome.tabs.sendMessage(tab.id, { action: 'PING' }))
-            await step('inject', ask({ action: 'INJECT_INTO_ACTIVE_TAB', text: 'probe' }))
-            await step('copy', ask({ action: 'COPY_TO_CLIPBOARD', text: 'probe' }))
-            await step('write', () => navigator.clipboard.writeText('probe').then(() => 'written'))
-            return JSON.stringify(out)
-          })()`).catch(e => e.message)}`)
           await close()
         }
         return browser
       }
       await withPage(url => withoutTheApp(open, url))
     } finally {
-      spawnSync('reg', ['add', key, '/ve', '/t', 'REG_SZ', '/d', manifest, '/f'])
+      for (const [key, manifest] of entries) spawnSync('reg', ['add', key, '/ve', '/t', 'REG_SZ', '/d', manifest, '/f'])
       try { rmSync(profile, { recursive: true, force: true, maxRetries: 5 }) } catch { /* never hide the test's own error */ }
     }
   })

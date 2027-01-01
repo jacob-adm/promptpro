@@ -9,9 +9,10 @@ export async function copyAndInsertFromCard(browser, url, seed) {
   const ui = browser.ui
   const plain = `Plain prompt ${Date.now()}`
   const filled = `Dear {{name}}, from the card ${Date.now()}`
+  const form = filled.slice(filled.indexOf('from')) // this run's card: the library may hold one of an earlier run
   await seed(browser, plain, filled)
   await ui.click('#btn-sync')
-  await ui.until(`!!${cardWith(plain)} && !!${cardWith('from the card')}`, 'the seeded cards')
+  await ui.until(`!!${cardWith(plain)} && !!${cardWith(form)}`, 'the seeded cards')
   const page = await browser.openTab(url)
   await focusBox(page)
 
@@ -19,7 +20,7 @@ export async function copyAndInsertFromCard(browser, url, seed) {
   await boxHolds(page, plain)
 
   await focusBox(page)
-  await ui.clickWithin(cardWith('from the card'), '.btn-inject')
+  await ui.clickWithin(cardWith(form), '.btn-inject')
   await ui.until(`getComputedStyle(document.querySelector('#variable-modal')).display !== 'none'`, 'the variables form')
   await ui.type('.var-field', 'Ada')
   await ui.click('#var-modal-inject')
@@ -27,7 +28,7 @@ export async function copyAndInsertFromCard(browser, url, seed) {
 
   await ui.clickWithin(cardWith(plain), '.btn-copy-card')
   await clipboardHolds(plain)
-  await ui.clickWithin(cardWith('from the card'), '.btn-copy-card')
+  await ui.clickWithin(cardWith(form), '.btn-copy-card')
   await ui.until(`getComputedStyle(document.querySelector('#variable-modal')).display !== 'none'`, 'the variables form for Copy')
   await ui.type('.var-field', 'Bo')
   await ui.key('Enter') // Enter in the field does what the form's main button does: Copy here
@@ -37,9 +38,9 @@ export async function copyAndInsertFromCard(browser, url, seed) {
   const asks = `Tests for {{part}} in {{language:Python|Go}}, card ${Date.now()}`
   await seed(browser, asks)
   await ui.click('#btn-sync')
-  await ui.until(`!!${cardWith('Tests for')}`, 'the card with a choice')
+  await ui.until(`!!${cardWith(asks)}`, 'the card with a choice')
   await focusBox(page)
-  await ui.clickWithin(cardWith('Tests for'), '.btn-inject')
+  await ui.clickWithin(cardWith(asks), '.btn-inject')
   await ui.until(`getComputedStyle(document.querySelector('#variable-modal')).display !== 'none'`, 'the variables form with a choice')
   await ui.click('#var-modal-inject')
   await sleep(500)
@@ -360,6 +361,15 @@ export async function withoutTheApp(open, url) {
 
     await ui.clickWithin(cardWith(edited), '.star-btn')
     await ui.until(`${cardWith(edited)}?.classList.contains('is-favorite')`, 'the star')
+    // The card takes its new place at once and the list then rests, also with the pointer on it: a list that still
+    // moves puts another card under the next click.
+    const place = `[...document.querySelectorAll('.prompt-card')].indexOf(${cardWith(edited)})`
+    const starred = await ui.value(place)
+    const redraws = await ui.value(`new Promise(r => { let n = 0; const o = new MutationObserver(() => n++); o.observe(document.querySelector('#prompts-list'), { childList: true }); setTimeout(() => { o.disconnect(); r(n) }, 1000) })`)
+    assert.ok(redraws <= 3, `the list was drawn again ${redraws} times in a second with nothing changed`)
+    await ui.click('#btn-sync')
+    await ui.until(`document.querySelector('#toast-container').innerText.includes('Synchronized')`, 'the message of Sync')
+    assert.equal(await ui.value(place), starred, 'the starred card moved when the list was loaded again')
 
     // Insert into a page, resolved without the helper.
     const page = await browser.openTab(url)
